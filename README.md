@@ -7007,7 +7007,14 @@ revision is audited as `audit_sink_revised` (target origin and
 tenant-override count only, never key material) and the revision
 event itself is forwarded to the new target, so the SIEM sees the
 sink was re-pointed. With no `auditSink` configured, `reviseAuditSink`
-throws — enabling the sink needs a restart.
+throws — enable the sink first with `server.enableAuditSink(opts)`
+(WR-487): it validates the full options (`url` and signing key
+required, `cursorFile` optional), starts the sink at the current log
+tail (pre-enable events are not replayed), and audits the enable as
+`audit_sink_revised` with `previous: null`, so the SIEM sees the
+switch-on; the enable event itself is forwarded. A second enable
+throws — use `reviseAuditSink` to move an enabled sink — and a restart
+restores the unconfigured state.
 
 - **Signed** — every delivery carries
   `x-relay-audit-signature: sha256=<hex>` (HMAC-SHA256 over the exact

@@ -475,7 +475,7 @@ import {
   type EgressResidencyOptions,
 } from "./egress-residency.ts";
 import { warmupOutboundPool, resolveWarmupOptions } from "./warmup.ts";
-import { AuditSink, type AuditSinkOptions, type AuditSinkRevision } from "./audit-sink.ts";
+import { AuditSink, type AuditSinkConfigSnapshot, type AuditSinkOptions, type AuditSinkRevision } from "./audit-sink.ts";
 import { SyslogAuditSink, type SyslogAuditSinkOptions } from "./syslog-sink.ts";
 import {
   assertValidProxyUrl,
@@ -2728,7 +2728,9 @@ export interface RelayServerOptions {
    * the server. Unset by default: no forwarding, byte-identical
    * behavior. Live-revisable via `server.reviseAuditSink` (WR-413) —
    * the forwarding target, secret, per-tenant overrides, and knobs
-   * move at runtime; the cursor never moves.
+   * move at runtime; the cursor never moves. Live-enableable when
+   * unset via `server.enableAuditSink` (WR-487) — same options, no
+   * restart, starts at the current log tail.
    */
   auditSink?: AuditSinkOptions;
   /**
@@ -7830,13 +7832,34 @@ export interface RelayServer extends Server {
    * the target origin and the tenant-override count, never secret
    * material — and the revision event itself is forwarded by the sink
    * normally, so the SIEM sees the sink was re-pointed. Always set;
-   * throws `Error` when no audit sink was configured — enabling it
-   * needs a restart. This only swaps the forwarding target / secret /
+   * throws `Error` when no audit sink was configured — enable it first
+   * with `enableAuditSink` (WR-487). This only swaps the forwarding target / secret /
    * knobs; the cursor file is untouched. Direct sink users use
    * `AuditSink.reviseOptions` instead — calling the sink method on a
    * server-owned sink would skip the `audit_sink_revised` audit.
    */
   reviseAuditSink?: (patch: AuditSinkRevision) => void;
+  /**
+   * WR-487: live-enable the audit-event webhook sink on a relay
+   * constructed without one — no restart. The full options are
+   * required (`url` and the signing key mandatory, `cursorFile`
+   * optional): the sink is constructed first, so an illegal url /
+   * signing key / knob throws `RangeError` and the relay stays
+   * unconfigured — a later legal enable still works. The sink is then
+   * installed and started, so it stops with the server. The first
+   * start begins at the current log tail — events logged before the
+   * enable are not replayed — unless a stale cursor file exists, in
+   * which case it resumes at-least-once from the saved offset (the
+   * WR-90 cursor semantics, unchanged). The enable is audited as
+   * `audit_sink_revised` with `previous: null` and `current`
+   * recording only the target origin and the tenant-override count,
+   * never key material — and the enable event itself is forwarded, so
+   * the SIEM sees the sink was switched on. Always set; throws
+   * `Error` when a sink is already enabled — use `reviseAuditSink`
+   * to move it. Returns the live config snapshot. A restart restores
+   * the unconfigured construction state; the enable is not persisted.
+   */
+  enableAuditSink?: (sinkOpts: AuditSinkOptions) => AuditSinkConfigSnapshot;
   /**
    * WR-427: live-revise the outbound payload schema registry — swap,
    * add, or clear per-endpoint rules at runtime, no restart. The
@@ -22088,7 +22111,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   server.reviseAuditSink = (patch: AuditSinkRevision): void => {
     if (auditSink === undefined) {
       throw new Error(
-        "reviseAuditSink: audit sink is not configured — enabling it requires a restart"
+        "reviseAuditSink: audit sink is not configured — enable it first with enableAuditSink"
       );
     }
     const prev = auditSink.configSnapshot();
@@ -22100,6 +22123,43 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       previous: { origin: prev.origin, tenantSinkCount: prev.tenantSinkCount },
       current: { origin: next.origin, tenantSinkCount: next.tenantSinkCount },
     });
+  };
+
+  // WR-487: live enable of the audit-event webhook sink on a relay
+  // constructed without one. Validate-then-apply: the sink is
+  // constructed first, so the construction gates in `resolveConfig`
+  // (an illegal url / signing key / knob throws `RangeError`) run
+  // before the live `auditSink` moves — a bad enable leaves the relay
+  // unconfigured and a later legal enable still works. Already
+  // enabled throws `Error`: never build a second worker on the same
+  // audit log — two sinks would race one cursor file and double-poll
+  // one offset (see the "Build one per audit log" note in
+  // audit-sink.ts). Start before appending the audit event: the first
+  // start takes the current log tail as its offset, so an event
+  // appended first would sit before the tail and never be forwarded —
+  // starting first lets the SIEM see the enable event itself. The
+  // enable reuses the `audit_sink_revised` action with `previous:
+  // null` (the WR-450/451/462/475/485/486 enable-family precedent —
+  // no new action), recording only the target origin and the
+  // tenant-override count, never key material. Once enabled, the
+  // WR-413 revision chain works on the same `auditSink` cell, and
+  // the server close path stops the worker with the server — no
+  // extra wiring. The enable is not persisted: a restart restores
+  // the unconfigured construction state.
+  server.enableAuditSink = (sinkOpts: AuditSinkOptions): AuditSinkConfigSnapshot => {
+    if (auditSink !== undefined) {
+      throw new Error("enableAuditSink: audit sink is already enabled — use reviseAuditSink");
+    }
+    const sink = new AuditSink(opts.auditLog, sinkOpts);
+    auditSink = sink;
+    sink.start();
+    const snapshot = sink.configSnapshot();
+    opts.auditLog.append({
+      event: "audit_sink_revised",
+      previous: null,
+      current: { origin: snapshot.origin, tenantSinkCount: snapshot.tenantSinkCount },
+    });
+    return snapshot;
   };
 
   // WR-427: live outbound schema revision. The registry owns the
