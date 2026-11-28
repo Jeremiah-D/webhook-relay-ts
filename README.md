@@ -3386,12 +3386,20 @@ createRelayServer({
   attempts are untouched. A same-value revision is a silent no-op; a
   real revision is audited as `hedge_delay_revised` with `previous` /
   `current`. An illegal value throws `RangeError` and leaves the live
-  value untouched. Hedging that was never configured (`enabled: false`
-  counts as unconfigured) cannot be switched on at runtime — enabling
-  it requires a restart. Unlike WR-330 (which revises the outbound
-  rate token bucket), WR-334 (the per-attempt timeout cap), and WR-335
-  (the adaptive backoff cap), this revises the tail-latency hedge
-  timer.
+  value untouched. WR-486: hedging that was never configured
+  (`enabled: false` counts as unconfigured) can be switched on at
+  runtime instead — `server.reviseHedgeDelayMs(ms, scope)` enables it,
+  with the hedgeable scope from the optional second parameter
+  (`hedgeableEndpoints` or `hedgeable`), defaulting to the
+  construction-time `hedgedRequests` endpoint list / predicate when
+  present; with no scope anywhere the call still throws the
+  must-restart `Error` (an empty scope would enable a wrapper that
+  can never hedge). The enable is audited as `hedge_delay_revised`
+  with `previous: null`, the revision chain then works as above, and
+  a restart restores the unconfigured state. Unlike WR-330 (which
+  revises the outbound rate token bucket), WR-334 (the per-attempt
+  timeout cap), and WR-335 (the adaptive backoff cap), this revises
+  the tail-latency hedge timer.
 
 ## Downstream error-budget burn-rate alerting (opt-in)
 

@@ -244,7 +244,7 @@ export {
   HedgeMetrics,
   assertValidHedgedSenderOptions,
 };
-export type { HedgeAuditEvent, HedgedSender, HedgedSenderOptions } from "./hedged.ts";
+export type { HedgeAuditEvent, HedgeEnableScope, HedgedSender, HedgedSenderOptions } from "./hedged.ts";
 export { errorBudgetBurnAuditEvent };
 export type { BurnRateAlertInfo, ErrorBudgetBurnAuditEvent, ErrorBudgetConfig, ErrorBudgetRevision, SloRiskConfig, SloRiskRevision } from "./retry.ts";
 import type { ReplayGuard } from "./replay.ts";
@@ -9247,14 +9247,23 @@ export interface RelayServer extends Server {
    * is a no-op with no audit event. A real revision is audited as
    * `hedge_delay_revised` with `previous` / `current` (the construction
    * value as first `previous`), and returns the live value. Always set;
-   * throws `Error` when hedging was never configured — enabling it needs
-   * a restart. The one delay is shared by all hedgeable endpoints:
+   * WR-486: on a relay where hedging was never configured the same call
+   * *enables* it instead of throwing — a fresh hedged sender is built
+   * around the bare sender and mounted on the queue (inside the
+   * coalescer when one is installed), and the enable is audited as
+   * `hedge_delay_revised` with `previous: null`. The hedgeable scope
+   * comes from the optional second parameter (`hedgeableEndpoints` or
+   * `hedgeable`), defaulting to the construction-time
+   * `hedgedRequests.hedgeableEndpoints` / `hedgeable` when present; when
+   * no scope resolves anywhere the call still throws the must-restart
+   * `Error` — an empty scope would enable a wrapper that can never
+   * hedge. The one delay is shared by all hedgeable endpoints:
    * there is no per-endpoint override. Unlike WR-330 (which revises the
    * outbound rate token bucket), WR-334 (the per-attempt timeout cap),
    * and WR-335 (the adaptive backoff cap), this revises the tail-latency
    * hedge timer.
    */
-  reviseHedgeDelayMs?: (delayMs: number) => number;
+  reviseHedgeDelayMs?: (delayMs: number, scope?: HedgeEnableScope) => number;
   /**
    * WR-336: live hedge delay in ms — the single value shared by all
    * hedgeable endpoints. Always set; `undefined` when hedging was never
@@ -11861,7 +11870,24 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     }
   }
   const hedgeableEndpoints = hedgedCfg?.hedgeableEndpoints;
-  const hedgedSender = (
+  // WR-486: the hedge audit hook, shared by the startup wrap below and
+  // the runtime enable path in `reviseHedgeDelayMs` — one hook, so an
+  // enabled-later hedge audits exactly like a configured-at-startup one.
+  const hedgeAuditHook = (event: HedgeAuditEvent): void => {
+    opts.auditLog.append({
+      event: event.event,
+      id: event.id,
+      ...(event.traceId !== undefined ? { traceId: event.traceId } : {}),
+      targetUrl: event.endpoint,
+      hedgeDelayMs: event.hedgeDelayMs,
+    });
+  };
+  // WR-486: deliberately *not* const — `reviseHedgeDelayMs` replaces
+  // this cell when it enables hedging on a relay constructed without
+  // it. Every reader below (`onDelivered`'s `takeHedgedFlag` stamp,
+  // `reviseHedgeDelayMs`, `getHedgeDelayMs`) reads the cell, never a
+  // captured value, so the swap reaches them all at once.
+  let hedgedSender: HedgedSender = (
     hedgedCfg !== undefined && hedgedCfg.enabled === true
       ? createHedgedSender(opts.sender ?? defaultSender!, {
           enabled: true,
@@ -11872,15 +11898,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
               ? () => false
               : (item) => hedgeableEndpoints.includes(item.targetUrl)),
           metrics: hedgeMetrics,
-          onHedge: (event: HedgeAuditEvent) => {
-            opts.auditLog.append({
-              event: event.event,
-              id: event.id,
-              ...(event.traceId !== undefined ? { traceId: event.traceId } : {}),
-              targetUrl: event.endpoint,
-              hedgeDelayMs: event.hedgeDelayMs,
-            });
-          },
+          onHedge: hedgeAuditHook,
         })
       : // Hedging off: the queue talks to the sender directly, byte-identical.
         (opts.sender ?? defaultSender!)
@@ -24659,20 +24677,59 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   // WR-336: live hedge-delay revision. Both methods are always set
   // (unlike the WR-334/WR-335 getters, which are only mounted when
   // configured — the task contract is `getHedgeDelayMs()` returning
-  // `undefined` on an unconfigured relay). With hedging unconfigured
-  // the sender is the bare sender, so `retuneHedgeDelayMs` is absent
-  // and revising throws the canonical "must restart" Error (WR-330
-  // wording) — enabling hedging needs a restart. A real revision is
-  // audited as `hedge_delay_revised` with the previous and current
-  // delay (the construction value as first `previous`); a same-value
-  // revision is a silent no-op.
-  server.reviseHedgeDelayMs = (delayMs: number): number => {
+  // `undefined` on an unconfigured relay). WR-486: with hedging
+  // unconfigured the same call *enables* it instead of throwing — a
+  // fresh hedged sender is built around the bare sender, mounted on
+  // the server cell and on the queue (inside the coalescer when one
+  // is installed), and audited as `hedge_delay_revised` with
+  // `previous: null`. The enable is refused — the canonical
+  // "must restart" Error (WR-330 wording) — only when no hedgeable
+  // scope resolves anywhere: neither the call's second parameter nor
+  // the construction-time `hedgedRequests` names an endpoint. A real
+  // revision is audited as `hedge_delay_revised` with the previous and
+  // current delay (the construction value as first `previous`); a
+  // same-value revision is a silent no-op.
+  server.reviseHedgeDelayMs = (delayMs: number, scope?: HedgeEnableScope): number => {
     const retune = hedgedSender.retuneHedgeDelayMs;
     if (retune === undefined) {
-      throw new Error(
-        "reviseHedgeDelayMs: hedged requests are not configured — enabling them requires a restart: " +
-          "the hedged sender is created at startup and a running relay cannot start hedging without one"
-      );
+      // WR-486: enable. Resolve the hedgeable scope first — the
+      // call's scope, when it names anything, replaces the
+      // construction-time block as a unit (a `hedgeable` predicate
+      // wins over an endpoint list on either side, exactly as at
+      // startup); otherwise the construction-time
+      // `hedgedRequests.hedgeableEndpoints` / `hedgeable` is the
+      // fallback (a block with `enabled: false` may still carry the
+      // endpoint list).
+      const hasCallScope = scope?.hedgeable !== undefined || scope?.hedgeableEndpoints !== undefined;
+      const effHedgeable = hasCallScope ? scope!.hedgeable : hedgedCfg?.hedgeable;
+      const effEndpoints = hasCallScope ? scope!.hedgeableEndpoints : hedgedCfg?.hedgeableEndpoints;
+      const hedgeable =
+        effHedgeable ??
+        (effEndpoints === undefined ? undefined : (item: RetryItem) => effEndpoints.includes(item.targetUrl));
+      if (hedgeable === undefined) {
+        throw new Error(
+          "reviseHedgeDelayMs: hedged requests are not configured — enabling them requires a restart: " +
+            "the hedged sender is created at startup and a running relay cannot start hedging without one"
+        );
+      }
+      // Validate-then-apply inside the constructor: an illegal delay
+      // throws RangeError before anything is mounted, so the relay
+      // stays unconfigured and a later valid call still enables.
+      const enabled = createHedgedSender(hedgedSender, {
+        enabled: true,
+        hedgeDelayMs: delayMs,
+        hedgeable,
+        metrics: hedgeMetrics,
+        onHedge: hedgeAuditHook,
+      });
+      hedgedSender = enabled;
+      queue.installHedgedSender(enabled);
+      opts.auditLog.append({
+        event: "hedge_delay_revised",
+        previous: null,
+        current: delayMs,
+      });
+      return delayMs;
     }
     const prev = hedgedSender.currentHedgeDelayMs!();
     // Validate-then-apply inside retune: an illegal value throws

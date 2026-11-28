@@ -4366,6 +4366,15 @@ export class RetryQueue {
    */
   private sender: Sender;
   /**
+   * WR-486: the sender underneath the coalescer (when one is installed),
+   * i.e. `this.sender` before the WR-91 wrap. `installHedgedSender`
+   * re-wraps this base so the hedge sits *inside* the coalescer — the
+   * hedge's second attempt must never be merged away as the same
+   * logical request. Deliberately *not* readonly for the same reason
+   * as `sender`.
+   */
+  private baseSender: Sender;
+  /**
    * WR-91: in-flight request coalescer, wrapping `sender` when the
    * `coalesce` option is enabled. `undefined` = every delivery is its
    * own physical attempt (pre-WR-91 behavior). WR-475: deliberately
@@ -5243,7 +5252,8 @@ export class RetryQueue {
   private running = false;
 
   constructor(opts: RetryQueueOptions = {}) {
-    this.sender = opts.sender ?? noopSender;
+    this.baseSender = opts.sender ?? noopSender;
+    this.sender = this.baseSender;
     // WR-91: in-flight request coalescing (see `src/coalesce.ts`). The
     // wrapper is installed here, before the shadow dispatcher captures
     // the sender below, so shadow mirrors go through the same coalescing —
@@ -12986,6 +12996,31 @@ export class RetryQueue {
       this.sender = this.coalescer.wrap(this.sender);
     }
     return this.coalescer.retuneMaxFollowers(maxFollowers);
+  }
+
+  /**
+   * WR-486: install a hedged sender live, on a queue constructed
+   * without hedging. The wrapped sender becomes the new base sender
+   * and the live sender is re-pointed through the coalescer when one
+   * is installed — the hedge sits *inside* the coalescer, so the
+   * hedge's second attempt is a fresh physical attempt the coalescer
+   * never sees as a duplicate logical request (wrapping outside the
+   * coalescer would let the coalescer merge the hedge away and the
+   * enable would silently do nothing). Deliveries already dispatched
+   * keep the old sender and are never retroactively hedged; the
+   * dispatcher reads the live sender through the stable forwarder
+   * installed at construction (WR-475), so the swap reaches the main
+   * path and the shadow mirrors alike. The caller owns validation:
+   * the wrapper must already be constructed (an illegal delay throws
+   * before this is called), and installing twice wraps twice — the
+   * server guards that by only calling this from the unconfigured
+   * branch of `reviseHedgeDelayMs`. A restart restores the
+   * unconfigured construction state — the enable is live-only, with
+   * no persistence.
+   */
+  installHedgedSender(wrapped: Sender): void {
+    this.baseSender = wrapped;
+    this.sender = this.coalescer === undefined ? this.baseSender : this.coalescer.wrap(this.baseSender);
   }
 
   /**

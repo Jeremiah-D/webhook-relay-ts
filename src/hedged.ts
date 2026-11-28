@@ -119,6 +119,22 @@ export interface HedgedSenderOptions {
 }
 
 /**
+ * WR-486: scope for enabling tail-latency hedging at runtime on a relay
+ * where it was never configured, via `reviseHedgeDelayMs(delayMs, scope)`.
+ * Mirrors the hedgeable half of {@link HedgedSenderOptions}: a `hedgeable`
+ * predicate wins over `hedgeableEndpoints`. Either one must resolve to
+ * something — an empty scope would enable a wrapper that can never
+ * hedge, so the enable is refused instead (the caller keeps the
+ * must-restart Error).
+ */
+export interface HedgeEnableScope {
+  /** Exact targetUrls eligible for hedging. */
+  hedgeableEndpoints?: string[];
+  /** Dynamic predicate override (wins over `hedgeableEndpoints`). */
+  hedgeable?: (item: RetryItem) => boolean;
+}
+
+/**
  * The per-endpoint hedge counter behind `relay_hedged_total{endpoint}`.
  * Activity-gated: `render()` returns `""` until the first hedge fires,
  * so relays that never enable hedging see byte-identical `/metrics`

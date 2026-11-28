@@ -357,9 +357,12 @@ describe("RelayServer hedge-delay revision (WR-336)", () => {
       () => relay.reviseHedgeDelayMs!(100),
       /cannot start hedging without one/
     );
-    // `enabled: false` is equivalent to the block not being passed.
+    // WR-486: `enabled: false` with no scope anywhere is the same —
+    // there is nothing to enable with, so the must-restart Error
+    // survives. (A disabled block that still carries an endpoint
+    // list enables instead; see test/hedged-enable.test.ts.)
     const disabled = makeRelay({
-      hedgedRequests: { enabled: false, hedgeDelayMs: 250, hedgeableEndpoints: [URL_A] },
+      hedgedRequests: { enabled: false, hedgeDelayMs: 250 },
     });
     await listen(disabled.relay);
     assert.equal(disabled.relay.getHedgeDelayMs!(), undefined);
