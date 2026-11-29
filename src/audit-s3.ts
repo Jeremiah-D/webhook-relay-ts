@@ -111,6 +111,48 @@ export interface AuditS3OffloadConfig {
   requestTimeoutMs?: number;
 }
 
+/**
+ * WR-491: partial live revision of the offload config, applied by
+ * `AuditS3Offloader.reviseOptions`. Every field is optional: an omitted
+ * field keeps its live value. `sealedDir` and `secretResolver` are
+ * deliberately absent — a revision never moves the sealed directory
+ * (it would scan the wrong directory) and never swaps the resolver
+ * function (a function cannot be re-validated from a patch).
+ */
+export interface AuditS3Revision {
+  /** New store endpoint (http(s) URL, no trailing slash). */
+  endpoint?: string;
+  /** New bucket. */
+  bucket?: string;
+  /** New AWS region. */
+  region?: string;
+  /** New key prefix inside the bucket (normalized to slash-terminated). */
+  keyPrefix?: string;
+  /** New AWS access key id. */
+  accessKeyId?: string;
+  /** New secret-store reference (a name, never the raw secret). */
+  secretRef?: string;
+  /** New delete-local-after-upload flag. */
+  deleteLocalAfterUpload?: boolean;
+  /** New dry-run flag. */
+  dryRun?: boolean;
+  /** New per-request timeout in ms (positive finite). */
+  requestTimeoutMs?: number;
+}
+
+/**
+ * WR-491: the live offload config — only the routing identity — plus
+ * the revision counter, so the server can audit a real revision (and
+ * recognise a same-value no-op). `secretRef` is a reference name and
+ * is never recorded; the snapshot carries no secret material.
+ */
+export interface AuditS3ConfigSnapshot {
+  endpoint: string;
+  bucket: string;
+  keyPrefix: string;
+  version: number;
+}
+
 /** One upload attempt's outcome. */
 export interface AuditUploadResult {
   /** The sealed segment's file name (not the full path). */
@@ -215,6 +257,61 @@ function encodeS3Key(key: string): string {
 }
 
 /**
+ * WR-491: the offload config with every default resolved — the
+ * key prefix normalized, the resolver defaulted, the flags and the
+ * timeout defaulted — so a revision can compare the live config
+ * field by field and a merged patch can be validated whole.
+ */
+interface ResolvedAuditS3Config {
+  sealedDir: string;
+  endpoint: string;
+  bucket: string;
+  region: string;
+  keyPrefix: string;
+  accessKeyId: string;
+  secretRef: string;
+  secretResolver: SecretResolver;
+  deleteLocalAfterUpload: boolean;
+  dryRun: boolean;
+  requestTimeoutMs: number;
+}
+
+/** WR-491: validate, then resolve every default — the same gates construction uses. */
+function resolveAuditS3Config(config: AuditS3OffloadConfig): ResolvedAuditS3Config {
+  assertValidAuditS3Config(config, "AuditS3Offloader");
+  return {
+    sealedDir: config.sealedDir,
+    endpoint: config.endpoint,
+    bucket: config.bucket,
+    region: config.region,
+    keyPrefix: normalizeKeyPrefix(config.keyPrefix ?? ""),
+    accessKeyId: config.accessKeyId,
+    secretRef: config.secretRef,
+    secretResolver: config.secretResolver ?? defaultSecretResolver,
+    deleteLocalAfterUpload: config.deleteLocalAfterUpload ?? false,
+    dryRun: config.dryRun ?? false,
+    requestTimeoutMs: config.requestTimeoutMs ?? AUDIT_S3_REQUEST_TIMEOUT_MS,
+  };
+}
+
+/** WR-491: resolved configs equal field by field (`secretResolver` compares by identity — it is never revised). */
+function auditS3ConfigsEqual(a: ResolvedAuditS3Config, b: ResolvedAuditS3Config): boolean {
+  return (
+    a.sealedDir === b.sealedDir &&
+    a.endpoint === b.endpoint &&
+    a.bucket === b.bucket &&
+    a.region === b.region &&
+    a.keyPrefix === b.keyPrefix &&
+    a.accessKeyId === b.accessKeyId &&
+    a.secretRef === b.secretRef &&
+    a.secretResolver === b.secretResolver &&
+    a.deleteLocalAfterUpload === b.deleteLocalAfterUpload &&
+    a.dryRun === b.dryRun &&
+    a.requestTimeoutMs === b.requestTimeoutMs
+  );
+}
+
+/**
  * S3-compatible offloader for sealed audit-log segments (WR-190).
  *
  * The offloader is passive: the audit log seals segments, and someone —
@@ -222,23 +319,31 @@ function encodeS3Key(key: string): string {
  * cron, or an explicit call — runs `scanAndUpload()`. All per-segment
  * failures are counted in `uploadFailures` and retried on the next
  * scan; `scanAndUpload()` itself never throws, so upload bookkeeping
- * can never fail an audit write.
+ * can never fail an audit write. Live-revisable via `reviseOptions`
+ * (WR-491) — the endpoint, bucket, region, key prefix, access key id,
+ * secret reference, flags, and timeout move at runtime; the sealed
+ * directory and the secret resolver never move.
  */
 export class AuditS3Offloader {
-  private readonly cfg: AuditS3OffloadConfig;
-  private readonly keyPrefix: string;
-  private readonly secretResolver: SecretResolver;
-  private readonly requestTimeoutMs: number;
+  // WR-491: deliberately *not* readonly — `reviseOptions` swaps the
+  // whole resolved config atomically; `uploadSegment` captures the
+  // config it starts with, so an in-flight upload finishes on its
+  // own config.
+  private cfg: ResolvedAuditS3Config;
+  // WR-491: the live construction-time options, kept so
+  // `reviseOptions` can merge a patch over the live values (notably
+  // `sealedDir` and `secretResolver`, which a revision must never
+  // move). Replaced wholesale on each real revision.
+  private liveOpts: AuditS3OffloadConfig;
+  /** WR-491: revision counter; bumps only on a real change. */
+  private revisionVersion = 0;
   private uploaded = 0;
   private uploadFailures = 0;
   private readonly dryRunKeys: string[] = [];
 
   constructor(config: AuditS3OffloadConfig) {
-    assertValidAuditS3Config(config, "AuditS3Offloader");
-    this.cfg = config;
-    this.keyPrefix = normalizeKeyPrefix(config.keyPrefix ?? "");
-    this.secretResolver = config.secretResolver ?? defaultSecretResolver;
-    this.requestTimeoutMs = config.requestTimeoutMs ?? AUDIT_S3_REQUEST_TIMEOUT_MS;
+    this.cfg = resolveAuditS3Config(config);
+    this.liveOpts = { ...config };
   }
 
   /** Sealed segments awaiting upload, sorted by name (== chronological). */
@@ -266,15 +371,22 @@ export class AuditS3Offloader {
    * `<prefix><yyyymmdd>/audit-<min>-<max>.jsonl` (the dedupe suffix
    * survives when present). Names that do not parse as sealed audit
    * segments land under `<prefix>misc/` instead — they are still
-   * uploaded, never silently skipped.
+   * uploaded, never silently skipped. The key always comes from the
+   * config live at call time; `uploadSegment` captures its config up
+   * front (WR-491) so a revision mid-upload cannot move the key
+   * under a signing already done for another target.
    */
   segmentObjectKey(fileName: string): string {
+    return this.objectKeyFor(this.cfg, fileName);
+  }
+
+  private objectKeyFor(cfg: ResolvedAuditS3Config, fileName: string): string {
     const parsed = parseAuditSealedSegmentName(fileName);
     if (parsed !== undefined) {
       const dup = parsed.dup === undefined ? "" : `-${parsed.dup}`;
-      return `${this.keyPrefix}${parsed.date}/audit-${parsed.seqMin}-${parsed.seqMax}${dup}.jsonl`;
+      return `${cfg.keyPrefix}${parsed.date}/audit-${parsed.seqMin}-${parsed.seqMax}${dup}.jsonl`;
     }
-    return `${this.keyPrefix}misc/${fileName}`;
+    return `${cfg.keyPrefix}misc/${fileName}`;
   }
 
   /** Intended keys from dry-run scans, in scan order. */
@@ -291,46 +403,124 @@ export class AuditS3Offloader {
   }
 
   /**
+   * WR-491: the live offload config — the endpoint, bucket, and key
+   * prefix — plus the revision counter, so the server can audit a
+   * real revision (and recognise a same-value no-op) without ever
+   * seeing secret material (the `secretRef` is a reference name and
+   * is not recorded).
+   */
+  configSnapshot(): AuditS3ConfigSnapshot {
+    return {
+      endpoint: this.cfg.endpoint,
+      bucket: this.cfg.bucket,
+      keyPrefix: this.cfg.keyPrefix,
+      version: this.revisionVersion,
+    };
+  }
+
+  /**
+   * WR-491: live-revise the offload config — the endpoint, bucket,
+   * region, key prefix, access key id, secret reference, flags, and
+   * timeout — with no restart. The patch is partial: an omitted field
+   * keeps its live value. The whole patch is validated first by
+   * re-resolving the merged options with `resolveAuditS3Config` —
+   * the same gates construction uses — so an illegal value throws
+   * `RangeError` and the live config stays completely unchanged. The
+   * new config applies from the next segment (a revision landing
+   * between two segments of one scan sends the later segment to the
+   * new target); an upload already in flight finishes on the config
+   * it started with — `uploadSegment` captures its config up front,
+   * so one segment's signing and PUT never split across two targets.
+   * `sealedDir` and `secretResolver` are never revised: a patch
+   * carrying them leaves the live values untouched. A patch identical
+   * to the live values is a silent no-op. Stats counters are not
+   * reset by a revision and dry-run keys only ever append — a
+   * revision loses no segments and replays none: segments already
+   * marked `.uploaded` are never re-scanned, and pending segments
+   * upload on the next scan under the new target and key prefix
+   * (deterministic keys, so the old bucket keeps no stray object).
+   * The offloader itself holds no audit policy — the server audits a
+   * real revision as `audit_sink_revised` (endpoint origin, bucket,
+   * and key prefix only).
+   */
+  reviseOptions(patch: AuditS3Revision): void {
+    if (patch === null || typeof patch !== "object" || Array.isArray(patch)) {
+      throw new RangeError(
+        `audit S3 offload: revision patch must be an object, got ${JSON.stringify(patch)}`
+      );
+    }
+    // Only the revisable fields are picked up: `sealedDir` and
+    // `secretResolver` can never ride along in a patch, by
+    // construction.
+    const merged: AuditS3OffloadConfig = {
+      ...this.liveOpts,
+      ...(patch.endpoint !== undefined ? { endpoint: patch.endpoint } : {}),
+      ...(patch.bucket !== undefined ? { bucket: patch.bucket } : {}),
+      ...(patch.region !== undefined ? { region: patch.region } : {}),
+      ...(patch.keyPrefix !== undefined ? { keyPrefix: patch.keyPrefix } : {}),
+      ...(patch.accessKeyId !== undefined ? { accessKeyId: patch.accessKeyId } : {}),
+      ...(patch.secretRef !== undefined ? { secretRef: patch.secretRef } : {}),
+      ...(patch.deleteLocalAfterUpload !== undefined
+        ? { deleteLocalAfterUpload: patch.deleteLocalAfterUpload }
+        : {}),
+      ...(patch.dryRun !== undefined ? { dryRun: patch.dryRun } : {}),
+      ...(patch.requestTimeoutMs !== undefined ? { requestTimeoutMs: patch.requestTimeoutMs } : {}),
+    };
+    // Validate-then-apply: the merged config must pass the
+    // construction gates before the live config moves.
+    const next = resolveAuditS3Config(merged);
+    if (auditS3ConfigsEqual(this.cfg, next)) return; // Same-value revision: silent no-op.
+    this.cfg = next;
+    this.liveOpts = merged;
+    this.revisionVersion += 1;
+  }
+
+  /**
    * Upload one sealed segment. Throws `AuditS3Error` on any failure
    * (missing secret, transport error, non-2xx status). Idempotent: the
    * object key is deterministic, so a retry of the same segment is a
    * PUT to the same key — no duplicate objects.
    */
   async uploadSegment(fileName: string): Promise<AuditUploadResult> {
-    const key = this.segmentObjectKey(fileName);
-    if (this.cfg.dryRun === true) {
+    // WR-491: capture the config up front — a revision landing
+    // mid-upload must not split one segment's key, signing, and PUT
+    // across two targets; the segment finishes on the config it
+    // started with.
+    const cfg = this.cfg;
+    const key = this.objectKeyFor(cfg, fileName);
+    if (cfg.dryRun === true) {
       this.dryRunKeys.push(key);
       return { segment: fileName, key, ok: true, dryRun: true };
     }
-    const localPath = join(this.cfg.sealedDir, fileName);
+    const localPath = join(cfg.sealedDir, fileName);
     let body: Buffer;
     try {
       body = readFileSync(localPath);
     } catch (err) {
       throw new AuditS3Error(fileName, `cannot read sealed segment: ${(err as Error).message}`);
     }
-    const secret = this.secretResolver(this.cfg.secretRef);
+    const secret = cfg.secretResolver(cfg.secretRef);
     if (secret === undefined || secret === "") {
       throw new AuditS3Error(
         fileName,
-        `secret unavailable (secretRef "${this.cfg.secretRef}" did not resolve)`
+        `secret unavailable (secretRef "${cfg.secretRef}" did not resolve)`
       );
     }
     const payloadHash = createHash("sha256").update(body).digest("hex");
     const signed = signAwsSigV4({
       method: "PUT",
-      url: this.objectUrl(key),
+      url: this.objectUrl(cfg, key),
       body,
-      credentials: { accessKeyId: this.cfg.accessKeyId, secretAccessKey: secret },
-      region: this.cfg.region,
+      credentials: { accessKeyId: cfg.accessKeyId, secretAccessKey: secret },
+      region: cfg.region,
       service: "s3",
       extraSignedHeaders: { "x-amz-content-sha256": payloadHash },
     });
-    const status = await this.putObject(key, body, signed, payloadHash);
+    const status = await this.putObject(cfg, key, body, signed, payloadHash);
     if (status < 200 || status >= 300) {
-      throw new AuditS3Error(fileName, `PUT ${this.cfg.endpoint}/${this.cfg.bucket}/${key} -> HTTP ${status}`);
+      throw new AuditS3Error(fileName, `PUT ${cfg.endpoint}/${cfg.bucket}/${key} -> HTTP ${status}`);
     }
-    this.markUploaded(localPath);
+    this.markUploaded(localPath, cfg);
     this.uploaded += 1;
     return { segment: fileName, key, ok: true };
   }
@@ -359,18 +549,19 @@ export class AuditS3Offloader {
     return results;
   }
 
-  private objectUrl(key: string): string {
-    return `${this.cfg.endpoint}/${this.cfg.bucket}/${encodeS3Key(key)}`;
+  private objectUrl(cfg: ResolvedAuditS3Config, key: string): string {
+    return `${cfg.endpoint}/${cfg.bucket}/${encodeS3Key(key)}`;
   }
 
   private putObject(
+    cfg: ResolvedAuditS3Config,
     key: string,
     body: Buffer,
     signed: { authorization: string; amzDate: string },
     payloadHash: string
   ): Promise<number> {
     return new Promise((resolve, reject) => {
-      const url = new URL(this.objectUrl(key));
+      const url = new URL(this.objectUrl(cfg, key));
       const requestFn = url.protocol === "https:" ? httpsRequest : httpRequest;
       const fail = (message: string): void => {
         reject(new AuditS3Error(basename(key), `PUT transport failed: ${message}`));
@@ -403,9 +594,9 @@ export class AuditS3Offloader {
         return;
       }
       req.on("error", (err) => fail(err.message));
-      req.setTimeout(this.requestTimeoutMs, () => {
+      req.setTimeout(cfg.requestTimeoutMs, () => {
         req.destroy();
-        fail(`timed out after ${this.requestTimeoutMs}ms`);
+        fail(`timed out after ${cfg.requestTimeoutMs}ms`);
       });
       req.end(body);
     });
@@ -417,9 +608,9 @@ export class AuditS3Offloader {
    * `deleteLocalAfterUpload` is set. Failures are best-effort and
    * never thrown — the marker is bookkeeping, not the upload.
    */
-  private markUploaded(localPath: string): void {
+  private markUploaded(localPath: string, cfg: ResolvedAuditS3Config): void {
     try {
-      if (this.cfg.deleteLocalAfterUpload === true) {
+      if (cfg.deleteLocalAfterUpload === true) {
         rmSync(localPath, { force: true });
       } else {
         renameSync(localPath, `${localPath}${AUDIT_UPLOADED_SUFFIX}`);

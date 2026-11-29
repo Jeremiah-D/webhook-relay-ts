@@ -533,6 +533,7 @@ import {
 import {
   AuditS3Offloader,
   type AuditS3OffloadConfig,
+  type AuditS3Revision,
 } from "./audit-s3.ts";
 import { resolveOrderedConfig } from "./ordered.ts";
 import { buildDeliverySnapshot } from "./delivery-status.ts";
@@ -2704,7 +2705,10 @@ export interface RelayServerOptions {
    * the offloader's stats and retried on the next seal. Unset by
    * default. Live-enableable when unset via `server.enableAuditS3`
    * (WR-490) — same options, no restart, backfills segments sealed
-   * before the enable.
+   * before the enable. Live-revisable via `server.reviseAuditS3`
+   * (WR-491) — the endpoint, bucket, region, key prefix, access key
+   * id, secret reference, flags, and timeout move at runtime; the
+   * sealed directory and the secret resolver never move.
    */
   auditS3?: AuditS3OffloadConfig;
   /**
@@ -7910,8 +7914,10 @@ export interface RelayServer extends Server {
    * the enable are backfilled (failures are counted and retried on
    * the next seal, as ever). Always set; throws `RangeError` when the
    * audit log has no `sealedDir`, and `Error` when an offloader is
-   * already enabled. Returns `void`: the offloader exposes no config
-   * snapshot. A restart restores the unconfigured construction state;
+   * already enabled — use `reviseAuditS3` (WR-491) to move it.
+   * Returns `void`: the offloader's config snapshot
+   * (`AuditS3Offloader.configSnapshot`) is internal to the revision
+   * chain. A restart restores the unconfigured construction state;
    * the enable is not persisted.
    */
   enableAuditS3?: (s3Opts: AuditS3OffloadConfig) => void;
@@ -7941,6 +7947,34 @@ export interface RelayServer extends Server {
    * audit.
    */
   reviseSyslogSink?: (patch: SyslogSinkRevision) => void;
+  /**
+   * WR-491: live-revise the audit-log S3 offload — the endpoint,
+   * bucket, region, key prefix, access key id, secret reference,
+   * delete-local flag, dry-run flag, and request timeout — at runtime,
+   * no restart. The patch is partial: an omitted field keeps its live
+   * value. The whole patch is validated first (an illegal value throws
+   * `RangeError` and the live config is untouched), and the new config
+   * applies from the next segment; segments already uploaded are never
+   * re-sent, and an upload already in flight finishes on the config it
+   * started with — its signing and PUT never split across two targets.
+   * The sealed directory and the secret resolver never move. A patch
+   * identical to the live values is a silent no-op. A real revision is
+   * audited as `audit_sink_revised` with `previous` / `current`
+   * recording only the endpoint origin, the bucket, and the key prefix
+   * — never secret material (the `secretRef` is a reference name and
+   * is not recorded either) — and the revision event itself is written
+   * to the live audit file, so it only reaches S3 with the next sealed
+   * segment. Always set; throws `Error` when no S3 offload was
+   * configured — enable it first with `enableAuditS3` (WR-490). This
+   * only swaps the offload target / knobs; the seal schedule, the
+   * deterministic keys, and the `.uploaded` markers are untouched,
+   * and a revision is never persisted — a restart restores the
+   * construction-time config. Direct offloader users use
+   * `AuditS3Offloader.reviseOptions` instead — calling the offloader
+   * method on a server-owned offloader would skip the
+   * `audit_sink_revised` audit.
+   */
+  reviseAuditS3?: (patch: AuditS3Revision) => void;
   /**
    * WR-427: live-revise the outbound payload schema registry — swap,
    * add, or clear per-endpoint rules at runtime, no restart. The
@@ -22296,7 +22330,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   // wrong directory and silently idle — the startup path never
   // checks this, the live path must); an already-enabled offloader
   // throws `Error` (never build a second offloader or hook a second
-  // seal handler — one segment would PUT twice). The offloader is
+  // seal handler — one segment would PUT twice; use `reviseAuditS3`
+  // (WR-491) to move an enabled offloader). The offloader is
   // constructed next, so `assertValidAuditS3Config`'s illegal
   // endpoint / bucket / region / secretRef throws `RangeError` before
   // the live cell moves — a bad enable leaves the relay unconfigured
@@ -22325,7 +22360,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       );
     }
     if (auditS3Offloader !== undefined) {
-      throw new Error("enableAuditS3: audit S3 offload is already enabled");
+      throw new Error("enableAuditS3: audit S3 offload is already enabled — use reviseAuditS3");
     }
     const offloader = new AuditS3Offloader(s3Opts);
     auditS3Offloader = offloader;
@@ -22370,6 +22405,45 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       event: "audit_sink_revised",
       previous: { host: prev.host, transport: prev.transport, format: prev.format },
       current: { host: next.host, transport: next.transport, format: next.format },
+    });
+  };
+
+  // WR-491: live S3-offload revision. The offloader owns the config
+  // and validates the whole patch first (an illegal value throws
+  // `RangeError` and the live config is left completely intact); the
+  // server only snapshots before/after. A same-value revision is a
+  // silent no-op — the offloader's revision counter does not move, so
+  // nothing is audited. A real revision is audited as
+  // `audit_sink_revised` with `previous` / `current` recording only
+  // the endpoint origin, the bucket, and the key prefix, never secret
+  // material (the `secretRef` name is not recorded either). The
+  // revision event is appended to the audit log, so it rides to S3
+  // with the next sealed segment — the SIEM sees the offload was
+  // re-pointed. Stats and the `.uploaded` markers are untouched: a
+  // revision loses no segments and replays none; pending segments
+  // upload on the next scan under the new target.
+  server.reviseAuditS3 = (patch: AuditS3Revision): void => {
+    if (auditS3Offloader === undefined) {
+      throw new Error(
+        "reviseAuditS3: audit S3 offload is not configured — enable it first with enableAuditS3"
+      );
+    }
+    const prev = auditS3Offloader.configSnapshot();
+    auditS3Offloader.reviseOptions(patch);
+    const next = auditS3Offloader.configSnapshot();
+    if (next.version === prev.version) return; // Same-value: silent no-op.
+    opts.auditLog.append({
+      event: "audit_sink_revised",
+      previous: {
+        origin: new URL(prev.endpoint).origin,
+        bucket: prev.bucket,
+        keyPrefix: prev.keyPrefix,
+      },
+      current: {
+        origin: new URL(next.endpoint).origin,
+        bucket: next.bucket,
+        keyPrefix: next.keyPrefix,
+      },
     });
   };
 

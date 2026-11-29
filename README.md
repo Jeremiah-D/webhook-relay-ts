@@ -7173,6 +7173,17 @@ recording the intended keys with zero network I/O. Live-enableable when
 unset via `server.enableAuditS3(...)` (WR-490) — same options, no
 restart; it backfills segments sealed before the enable, and the enable
 event itself only reaches S3 with the next sealed segment.
+Live-revisable when configured via `server.reviseAuditS3(...)` (WR-491)
+— the endpoint, bucket, region, key prefix, access key id, secret
+reference, delete-local flag, dry-run flag, and request timeout move at
+runtime; the sealed directory and the secret resolver never move. The
+whole patch is validated first (an illegal value throws `RangeError`
+and the live config is untouched); a same-value patch is a silent
+no-op. A real revision is audited as `audit_sink_revised` with
+`previous` / `current` recording only the endpoint origin, bucket, and
+key prefix — never secret material. Segments sealed before the revision
+upload on the next scan under the new target, and an upload already in
+flight finishes on the config it started with.
 
 ## Dead-letter S3 archive offload (opt-in)
 
