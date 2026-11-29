@@ -2743,6 +2743,8 @@ export interface RelayServerOptions {
    * with the server. Unset by default: no forwarding, byte-identical
    * behavior. Note the UDP caveat: a silently dropped datagram is
    * never detected — use TCP when the SIEM must see every event.
+   * Live-enableable when unset via `server.enableSyslogSink` (WR-488) — same options, no
+   * restart, starts at the current log tail.
    */
   syslogSink?: SyslogAuditSinkOptions;
 }
@@ -7860,6 +7862,29 @@ export interface RelayServer extends Server {
    * the unconfigured construction state; the enable is not persisted.
    */
   enableAuditSink?: (sinkOpts: AuditSinkOptions) => AuditSinkConfigSnapshot;
+  /**
+   * WR-488: live-enable the audit-event syslog sink on a relay
+   * constructed without one — no restart. The full options are
+   * required (`host` mandatory, `port` default 514, `cursorFile`
+   * optional): the sink is constructed first, so an illegal host /
+   * port / transport / facility / format / knob throws `RangeError`
+   * and the relay stays unconfigured — a later legal enable still
+   * works. The sink is then installed and started, so it stops with
+   * the server. The first start begins at the current log tail —
+   * events logged before the enable are not replayed — unless a stale
+   * cursor file exists, in which case it resumes at-least-once from
+   * the saved offset (the WR-157 cursor semantics, unchanged). The
+   * enable is audited as `audit_sink_revised` with `previous: null`
+   * and `current` recording only the host, transport, and format —
+   * and the enable event itself is forwarded, so the SIEM sees the
+   * sink was switched on. Always set; throws `Error` when a sink is
+   * already enabled — there is no `reviseSyslogSink` yet, so
+   * re-pointing an enabled sink still needs a restart. Returns
+   * `void`: the syslog sink has no config snapshot. A restart
+   * restores the unconfigured construction state; the enable is not
+   * persisted.
+   */
+  enableSyslogSink?: (sinkOpts: SyslogAuditSinkOptions) => void;
   /**
    * WR-427: live-revise the outbound payload schema registry — swap,
    * add, or clear per-endpoint rules at runtime, no restart. The
@@ -22160,6 +22185,49 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       current: { origin: snapshot.origin, tenantSinkCount: snapshot.tenantSinkCount },
     });
     return snapshot;
+  };
+
+  // WR-488: live enable of the audit-event syslog sink on a relay
+  // constructed without one. Validate-then-apply: the sink is
+  // constructed first, so the construction gates in `resolveConfig`
+  // (an illegal host / port / transport / facility / format / knob
+  // throws `RangeError`) run before the live `syslogSink` moves — a
+  // bad enable leaves the relay unconfigured and a later legal enable
+  // still works. Already enabled throws `Error`: never build a
+  // second worker on the same audit log — two sinks would race one
+  // cursor file and double-poll one offset (see the "Build one per
+  // audit log" note in syslog-sink.ts). There is no reviseSyslogSink
+  // yet, so the error must not point at one — re-pointing an enabled
+  // sink still needs a restart. Start before appending the audit
+  // event: the first start takes the current log tail as its offset,
+  // so an event appended first would sit before the tail and never be
+  // forwarded — starting first lets the SIEM see the enable event
+  // itself. The enable reuses the `audit_sink_revised` action with
+  // `previous: null` (the WR-487 enable-family precedent — no new
+  // action), recording only the host, transport, and format — the
+  // resolved transport/format, so the audit reflects the live config.
+  // The syslog sink has no config snapshot, so this returns `void`:
+  // the collector receiving the event is the proof of enablement.
+  // Once enabled there is no revision chain (unlike WR-487); the
+  // server close path stops the worker with the server — no extra
+  // wiring. The enable is not persisted: a restart restores the
+  // unconfigured construction state.
+  server.enableSyslogSink = (sinkOpts: SyslogAuditSinkOptions): void => {
+    if (syslogSink !== undefined) {
+      throw new Error("enableSyslogSink: syslog sink is already enabled");
+    }
+    const sink = new SyslogAuditSink(opts.auditLog, sinkOpts);
+    syslogSink = sink;
+    sink.start();
+    opts.auditLog.append({
+      event: "audit_sink_revised",
+      previous: null,
+      current: {
+        host: sinkOpts.host,
+        transport: sinkOpts.transport ?? "udp",
+        format: sinkOpts.format ?? "rfc5424",
+      },
+    });
   };
 
   // WR-427: live outbound schema revision. The registry owns the

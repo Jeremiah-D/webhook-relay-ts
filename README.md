@@ -7071,6 +7071,18 @@ const server = createRelayServer({
 });
 ```
 
+Live enable — `server.enableSyslogSink(opts)` (WR-488) switches the
+syslog sink on at runtime with no restart when the relay was
+constructed without one: it validates the full options (`host`
+required, `port` default 514, `cursorFile` optional), starts the sink
+at the current log tail (pre-enable events are not replayed), and
+audits the enable as `audit_sink_revised` with `previous: null`
+(`host`, `transport`, and `format` only); the enable event itself is
+forwarded, so the SIEM sees the switch-on. A second enable throws —
+and re-pointing an enabled sink still needs a restart, because there
+is no `reviseSyslogSink` yet — and a restart restores the
+unconfigured state.
+
 - **Same outbox contract as the webhook sink** — background tail
   worker, byte-offset cursor file (atomic tmp+rename, survives
   restarts), at-least-once in order, first start begins at the log
