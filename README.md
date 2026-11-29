@@ -7079,9 +7079,22 @@ at the current log tail (pre-enable events are not replayed), and
 audits the enable as `audit_sink_revised` with `previous: null`
 (`host`, `transport`, and `format` only); the enable event itself is
 forwarded, so the SIEM sees the switch-on. A second enable throws —
-and re-pointing an enabled sink still needs a restart, because there
-is no `reviseSyslogSink` yet — and a restart restores the
-unconfigured state.
+use `reviseSyslogSink` to re-point an enabled sink — and a restart
+restores the unconfigured state.
+
+Live revise — `server.reviseSyslogSink(patch)` (WR-489) moves the
+collector, transport, facility, format, and knobs at runtime with no
+restart: the patch is partial (an omitted field keeps its live value),
+validated first (`RangeError`, live config untouched), and applies
+from the next event — an in-flight event finishes on the config it
+started with, its retries never split across two collectors, and a
+host/port/transport move drops the live TCP socket so the next send
+reconnects to the new target. A same-value patch is a silent no-op.
+A real revision is audited as `audit_sink_revised` (`previous` /
+`current` record only host, transport, and format); the revision event
+itself is forwarded to the new target. The cursor file is never moved
+(`cursorFile` is not revisable) and a revision is not persisted — a
+restart restores the construction-time config.
 
 - **Same outbox contract as the webhook sink** — background tail
   worker, byte-offset cursor file (atomic tmp+rename, survives

@@ -476,7 +476,7 @@ import {
 } from "./egress-residency.ts";
 import { warmupOutboundPool, resolveWarmupOptions } from "./warmup.ts";
 import { AuditSink, type AuditSinkConfigSnapshot, type AuditSinkOptions, type AuditSinkRevision } from "./audit-sink.ts";
-import { SyslogAuditSink, type SyslogAuditSinkOptions } from "./syslog-sink.ts";
+import { SyslogAuditSink, type SyslogAuditSinkOptions, type SyslogSinkRevision } from "./syslog-sink.ts";
 import {
   assertValidProxyUrl,
   createProxiedAgent,
@@ -2744,7 +2744,9 @@ export interface RelayServerOptions {
    * behavior. Note the UDP caveat: a silently dropped datagram is
    * never detected — use TCP when the SIEM must see every event.
    * Live-enableable when unset via `server.enableSyslogSink` (WR-488) — same options, no
-   * restart, starts at the current log tail.
+   * restart, starts at the current log tail. Live-revisable via
+   * `server.reviseSyslogSink` (WR-489) — the collector, transport,
+   * facility, format, and knobs move at runtime; the cursor never moves.
    */
   syslogSink?: SyslogAuditSinkOptions;
 }
@@ -7878,13 +7880,38 @@ export interface RelayServer extends Server {
    * and `current` recording only the host, transport, and format —
    * and the enable event itself is forwarded, so the SIEM sees the
    * sink was switched on. Always set; throws `Error` when a sink is
-   * already enabled — there is no `reviseSyslogSink` yet, so
-   * re-pointing an enabled sink still needs a restart. Returns
+   * already enabled — use `reviseSyslogSink` to move it. Returns
    * `void`: the syslog sink has no config snapshot. A restart
    * restores the unconfigured construction state; the enable is not
    * persisted.
    */
   enableSyslogSink?: (sinkOpts: SyslogAuditSinkOptions) => void;
+  /**
+   * WR-489: live-revise the audit-event syslog sink — the collector,
+   * transport, facility, format, and knobs — at runtime, no restart.
+   * The patch is partial: an omitted field keeps its live value. The
+   * whole patch is validated first (an illegal value throws
+   * `RangeError` and the live config is untouched), and the new config
+   * applies from the next audit event; events already delivered are
+   * never re-sent, and an in-flight event finishes on the config it
+   * started with — its retries never split across two collectors.
+   * When the host, port, or transport moves, the live TCP socket is
+   * dropped so the next send reconnects to the new target. The cursor
+   * never moves — a revision loses no events and replays none. A patch
+   * identical to the live values is a silent no-op. A real revision is
+   * audited as `audit_sink_revised` with `previous` / `current`
+   * recording only the host, transport, and format — and the revision
+   * event itself is forwarded by the sink normally, so the SIEM sees
+   * the sink was re-pointed. Always set; throws `Error` when no syslog
+   * sink was configured — enable it first with `enableSyslogSink`
+   * (WR-488). This only swaps the collector / envelope / knobs; the
+   * cursor file is untouched, and a revision is never persisted — a
+   * restart restores the construction-time config. Direct sink users
+   * use `SyslogAuditSink.reviseOptions` instead — calling the sink
+   * method on a server-owned sink would skip the `audit_sink_revised`
+   * audit.
+   */
+  reviseSyslogSink?: (patch: SyslogSinkRevision) => void;
   /**
    * WR-427: live-revise the outbound payload schema registry — swap,
    * add, or clear per-endpoint rules at runtime, no restart. The
@@ -22196,10 +22223,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   // still works. Already enabled throws `Error`: never build a
   // second worker on the same audit log — two sinks would race one
   // cursor file and double-poll one offset (see the "Build one per
-  // audit log" note in syslog-sink.ts). There is no reviseSyslogSink
-  // yet, so the error must not point at one — re-pointing an enabled
-  // sink still needs a restart. Start before appending the audit
-  // event: the first start takes the current log tail as its offset,
+  // audit log" note in syslog-sink.ts). Already enabled throws
+  // `Error` — use `reviseSyslogSink` (WR-489) to move an enabled sink.
+  // Start before appending the audit event: the first start takes the current log tail as its offset,
   // so an event appended first would sit before the tail and never be
   // forwarded — starting first lets the SIEM see the enable event
   // itself. The enable reuses the `audit_sink_revised` action with
@@ -22208,13 +22234,13 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   // resolved transport/format, so the audit reflects the live config.
   // The syslog sink has no config snapshot, so this returns `void`:
   // the collector receiving the event is the proof of enablement.
-  // Once enabled there is no revision chain (unlike WR-487); the
-  // server close path stops the worker with the server — no extra
-  // wiring. The enable is not persisted: a restart restores the
-  // unconfigured construction state.
+  // Once enabled, the WR-489 revision chain works on the same
+  // `syslogSink` cell, and the server close path stops the worker with
+  // the server — no extra wiring. The enable is not persisted: a
+  // restart restores the unconfigured construction state.
   server.enableSyslogSink = (sinkOpts: SyslogAuditSinkOptions): void => {
     if (syslogSink !== undefined) {
-      throw new Error("enableSyslogSink: syslog sink is already enabled");
+      throw new Error("enableSyslogSink: syslog sink is already enabled — use reviseSyslogSink");
     }
     const sink = new SyslogAuditSink(opts.auditLog, sinkOpts);
     syslogSink = sink;
@@ -22227,6 +22253,35 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         transport: sinkOpts.transport ?? "udp",
         format: sinkOpts.format ?? "rfc5424",
       },
+    });
+  };
+
+  // WR-489: live syslog-sink revision. The sink owns the config and
+  // validates the whole patch first (an illegal value throws
+  // `RangeError` and the live config is left completely intact); the
+  // server only snapshots before/after. A same-value revision is a
+  // silent no-op — the sink's revision counter does not move, so
+  // nothing is audited. A real revision is audited as
+  // `audit_sink_revised` with `previous` / `current` recording only
+  // the host, transport, and format, never secret material (a syslog
+  // sink carries none). The revision event is appended to the audit
+  // log, so the sink forwards it to the new target normally — the
+  // SIEM sees the sink was re-pointed. Stats and the cursor are
+  // untouched: a revision loses no events and replays none.
+  server.reviseSyslogSink = (patch: SyslogSinkRevision): void => {
+    if (syslogSink === undefined) {
+      throw new Error(
+        "reviseSyslogSink: syslog sink is not configured — enable it first with enableSyslogSink"
+      );
+    }
+    const prev = syslogSink.configSnapshot();
+    syslogSink.reviseOptions(patch);
+    const next = syslogSink.configSnapshot();
+    if (next.version === prev.version) return; // Same-value: silent no-op.
+    opts.auditLog.append({
+      event: "audit_sink_revised",
+      previous: { host: prev.host, transport: prev.transport, format: prev.format },
+      current: { host: next.host, transport: next.transport, format: next.format },
     });
   };
 

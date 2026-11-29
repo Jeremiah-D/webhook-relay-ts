@@ -205,6 +205,60 @@ const DEFAULT_SEND_TIMEOUT_MS = 10_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 5_000;
 
 /**
+ * WR-489: partial live revision of the sink config, applied by
+ * `SyslogAuditSink.reviseOptions`. Every field is optional: an omitted
+ * field keeps its live value. `cursorFile` and `now` are deliberately
+ * absent — a revision never moves the cursor (changing the cursor file
+ * would fork offsets) and never swaps the clock.
+ */
+export interface SyslogSinkRevision {
+  /** New collector hostname or IP. */
+  host?: string;
+  /** New collector port (1-65535). */
+  port?: number;
+  /** New transport (`udp` or `tcp`). */
+  transport?: SyslogTransport;
+  /** New facility (number 0-23 or name). */
+  facility?: number | string;
+  /** New message format (`rfc5424` or `cef`). */
+  format?: SyslogFormat;
+  /** New APP-NAME in the envelope. */
+  appName?: string;
+  /** New HOSTNAME in the envelope. */
+  hostname?: string;
+  /** New CEF device version. */
+  productVersion?: string;
+  /** New per-event send attempt bound (>= 1). */
+  maxAttempts?: number;
+  /** New wait before the first retry in ms. */
+  initialBackoffMs?: number;
+  /** New backoff ceiling in ms. */
+  maxBackoffMs?: number;
+  /** New idle wait between log polls in ms. */
+  pollIntervalMs?: number;
+  /** New per-attempt send timeout in ms. */
+  sendTimeoutMs?: number;
+  /** New per-attempt TCP connect timeout in ms. */
+  connectTimeoutMs?: number;
+}
+
+/**
+ * WR-489: the live sink config — only the collector identity, the
+ * envelope, and the format — plus the revision counter, so the server
+ * can audit a real revision (and recognise a same-value no-op). A
+ * syslog sink carries no secret material, so the snapshot can name
+ * the full target.
+ */
+export interface SyslogSinkConfigSnapshot {
+  host: string;
+  port: number;
+  transport: SyslogTransport;
+  facility: number;
+  format: SyslogFormat;
+  version: number;
+}
+
+/**
  * Resolve a facility number or name to its number. Exported so
  * embedders can validate config the same way the sink does.
  */
@@ -361,6 +415,28 @@ function resolveConfig(opts: SyslogAuditSinkOptions, auditLogPath: string): Reso
     cursorFile,
     now,
   };
+}
+
+/** WR-489: resolved configs equal field by field (`now` compares by identity — it is never revised). */
+function syslogSinkConfigsEqual(a: ResolvedSyslogSinkConfig, b: ResolvedSyslogSinkConfig): boolean {
+  return (
+    a.host === b.host &&
+    a.port === b.port &&
+    a.transport === b.transport &&
+    a.facility === b.facility &&
+    a.format === b.format &&
+    a.appName === b.appName &&
+    a.hostname === b.hostname &&
+    a.productVersion === b.productVersion &&
+    a.maxAttempts === b.maxAttempts &&
+    a.initialBackoffMs === b.initialBackoffMs &&
+    a.maxBackoffMs === b.maxBackoffMs &&
+    a.pollIntervalMs === b.pollIntervalMs &&
+    a.sendTimeoutMs === b.sendTimeoutMs &&
+    a.connectTimeoutMs === b.connectTimeoutMs &&
+    a.cursorFile === b.cursorFile &&
+    a.now === b.now
+  );
 }
 
 function joinDirname(path: string, file: string): string {
@@ -534,11 +610,30 @@ export function cefLine(eventName: string, rec: Record<string, unknown>, product
 /**
  * Forwards audit-log events to a syslog collector on a background
  * worker. Build one per audit log; `start()` begins forwarding,
- * `stop()` halts it. The zero value is unusable.
+ * `stop()` halts it. The zero value is unusable. Live-revisable via
+ * `reviseOptions` (WR-489) — the collector, transport, facility,
+ * format, and knobs move at runtime; the cursor never moves.
  */
 export class SyslogAuditSink {
   private readonly auditLog: AuditLog;
-  private readonly cfg: ResolvedSyslogSinkConfig;
+  // WR-489: deliberately *not* readonly — `reviseOptions` swaps the
+  // whole resolved config atomically; `deliver()` captures the config
+  // it starts with, so an in-flight event finishes on its own config.
+  private cfg: ResolvedSyslogSinkConfig;
+  // WR-489: the live construction-time options, kept so
+  // `reviseOptions` can merge a patch over the live values (notably
+  // `cursorFile`, which a revision must never move). Replaced
+  // wholesale on each real revision.
+  private liveOpts: SyslogAuditSinkOptions;
+  /** WR-489: revision counter; bumps only on a real change. */
+  private revisionVersion = 0;
+  /**
+   * WR-489: bumps when the TCP target moves, so a connect already in
+   * flight is discarded instead of becoming the live socket for the
+   * new target (the in-flight event retries on its captured config,
+   * which still names the old target).
+   */
+  private tcpEpoch = 0;
   private started = false;
   private stopRequested = false;
   private pollTimer: NodeJS.Timeout | undefined;
@@ -563,6 +658,7 @@ export class SyslogAuditSink {
     }
     this.auditLog = auditLog;
     this.cfg = resolveConfig(opts, auditLog.filePath);
+    this.liveOpts = { ...opts };
   }
 
   /**
@@ -616,6 +712,86 @@ export class SyslogAuditSink {
   /** Last forwarded byte offset in the audit log. */
   cursorOffset(): number {
     return this.offset;
+  }
+
+  /**
+   * WR-489: the live sink config — the collector identity, the
+   * envelope, and the format — plus the revision counter, so the
+   * server can audit a real revision (and recognise a same-value
+   * no-op) without ever seeing secret material (a syslog sink
+   * carries none).
+   */
+  configSnapshot(): SyslogSinkConfigSnapshot {
+    return {
+      host: this.cfg.host,
+      port: this.cfg.port,
+      transport: this.cfg.transport,
+      facility: this.cfg.facility,
+      format: this.cfg.format,
+      version: this.revisionVersion,
+    };
+  }
+
+  /**
+   * WR-489: live-revise the sink config — the collector, transport,
+   * facility, format, and knobs — with no restart and no worker stop.
+   * The patch is partial: an omitted field keeps its live value. The
+   * whole patch is validated first by re-resolving the merged options
+   * with `resolveConfig` — the same gates construction uses — so an
+   * illegal value throws `RangeError` and the live config stays
+   * completely unchanged. The new config applies from the next event
+   * (and the next poll for `pollIntervalMs`); an in-flight delivery
+   * finishes on the config it started with — `deliver()` captures its
+   * config up front, so one event's retries never split across two
+   * collectors — and the cursor never moves: a revision loses no
+   * events and replays none. When the host, port, or transport moves,
+   * the live TCP socket is dropped (and a connect already in flight
+   * is discarded via the epoch guard in `connectTcp`), so the next
+   * send reconnects to the new target; a UDP socket needs no action.
+   * `cursorFile` and `now` are never revised: a patch carrying them
+   * leaves the live values untouched. A patch identical to the live
+   * values is a silent no-op. The sink itself holds no audit policy —
+   * the server audits a real revision as `audit_sink_revised` (host,
+   * transport, and format only).
+   */
+  reviseOptions(patch: SyslogSinkRevision): void {
+    if (patch === null || typeof patch !== "object" || Array.isArray(patch)) {
+      throw new RangeError(
+        `syslog sink: revision patch must be an object, got ${JSON.stringify(patch)}`
+      );
+    }
+    // Only the revisable fields are picked up: `cursorFile` and `now`
+    // can never ride along in a patch, by construction.
+    const merged: SyslogAuditSinkOptions = {
+      ...this.liveOpts,
+      ...(patch.host !== undefined ? { host: patch.host } : {}),
+      ...(patch.port !== undefined ? { port: patch.port } : {}),
+      ...(patch.transport !== undefined ? { transport: patch.transport } : {}),
+      ...(patch.facility !== undefined ? { facility: patch.facility } : {}),
+      ...(patch.format !== undefined ? { format: patch.format } : {}),
+      ...(patch.appName !== undefined ? { appName: patch.appName } : {}),
+      ...(patch.hostname !== undefined ? { hostname: patch.hostname } : {}),
+      ...(patch.productVersion !== undefined ? { productVersion: patch.productVersion } : {}),
+      ...(patch.maxAttempts !== undefined ? { maxAttempts: patch.maxAttempts } : {}),
+      ...(patch.initialBackoffMs !== undefined ? { initialBackoffMs: patch.initialBackoffMs } : {}),
+      ...(patch.maxBackoffMs !== undefined ? { maxBackoffMs: patch.maxBackoffMs } : {}),
+      ...(patch.pollIntervalMs !== undefined ? { pollIntervalMs: patch.pollIntervalMs } : {}),
+      ...(patch.sendTimeoutMs !== undefined ? { sendTimeoutMs: patch.sendTimeoutMs } : {}),
+      ...(patch.connectTimeoutMs !== undefined ? { connectTimeoutMs: patch.connectTimeoutMs } : {}),
+    };
+    // Validate-then-apply: the merged config must pass the
+    // construction gates before the live config moves.
+    const next = resolveConfig(merged, this.auditLog.filePath);
+    if (syslogSinkConfigsEqual(this.cfg, next)) return; // Same-value revision: silent no-op.
+    const targetMoved =
+      next.host !== this.cfg.host || next.port !== this.cfg.port || next.transport !== this.cfg.transport;
+    this.cfg = next;
+    this.liveOpts = merged;
+    this.revisionVersion += 1;
+    if (targetMoved) {
+      this.tcpEpoch += 1;
+      this.dropTcp();
+    }
   }
 
   private loop(): void {
@@ -701,15 +877,19 @@ export class SyslogAuditSink {
    * the cursor.
    */
   private async deliver(line: Buffer, eventName: string, rec: Record<string, unknown>): Promise<boolean> {
-    const frame = this.formatFrame(eventName, line, rec);
-    let backoff = this.cfg.initialBackoffMs;
+    // WR-489: capture the config this event starts with — a revision
+    // mid-delivery must not split one event's retries across two
+    // collectors. The next event picks up the revised config.
+    const cfg = this.cfg;
+    const frame = this.formatFrame(cfg, eventName, line, rec);
+    let backoff = cfg.initialBackoffMs;
     for (let attempt = 1; ; attempt++) {
       if (this.stopRequested) return false;
       try {
-        if (this.cfg.transport === "udp") {
-          await this.sendUdp(frame);
+        if (cfg.transport === "udp") {
+          await this.sendUdp(cfg, frame);
         } else {
-          await this.sendTcp(frame);
+          await this.sendTcp(cfg, frame);
         }
         this.sent++;
         return true;
@@ -718,32 +898,37 @@ export class SyslogAuditSink {
         // A failed TCP write may have desynchronized the octet-counted
         // stream — the next attempt always starts on a fresh
         // connection.
-        if (this.cfg.transport === "tcp") this.dropTcp();
-        if (attempt >= this.cfg.maxAttempts) {
-          this.deadLetter(eventName, attempt, (err as Error).message);
+        if (cfg.transport === "tcp") this.dropTcp();
+        if (attempt >= cfg.maxAttempts) {
+          this.deadLetter(cfg, eventName, attempt, (err as Error).message);
           return true;
         }
         if (!(await this.sleepInterruptible(backoff))) return false;
-        backoff = Math.min(backoff * 2, this.cfg.maxBackoffMs);
+        backoff = Math.min(backoff * 2, cfg.maxBackoffMs);
       }
     }
   }
 
   /**
    * Build the framed syslog message via the exported pure
-   * {@link buildSyslogFrame} — the class only supplies its resolved
-   * envelope parameters.
+   * {@link buildSyslogFrame} — the class only supplies the resolved
+   * envelope parameters of the config the event started with.
    */
-  private formatFrame(eventName: string, line: Buffer, rec: Record<string, unknown>): Buffer {
+  private formatFrame(
+    cfg: ResolvedSyslogSinkConfig,
+    eventName: string,
+    line: Buffer,
+    rec: Record<string, unknown>
+  ): Buffer {
     return buildSyslogFrame(
       {
-        facility: this.cfg.facility,
-        format: this.cfg.format,
-        appName: this.cfg.appName,
-        hostname: this.cfg.hostname,
-        productVersion: this.cfg.productVersion,
-        now: this.cfg.now,
-        transport: this.cfg.transport,
+        facility: cfg.facility,
+        format: cfg.format,
+        appName: cfg.appName,
+        hostname: cfg.hostname,
+        productVersion: cfg.productVersion,
+        now: cfg.now,
+        transport: cfg.transport,
       },
       eventName,
       line,
@@ -770,18 +955,18 @@ export class SyslogAuditSink {
     return this.udp;
   }
 
-  /** One UDP datagram. Rejects on send error or timeout. */
-  private sendUdp(frame: Buffer): Promise<void> {
+  /** One UDP datagram, to the target the event started with. Rejects on send error or timeout. */
+  private sendUdp(cfg: ResolvedSyslogSinkConfig, frame: Buffer): Promise<void> {
     const sock = this.udpSocket();
     return withTimeout(
       new Promise<void>((resolve, reject) => {
-        sock.send(frame, 0, frame.length, this.cfg.port, this.cfg.host, (err) => {
+        sock.send(frame, 0, frame.length, cfg.port, cfg.host, (err) => {
           if (err) reject(err);
           else resolve();
         });
       }),
-      this.cfg.sendTimeoutMs,
-      `syslog sink: UDP send to ${this.cfg.host}:${this.cfg.port}`
+      cfg.sendTimeoutMs,
+      `syslog sink: UDP send to ${cfg.host}:${cfg.port}`
     );
   }
 
@@ -799,11 +984,11 @@ export class SyslogAuditSink {
   }
 
   /** A connected TCP socket, establishing one when needed. Never throws spuriously: rejects on failure. */
-  private tcpSocket(): Promise<TcpSocket> {
+  private tcpSocket(cfg: ResolvedSyslogSinkConfig): Promise<TcpSocket> {
     const live = this.tcp;
     if (live !== null && !live.destroyed && !live.pending) return Promise.resolve(live);
     if (this.tcpConnect === null) {
-      this.tcpConnect = this.connectTcp().then(
+      this.tcpConnect = this.connectTcp(cfg).then(
         (sock) => {
           this.tcpConnect = null;
           return sock;
@@ -818,9 +1003,15 @@ export class SyslogAuditSink {
   }
 
   /** Establish the TCP connection with a bounded connect timeout. */
-  private connectTcp(): Promise<TcpSocket> {
+  private connectTcp(cfg: ResolvedSyslogSinkConfig): Promise<TcpSocket> {
+    // WR-489: capture the epoch — if the target moves while this
+    // connect is in flight, discard the socket instead of keeping a
+    // connection to the old target as the live one. The deliver
+    // retries on its captured config and reconnects to the right
+    // target.
+    const epoch = this.tcpEpoch;
     return new Promise<TcpSocket>((resolve, reject) => {
-      const sock = createConnection({ host: this.cfg.host, port: this.cfg.port });
+      const sock = createConnection({ host: cfg.host, port: cfg.port });
       const timer = setTimeout(() => {
         cleanup();
         try {
@@ -828,8 +1019,8 @@ export class SyslogAuditSink {
         } catch {
           // Destroy is best-effort here.
         }
-        reject(new Error(`syslog sink: TCP connect to ${this.cfg.host}:${this.cfg.port} timed out after ${this.cfg.connectTimeoutMs}ms`));
-      }, this.cfg.connectTimeoutMs);
+        reject(new Error(`syslog sink: TCP connect to ${cfg.host}:${cfg.port} timed out after ${cfg.connectTimeoutMs}ms`));
+      }, cfg.connectTimeoutMs);
       timer.unref();
       const cleanup = (): void => {
         clearTimeout(timer);
@@ -842,6 +1033,15 @@ export class SyslogAuditSink {
       };
       const onConnect = (): void => {
         cleanup();
+        if (epoch !== this.tcpEpoch) {
+          try {
+            sock.destroy();
+          } catch {
+            // Destroy is best-effort here.
+          }
+          reject(new Error("syslog sink: TCP target revised during connect"));
+          return;
+        }
         // Any later socket error drops the connection: the next send
         // reconnects. (Octet counting needs an intact stream.)
         sock.on("error", () => this.dropTcp());
@@ -862,11 +1062,11 @@ export class SyslogAuditSink {
     });
   }
 
-  /** One RFC 5425 octet-counted frame. Rejects on write error or timeout. */
-  private sendTcp(frame: Buffer): Promise<void> {
+  /** One RFC 5425 octet-counted frame, to the target the event started with. Rejects on write error or timeout. */
+  private sendTcp(cfg: ResolvedSyslogSinkConfig, frame: Buffer): Promise<void> {
     return withTimeout(
       (async () => {
-        const sock = await this.tcpSocket();
+        const sock = await this.tcpSocket(cfg);
         if (this.stopRequested) throw new Error("syslog sink: stopping");
         const payload = Buffer.concat([Buffer.from(`${frame.length} `, "utf8"), frame]);
         await new Promise<void>((resolve, reject) => {
@@ -882,8 +1082,8 @@ export class SyslogAuditSink {
           });
         });
       })(),
-      this.cfg.sendTimeoutMs,
-      `syslog sink: TCP send to ${this.cfg.host}:${this.cfg.port}`
+      cfg.sendTimeoutMs,
+      `syslog sink: TCP send to ${cfg.host}:${cfg.port}`
     );
   }
 
@@ -893,16 +1093,21 @@ export class SyslogAuditSink {
    * cursor move past it. The line itself is never forwarded — by this
    * sink or the webhook one, which skips the same event name.
    */
-  private deadLetter(eventName: string, attempts: number, lastError: string): void {
+  private deadLetter(
+    cfg: ResolvedSyslogSinkConfig,
+    eventName: string,
+    attempts: number,
+    lastError: string
+  ): void {
     this.deadLetters++;
     const entry: Record<string, unknown> = {
       event: AUDIT_SINK_DEAD_LETTER_EVENT,
       eventName,
       sink: "syslog",
-      sinkHost: this.cfg.host,
-      sinkPort: this.cfg.port,
-      transport: this.cfg.transport,
-      format: this.cfg.format,
+      sinkHost: cfg.host,
+      sinkPort: cfg.port,
+      transport: cfg.transport,
+      format: cfg.format,
       attempts,
       lastError,
     };
