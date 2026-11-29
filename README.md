@@ -7169,7 +7169,10 @@ never touch the audit or delivery paths: failures are counted
 (`uploadFailures`) and retried on the next seal's scan; an uploaded
 segment is renamed to `<name>.jsonl.uploaded` (local bytes kept) unless
 `deleteLocalAfterUpload: true` deletes it; `dryRun: true` rehearses by
-recording the intended keys with zero network I/O.
+recording the intended keys with zero network I/O. Live-enableable when
+unset via `server.enableAuditS3(...)` (WR-490) — same options, no
+restart; it backfills segments sealed before the enable, and the enable
+event itself only reaches S3 with the next sealed segment.
 
 ## Dead-letter S3 archive offload (opt-in)
 

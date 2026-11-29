@@ -2702,7 +2702,9 @@ export interface RelayServerOptions {
    * WR-116 SigV4 pipeline. Uploads run fire-and-forget on each seal and
    * never touch the audit or delivery paths — failures are counted in
    * the offloader's stats and retried on the next seal. Unset by
-   * default.
+   * default. Live-enableable when unset via `server.enableAuditS3`
+   * (WR-490) — same options, no restart, backfills segments sealed
+   * before the enable.
    */
   auditS3?: AuditS3OffloadConfig;
   /**
@@ -7886,6 +7888,33 @@ export interface RelayServer extends Server {
    * persisted.
    */
   enableSyslogSink?: (sinkOpts: SyslogAuditSinkOptions) => void;
+  /**
+   * WR-490: live-enable the audit-log S3 offload on a relay
+   * constructed without one — no restart. The full options are
+   * required (`sealedDir` must equal the injected `auditLog`'s
+   * `sealedDir`, else `RangeError` — a live enable must never scan
+   * the wrong directory): the offloader is constructed first, so an
+   * illegal endpoint / bucket / region / secretRef throws `RangeError`
+   * and the relay stays unconfigured — a later legal enable still
+   * works. The offloader is then installed and hooked to
+   * `onAuditSegmentSealed`, so it offloads on the next seal exactly
+   * like a startup-configured one. The enable is audited as
+   * `audit_sink_revised` with `previous: null` and `current`
+   * recording only the endpoint origin, the bucket, and the key
+   * prefix — never secret material (the `secretRef` is a reference
+   * name and is not recorded either). The enable event itself is
+   * written to the live audit file, so — unlike the webhook/syslog
+   * tail workers — it only reaches S3 with the next sealed segment;
+   * enabling is not the same as "the enable event is already in S3".
+   * Enabling also runs one immediate scan, so segments sealed before
+   * the enable are backfilled (failures are counted and retried on
+   * the next seal, as ever). Always set; throws `RangeError` when the
+   * audit log has no `sealedDir`, and `Error` when an offloader is
+   * already enabled. Returns `void`: the offloader exposes no config
+   * snapshot. A restart restores the unconfigured construction state;
+   * the enable is not persisted.
+   */
+  enableAuditS3?: (s3Opts: AuditS3OffloadConfig) => void;
   /**
    * WR-489: live-revise the audit-event syslog sink — the collector,
    * transport, facility, format, and knobs — at runtime, no restart.
@@ -13622,7 +13651,10 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       "createRelayServer: `auditS3` requires the AuditLog to be constructed with `sealedDir`"
     );
   }
-  const auditS3Offloader =
+  // WR-490: the audit S3 offloader is a mutable cell (like the
+  // WR-486 hedgedSender cell): a startup-configured offloader is
+  // installed here, and `enableAuditS3` installs one at runtime.
+  let auditS3Offloader: AuditS3Offloader | undefined =
     opts.auditS3 !== undefined ? new AuditS3Offloader(opts.auditS3) : undefined;
   if (auditS3Offloader !== undefined) {
     // WR-190: fire-and-forget offload on each audit segment seal. The
@@ -22254,6 +22286,62 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         format: sinkOpts.format ?? "rfc5424",
       },
     });
+  };
+
+  // WR-490: live enable of the audit-log S3 offload on a relay
+  // constructed without one. Validate-then-apply, in order: the audit
+  // log must have a `sealedDir` (the startup gate's wording — the
+  // offloader only ever sees sealed segments); the configured
+  // `sealedDir` must equal the audit log's (a mismatch would scan the
+  // wrong directory and silently idle — the startup path never
+  // checks this, the live path must); an already-enabled offloader
+  // throws `Error` (never build a second offloader or hook a second
+  // seal handler — one segment would PUT twice). The offloader is
+  // constructed next, so `assertValidAuditS3Config`'s illegal
+  // endpoint / bucket / region / secretRef throws `RangeError` before
+  // the live cell moves — a bad enable leaves the relay unconfigured
+  // and a later legal enable still works. Then the cell is assigned
+  // and the seal hook is registered (the startup wiring, verbatim),
+  // the enable is audited as `audit_sink_revised` with `previous:
+  // null` (the WR-487/488 enable-family precedent — no new action),
+  // recording only the endpoint origin, the bucket, and the key
+  // prefix — never secret material, and the `secretRef` name is not
+  // recorded either — and one immediate fire-and-forget scan
+  // backfills segments sealed before the enable (`scanAndUpload()`
+  // never throws; failures are counted for the next seal's retry).
+  // The enable event itself lands in the live audit file and only
+  // reaches S3 with the next sealed segment — enabling is not the
+  // same as "the enable event is already in S3". The enable is not
+  // persisted: a restart restores the unconfigured construction state.
+  server.enableAuditS3 = (s3Opts: AuditS3OffloadConfig): void => {
+    if (opts.auditLog.sealedDir === undefined) {
+      throw new RangeError(
+        "enableAuditS3: `auditS3` requires the AuditLog to be constructed with `sealedDir`"
+      );
+    }
+    if (s3Opts.sealedDir !== opts.auditLog.sealedDir) {
+      throw new RangeError(
+        "enableAuditS3: `auditS3.sealedDir` must match the AuditLog's `sealedDir`"
+      );
+    }
+    if (auditS3Offloader !== undefined) {
+      throw new Error("enableAuditS3: audit S3 offload is already enabled");
+    }
+    const offloader = new AuditS3Offloader(s3Opts);
+    auditS3Offloader = offloader;
+    opts.auditLog.onAuditSegmentSealed(() => {
+      void offloader.scanAndUpload();
+    });
+    opts.auditLog.append({
+      event: "audit_sink_revised",
+      previous: null,
+      current: {
+        origin: new URL(s3Opts.endpoint).origin,
+        bucket: s3Opts.bucket,
+        keyPrefix: s3Opts.keyPrefix ?? "",
+      },
+    });
+    void offloader.scanAndUpload();
   };
 
   // WR-489: live syslog-sink revision. The sink owns the config and
