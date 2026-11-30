@@ -134,6 +134,49 @@ export interface DeadLetterS3OffloadConfig {
   requestTimeoutMs?: number;
 }
 
+/**
+ * WR-494: partial live revision of the offload config, applied by
+ * `DeadLetterS3Offloader.reviseOptions`. Every field is optional: an omitted
+ * field keeps its live value. `markerDir` and `secretResolver` are
+ * deliberately absent — a revision never moves the marker directory
+ * (it would lose the restart-surviving upload marks) and never swaps
+ * the resolver function (a function cannot be re-validated from a
+ * patch).
+ */
+export interface DeadLetterS3Revision {
+  /** New store endpoint (http(s) URL, no trailing slash). */
+  endpoint?: string;
+  /** New bucket. */
+  bucket?: string;
+  /** New AWS region. */
+  region?: string;
+  /** New key prefix inside the bucket (normalized to slash-terminated). */
+  keyPrefix?: string;
+  /** New AWS access key id. */
+  accessKeyId?: string;
+  /** New secret-store reference (a name, never the raw secret). */
+  secretRef?: string;
+  /** New delete-local-after-upload flag. */
+  deleteLocalAfterUpload?: boolean;
+  /** New dry-run flag. */
+  dryRun?: boolean;
+  /** New per-request timeout in ms (positive finite). */
+  requestTimeoutMs?: number;
+}
+
+/**
+ * WR-494: the live offload config — only the routing identity — plus
+ * the revision counter, so the server can audit a real revision (and
+ * recognise a same-value no-op). `secretRef` is a reference name and
+ * is never recorded; the snapshot carries no secret material.
+ */
+export interface DeadLetterS3ConfigSnapshot {
+  endpoint: string;
+  bucket: string;
+  keyPrefix: string;
+  version: number;
+}
+
 /** One archived dead-letter entry: payload-bearing, decrypted, full bytes. */
 export interface DeadLetterArchiveDocument {
   /** Archive document version ({@link DEAD_LETTER_S3_DOCUMENT_VERSION}). */
@@ -326,11 +369,22 @@ export function buildDeadLetterArchiveDocument(
  * never fail a delivery.
  */
 export class DeadLetterS3Offloader {
-  private readonly cfg: DeadLetterS3OffloadConfig;
+  // WR-494: deliberately *not* readonly — `reviseOptions` swaps the
+  // whole resolved config atomically; `uploadEntry` captures the
+  // config it starts with, so an in-flight upload finishes on its
+  // own config.
+  private cfg: DeadLetterS3OffloadConfig;
   private readonly source: DeadLetterS3Source;
-  private readonly keyPrefix: string;
-  private readonly secretResolver: SecretResolver;
-  private readonly requestTimeoutMs: number;
+  private keyPrefix: string;
+  private secretResolver: SecretResolver;
+  private requestTimeoutMs: number;
+  // WR-494: the live construction-time options, kept so
+  // `reviseOptions` can merge a patch over the live values (notably
+  // `markerDir` and `secretResolver`, which a revision must never
+  // move). Replaced wholesale on each real revision.
+  private liveOpts: DeadLetterS3OffloadConfig;
+  /** WR-494: revision counter; bumps only on a real change. */
+  private revisionVersion = 0;
   private readonly uploadedIds = new Set<string>();
   private uploaded = 0;
   private uploadFailures = 0;
@@ -347,6 +401,7 @@ export class DeadLetterS3Offloader {
       );
     }
     this.cfg = config;
+    this.liveOpts = { ...config };
     this.source = source;
     this.keyPrefix = normalizeKeyPrefix(config.keyPrefix ?? "");
     this.secretResolver = config.secretResolver ?? defaultSecretResolver;
@@ -365,7 +420,11 @@ export class DeadLetterS3Offloader {
    * URI-encoded so ids containing `/` cannot escape the date prefix.
    */
   entryObjectKey(entry: DeadLetterEntry): string {
-    return `${this.keyPrefix}${archiveDatePart(entry.deadLetteredAt)}/deadletter-${encodeURIComponent(entry.id)}.json`;
+    return this.objectKeyFor(this.keyPrefix, entry);
+  }
+
+  private objectKeyFor(keyPrefix: string, entry: DeadLetterEntry): string {
+    return `${keyPrefix}${archiveDatePart(entry.deadLetteredAt)}/deadletter-${encodeURIComponent(entry.id)}.json`;
   }
 
   /** Intended keys from dry-run scans, in scan order. */
@@ -382,45 +441,141 @@ export class DeadLetterS3Offloader {
   }
 
   /**
+   * WR-494: the live offload config — the endpoint, bucket, and key
+   * prefix — plus the revision counter, so the server can audit a
+   * real revision (and recognise a same-value no-op) without ever
+   * seeing secret material (the `secretRef` is a reference name and
+   * is not recorded).
+   */
+  configSnapshot(): DeadLetterS3ConfigSnapshot {
+    return {
+      endpoint: this.cfg.endpoint,
+      bucket: this.cfg.bucket,
+      keyPrefix: this.keyPrefix,
+      version: this.revisionVersion,
+    };
+  }
+
+  /**
+   * WR-494: live-revise the offload config — the endpoint, bucket,
+   * region, key prefix, access key id, secret reference, flags, and
+   * timeout — with no restart. The patch is partial: an omitted field
+   * keeps its live value. The whole patch is validated first by
+   * re-running `assertValidDeadLetterS3Config` over the merged options
+   * — the same gates construction uses — so an illegal value throws
+   * `RangeError` and the live config stays completely unchanged. The
+   * new config applies from the next entry (a revision landing
+   * between two entries of one scan sends the later entry to the
+   * new target); an upload already in flight finishes on the config
+   * it started with — `uploadEntry` captures its config up front,
+   * so one entry's signing and PUT never split across two targets.
+   * `markerDir` and `secretResolver` are never revised: a patch
+   * carrying them leaves the live values untouched. A patch identical
+   * to the live values is a silent no-op. Stats counters are not
+   * reset by a revision and dry-run keys only ever append — a
+   * revision loses no entries and replays none: entries already
+   * marked uploaded are never re-scanned, and pending entries
+   * upload on the next scan under the new target and key prefix
+   * (deterministic keys, so the old bucket keeps no stray object).
+   * The offloader itself holds no audit policy — the server audits a
+   * real revision as `dead_letter_s3_revised` (endpoint origin,
+   * bucket, and key prefix only).
+   */
+  reviseOptions(patch: DeadLetterS3Revision): void {
+    if (patch === null || typeof patch !== "object" || Array.isArray(patch)) {
+      throw new RangeError(
+        `dead-letter S3 offload: revision patch must be an object, got ${JSON.stringify(patch)}`
+      );
+    }
+    // Only the revisable fields are picked up: `markerDir` and
+    // `secretResolver` can never ride along in a patch, by
+    // construction.
+    const merged: DeadLetterS3OffloadConfig = {
+      ...this.liveOpts,
+      ...(patch.endpoint !== undefined ? { endpoint: patch.endpoint } : {}),
+      ...(patch.bucket !== undefined ? { bucket: patch.bucket } : {}),
+      ...(patch.region !== undefined ? { region: patch.region } : {}),
+      ...(patch.keyPrefix !== undefined ? { keyPrefix: patch.keyPrefix } : {}),
+      ...(patch.accessKeyId !== undefined ? { accessKeyId: patch.accessKeyId } : {}),
+      ...(patch.secretRef !== undefined ? { secretRef: patch.secretRef } : {}),
+      ...(patch.deleteLocalAfterUpload !== undefined
+        ? { deleteLocalAfterUpload: patch.deleteLocalAfterUpload }
+        : {}),
+      ...(patch.dryRun !== undefined ? { dryRun: patch.dryRun } : {}),
+      ...(patch.requestTimeoutMs !== undefined ? { requestTimeoutMs: patch.requestTimeoutMs } : {}),
+    };
+    // Validate-then-apply: the merged config must pass the
+    // construction gates before the live config moves.
+    assertValidDeadLetterS3Config(merged, "DeadLetterS3Offloader");
+    if (
+      merged.endpoint === this.cfg.endpoint &&
+      merged.bucket === this.cfg.bucket &&
+      merged.region === this.cfg.region &&
+      normalizeKeyPrefix(merged.keyPrefix ?? "") === this.keyPrefix &&
+      merged.accessKeyId === this.cfg.accessKeyId &&
+      merged.secretRef === this.cfg.secretRef &&
+      (merged.deleteLocalAfterUpload ?? false) === (this.cfg.deleteLocalAfterUpload ?? false) &&
+      (merged.dryRun ?? false) === (this.cfg.dryRun ?? false) &&
+      (merged.requestTimeoutMs ?? DEAD_LETTER_S3_REQUEST_TIMEOUT_MS) === this.requestTimeoutMs
+    ) {
+      return; // Same-value revision: silent no-op.
+    }
+    this.cfg = merged;
+    this.liveOpts = merged;
+    this.keyPrefix = normalizeKeyPrefix(merged.keyPrefix ?? "");
+    this.secretResolver = merged.secretResolver ?? defaultSecretResolver;
+    this.requestTimeoutMs = merged.requestTimeoutMs ?? DEAD_LETTER_S3_REQUEST_TIMEOUT_MS;
+    this.revisionVersion += 1;
+  }
+
+  /**
    * Upload one dead-letter entry. Throws `DeadLetterS3Error` on any
    * failure (missing secret, transport error, non-2xx status).
    * Idempotent: the object key is deterministic, so a retry of the
    * same entry is a PUT to the same key — no duplicate objects.
    */
   async uploadEntry(entry: DeadLetterEntry): Promise<DeadLetterUploadResult> {
-    const key = this.entryObjectKey(entry);
-    if (this.cfg.dryRun === true) {
+    // WR-494: capture the config up front — a revision landing
+    // mid-upload must not split one entry's key, signing, and PUT
+    // across two targets; the entry finishes on the config it
+    // started with.
+    const cfg = this.cfg;
+    const keyPrefix = this.keyPrefix;
+    const secretResolver = this.secretResolver;
+    const requestTimeoutMs = this.requestTimeoutMs;
+    const key = this.objectKeyFor(keyPrefix, entry);
+    if (cfg.dryRun === true) {
       this.dryRunKeys.push(key);
       return { entry: entry.id, key, ok: true, dryRun: true };
     }
     const body = Buffer.from(
       JSON.stringify(buildDeadLetterArchiveDocument(entry, (e) => this.source.decrypt(e)))
     );
-    const secret = this.secretResolver(this.cfg.secretRef);
+    const secret = secretResolver(cfg.secretRef);
     if (secret === undefined || secret === "") {
       throw new DeadLetterS3Error(
         entry.id,
-        `secret unavailable (secretRef "${this.cfg.secretRef}" did not resolve)`
+        `secret unavailable (secretRef "${cfg.secretRef}" did not resolve)`
       );
     }
     const payloadHash = createHash("sha256").update(body).digest("hex");
     const signed = signAwsSigV4({
       method: "PUT",
-      url: this.objectUrl(key),
+      url: this.objectUrl(cfg, key),
       body,
-      credentials: { accessKeyId: this.cfg.accessKeyId, secretAccessKey: secret },
-      region: this.cfg.region,
+      credentials: { accessKeyId: cfg.accessKeyId, secretAccessKey: secret },
+      region: cfg.region,
       service: "s3",
       extraSignedHeaders: { "x-amz-content-sha256": payloadHash },
     });
-    const status = await this.putObject(key, body, signed, payloadHash);
+    const status = await this.putObject(cfg, key, body, signed, payloadHash, requestTimeoutMs);
     if (status < 200 || status >= 300) {
       throw new DeadLetterS3Error(
         entry.id,
-        `PUT ${this.cfg.endpoint}/${this.cfg.bucket}/${key} -> HTTP ${status}`
+        `PUT ${cfg.endpoint}/${cfg.bucket}/${key} -> HTTP ${status}`
       );
     }
-    this.markUploaded(entry.id);
+    this.markUploaded(entry.id, cfg.deleteLocalAfterUpload === true);
     this.uploaded += 1;
     return { entry: entry.id, key, ok: true };
   }
@@ -448,18 +603,20 @@ export class DeadLetterS3Offloader {
     return results;
   }
 
-  private objectUrl(key: string): string {
-    return `${this.cfg.endpoint}/${this.cfg.bucket}/${encodeS3Key(key)}`;
+  private objectUrl(cfg: DeadLetterS3OffloadConfig, key: string): string {
+    return `${cfg.endpoint}/${cfg.bucket}/${encodeS3Key(key)}`;
   }
 
   private putObject(
+    cfg: DeadLetterS3OffloadConfig,
     key: string,
     body: Buffer,
     signed: { authorization: string; amzDate: string },
-    payloadHash: string
+    payloadHash: string,
+    requestTimeoutMs: number
   ): Promise<number> {
     return new Promise((resolve, reject) => {
-      const url = new URL(this.objectUrl(key));
+      const url = new URL(this.objectUrl(cfg, key));
       const requestFn = url.protocol === "https:" ? httpsRequest : httpRequest;
       const fail = (message: string): void => {
         reject(new DeadLetterS3Error(basename(key), `PUT transport failed: ${message}`));
@@ -492,9 +649,9 @@ export class DeadLetterS3Offloader {
         return;
       }
       req.on("error", (err) => fail(err.message));
-      req.setTimeout(this.requestTimeoutMs, () => {
+      req.setTimeout(requestTimeoutMs, () => {
         req.destroy();
-        fail(`timed out after ${this.requestTimeoutMs}ms`);
+        fail(`timed out after ${requestTimeoutMs}ms`);
       });
       req.end(body);
     });
@@ -506,9 +663,13 @@ export class DeadLetterS3Offloader {
    * never thrown — the marker is bookkeeping, not the upload. With
    * `deleteLocalAfterUpload`, the entry is additionally purged from
    * the local dead-letter store (also best-effort: an un-purgeable
-   * entry is simply re-marked on the next scan).
+   * entry is simply re-marked on the next scan). The purge flag is
+   * passed in from the upload's captured config (WR-494), so a
+   * revision landing mid-upload cannot flip the purge decision for
+   * the entry already in flight; `markerDir` is never revised, so it
+   * is read from the live config.
    */
-  private markUploaded(entryId: string): void {
+  private markUploaded(entryId: string, deleteLocalAfterUpload: boolean): void {
     this.uploadedIds.add(entryId);
     try {
       if (this.cfg.markerDir !== undefined) {
@@ -521,7 +682,7 @@ export class DeadLetterS3Offloader {
     } catch {
       /* best effort: the entry will be re-uploaded (idempotent key) */
     }
-    if (this.cfg.deleteLocalAfterUpload === true && this.source.purge !== undefined) {
+    if (deleteLocalAfterUpload && this.source.purge !== undefined) {
       try {
         this.source.purge(entryId);
       } catch {

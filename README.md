@@ -7232,8 +7232,14 @@ timer. A relay built without one can switch it on at runtime with
 letters accumulated before the enable, audited as
 `dead_letter_s3_enabled` with `previous: null` and `current` recording
 only the endpoint origin, bucket, and key prefix — never secret
-material); a second enable throws `Error` pointing at the future
-`reviseDeadLetterS3`. The enable is not persisted across restarts.
+material); a second enable throws `Error` pointing at
+`reviseDeadLetterS3` (WR-494) — the live revision of the endpoint,
+bucket, region, key prefix, access key id, secret reference, flags,
+and timeout, audited as `dead_letter_s3_revised` with
+`previous`/`current` recording only the endpoint origin, bucket, and
+key prefix; the marker directory and the secret resolver never move,
+and a revision is not persisted across restarts. The enable is not
+persisted across restarts.
 
 ## SQS delivery sink (opt-in)
 
@@ -14924,7 +14930,11 @@ purge opt-in, `dryRun` rehearsal with zero network I/O. Wired into the
 server by WR-493: `deadLetterS3` at construction (or
 `server.enableDeadLetterS3` live, audited as
 `dead_letter_s3_enabled`), with every new dead letter triggering a
-scan from the queue's `onDeadLetter` hook. Orthogonal to
+scan from the queue's `onDeadLetter` hook. Live-revisable by WR-494:
+`server.reviseDeadLetterS3` moves the offload target and knobs at
+runtime (audited as `dead_letter_s3_revised`); the marker directory
+and the secret resolver never move, and a revision is not persisted.
+Orthogonal to
 WR-188 (payload-free metadata) and WR-128 (local operator download).
 
 ### Operator/intake plane split

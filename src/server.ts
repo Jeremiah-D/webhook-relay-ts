@@ -539,6 +539,7 @@ import {
 import {
   DeadLetterS3Offloader,
   type DeadLetterS3OffloadConfig,
+  type DeadLetterS3Revision,
   type DeadLetterS3Source,
 } from "./deadletter-s3.ts";
 import { resolveOrderedConfig } from "./ordered.ts";
@@ -2733,8 +2734,11 @@ export interface RelayServerOptions {
    * and retried on the next dead letter. Unset by default.
    * Live-enableable when unset via `server.enableDeadLetterS3`
    * (WR-493) — same options, no restart, backfills dead letters
-   * accumulated before the enable. There is no live revision yet
-   * (`reviseDeadLetterS3` is a separate future item).
+   * accumulated before the enable. Live-revisable via
+   * `server.reviseDeadLetterS3` (WR-494) — the endpoint, bucket,
+   * region, key prefix, access key id, secret reference, flags, and
+   * timeout move at runtime; the marker directory and the secret
+   * resolver never move.
    */
   deadLetterS3?: DeadLetterS3OffloadConfig;
   /**
@@ -7965,8 +7969,8 @@ export interface RelayServer extends Server {
    * one immediate scan, so dead letters accumulated before the
    * enable are backfilled (failures are counted and retried on the
    * next dead letter, as ever). Always set; throws `Error` when an
-   * offloader is already enabled — use `reviseDeadLetterS3` (not yet
-   * implemented; a restart re-points a construction-time offload).
+   * offloader is already enabled — use `reviseDeadLetterS3` (WR-494)
+   * to move it.
    * Returns `void`. A restart restores the unconfigured construction
    * state; the enable is not persisted.
    */
@@ -8056,6 +8060,35 @@ export interface RelayServer extends Server {
    * offloader would skip the `audit_sink_revised` audit.
    */
   reviseArchiveS3?: (patch: ArchiveS3Revision) => void;
+  /**
+   * WR-494: live-revise the dead-letter S3 offload — the endpoint,
+   * bucket, region, key prefix, access key id, secret reference,
+   * delete-local flag, dry-run flag, and request timeout — at runtime,
+   * no restart. The patch is partial: an omitted field keeps its live
+   * value. The whole patch is validated first (an illegal value throws
+   * `RangeError` and the live config is untouched), and the new config
+   * applies from the next dead letter; entries already uploaded are
+   * never re-sent, and an upload already in flight finishes on the
+   * config it started with — its signing and PUT never split across
+   * two targets. The marker directory and the secret resolver never
+   * move. A patch identical to the live values is a silent no-op. A
+   * real revision is audited as `dead_letter_s3_revised` with
+   * `previous` / `current` recording only the endpoint origin, the
+   * bucket, and the key prefix — never secret material (the
+   * `secretRef` is a reference name and is not recorded either) — and
+   * the revision event itself is written to the live audit file, so it
+   * is not itself a dead-letter entry and never reaches the
+   * dead-letter S3 bucket. Always set; throws `Error` when no
+   * dead-letter S3 offload was configured — enable it first with
+   * `enableDeadLetterS3` (WR-493). This only swaps the offload target
+   * / knobs; the deterministic keys and the `.uploaded` markers are
+   * untouched, and a revision is never persisted — a restart restores
+   * the construction-time config. Direct offloader users use
+   * `DeadLetterS3Offloader.reviseOptions` instead — calling the
+   * offloader method on a server-owned offloader would skip the
+   * `dead_letter_s3_revised` audit.
+   */
+  reviseDeadLetterS3?: (patch: DeadLetterS3Revision) => void;
   /**
    * WR-427: live-revise the outbound payload schema registry — swap,
    * add, or clear per-endpoint rules at runtime, no restart. The
@@ -22631,6 +22664,47 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     if (next.version === prev.version) return; // Same-value: silent no-op.
     opts.auditLog.append({
       event: "audit_sink_revised",
+      previous: {
+        origin: new URL(prev.endpoint).origin,
+        bucket: prev.bucket,
+        keyPrefix: prev.keyPrefix,
+      },
+      current: {
+        origin: new URL(next.endpoint).origin,
+        bucket: next.bucket,
+        keyPrefix: next.keyPrefix,
+      },
+    });
+  };
+
+  // WR-494: live dead-letter-S3-offload revision. The offloader owns
+  // the config and validates the whole patch first (an illegal value
+  // throws `RangeError` and the live config is left completely
+  // intact); the server only snapshots before/after. A same-value
+  // revision is a silent no-op — the offloader's revision counter
+  // does not move, so nothing is audited. A real revision is audited
+  // as `dead_letter_s3_revised` — a new action in the `*_revised`
+  // family, not `audit_sink_revised` (that action belongs to the
+  // audit-log S3 offload, and to the archive S3 offload) — with
+  // `previous` / `current` recording only the endpoint origin, the
+  // bucket, and the key prefix, never secret material (the `secretRef`
+  // name is not recorded either). The revision event is appended to
+  // the audit log — never to the dead-letter S3 stream — so it is
+  // not itself a dead-letter entry. Stats and the `.uploaded` markers
+  // are untouched: a revision loses no entries and replays none;
+  // pending entries upload on the next scan under the new target.
+  server.reviseDeadLetterS3 = (patch: DeadLetterS3Revision): void => {
+    if (deadLetterS3Offloader === undefined) {
+      throw new Error(
+        "reviseDeadLetterS3: dead-letter S3 offload is not configured — enable it first with enableDeadLetterS3"
+      );
+    }
+    const prev = deadLetterS3Offloader.configSnapshot();
+    deadLetterS3Offloader.reviseOptions(patch);
+    const next = deadLetterS3Offloader.configSnapshot();
+    if (next.version === prev.version) return; // Same-value: silent no-op.
+    opts.auditLog.append({
+      event: "dead_letter_s3_revised",
       previous: {
         origin: new URL(prev.endpoint).origin,
         bucket: prev.bucket,
