@@ -7263,6 +7263,22 @@ export class RetryQueue {
   }
 
   /**
+   * WR-493: remove a dead-letter entry from the local store (the
+   * `purge` hook the dead-letter S3 offloader uses for its
+   * `deleteLocalAfterUpload` opt-in). Reuses the retention purge
+   * path below: journaled (WR-49) and counted toward
+   * `getDeadLetterStats().purged`, so a restarted process never
+   * resurrects the entry. Returns `true` when the entry was actually
+   * removed. Unlike a retention purge, no `dead_letter_purged` audit
+   * event is emitted — the successful S3 upload is the compliance
+   * record for the removal, and the offloader's purge is best-effort
+   * bookkeeping, never a delivery-path event.
+   */
+  purgeDeadLetter(id: string): boolean {
+    return this.removeDeadLetterEntry(id) !== undefined;
+  }
+
+  /**
    * WR-128: open a dead-letter entry's payload for operator export.
    * Entries sealed at rest (WR-11) are transparently decrypted;
    * cleartext entries are returned as-is. Throws when the entry is

@@ -7222,6 +7222,19 @@ intended keys with zero network I/O. Orthogonal to `src/archive-s3.ts`
 (WR-188: payload-free delivery-event metadata) and to the WR-128 local
 CSV/JSONL export.
 
+**Server wiring (WR-493)** — the class alone uploads nothing: pass
+`deadLetterS3` to `createRelayServer` and the relay constructs the
+offloader at startup (an illegal config throws `RangeError` and the
+relay never starts) and triggers a fire-and-forget scan from the
+queue's `onDeadLetter` hook on every new dead letter — no cron, no
+timer. A relay built without one can switch it on at runtime with
+`server.enableDeadLetterS3(opts)` (same options, backfills dead
+letters accumulated before the enable, audited as
+`dead_letter_s3_enabled` with `previous: null` and `current` recording
+only the endpoint origin, bucket, and key prefix — never secret
+material); a second enable throws `Error` pointing at the future
+`reviseDeadLetterS3`. The enable is not persisted across restarts.
+
 ## SQS delivery sink (opt-in)
 
 Some downstreams are not HTTP endpoints at all: they are Amazon SQS
@@ -14907,7 +14920,11 @@ SigV4 pipeline and the same conventions as the archive offload above:
 `scanAndUpload()` that never throws (failures counted in
 `uploadFailures`, retried on the next scan), `<entryId>.uploaded`
 markers (in memory + optional `markerDir`), `deleteLocalAfterUpload`
-purge opt-in, `dryRun` rehearsal with zero network I/O. Orthogonal to
+purge opt-in, `dryRun` rehearsal with zero network I/O. Wired into the
+server by WR-493: `deadLetterS3` at construction (or
+`server.enableDeadLetterS3` live, audited as
+`dead_letter_s3_enabled`), with every new dead letter triggering a
+scan from the queue's `onDeadLetter` hook. Orthogonal to
 WR-188 (payload-free metadata) and WR-128 (local operator download).
 
 ### Operator/intake plane split

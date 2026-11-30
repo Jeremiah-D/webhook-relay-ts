@@ -536,6 +536,11 @@ import {
   type AuditS3OffloadConfig,
   type AuditS3Revision,
 } from "./audit-s3.ts";
+import {
+  DeadLetterS3Offloader,
+  type DeadLetterS3OffloadConfig,
+  type DeadLetterS3Source,
+} from "./deadletter-s3.ts";
 import { resolveOrderedConfig } from "./ordered.ts";
 import { buildDeliverySnapshot } from "./delivery-status.ts";
 import type { EndpointConfigPatch } from "./hotreload.ts";
@@ -2716,6 +2721,22 @@ export interface RelayServerOptions {
    * sealed directory and the secret resolver never move.
    */
   auditS3?: AuditS3OffloadConfig;
+  /**
+   * WR-493: opt-in S3-compatible offload of dead-letter entries (see
+   * `src/deadletter-s3.ts`). Unlike the audit/archive offloads, there
+   * is no sealed directory to gate on — the offloader reads the live
+   * dead-letter list through the WR-128 `DeadLetterExportSource`
+   * interface, and every new dead letter triggers a fire-and-forget
+   * `scanAndUpload()` from the queue's `onDeadLetter` hook (the entry
+   * is already in the list when the hook fires). Uploads never touch
+   * the delivery path — failures are counted in the offloader's stats
+   * and retried on the next dead letter. Unset by default.
+   * Live-enableable when unset via `server.enableDeadLetterS3`
+   * (WR-493) — same options, no restart, backfills dead letters
+   * accumulated before the enable. There is no live revision yet
+   * (`reviseDeadLetterS3` is a separate future item).
+   */
+  deadLetterS3?: DeadLetterS3OffloadConfig;
   /**
    * Opt-in graceful shutdown on SIGTERM/SIGINT: stop accepting new
    * connections, wait up to `timeoutMs` (default 30_000) for in-flight
@@ -7927,6 +7948,30 @@ export interface RelayServer extends Server {
    */
   enableAuditS3?: (s3Opts: AuditS3OffloadConfig) => void;
   /**
+   * WR-493: live-enable the dead-letter S3 offload on a relay
+   * constructed without one — no restart. The full options are
+   * required: the offloader is constructed first, so an illegal
+   * endpoint / bucket / region / secretRef throws `RangeError` and
+   * the relay stays unconfigured — a later legal enable still works.
+   * The offloader is then installed, so every new dead letter
+   * triggers a fire-and-forget scan exactly like a
+   * startup-configured one. The enable is audited as
+   * `dead_letter_s3_enabled` with `previous: null` and `current`
+   * recording only the endpoint origin, the bucket, and the key
+   * prefix — never secret material (the `secretRef` is a reference
+   * name and is not recorded either). The enable event itself is
+   * written to the live audit file; it is not a dead-letter entry
+   * and never reaches the dead-letter S3 bucket. Enabling also runs
+   * one immediate scan, so dead letters accumulated before the
+   * enable are backfilled (failures are counted and retried on the
+   * next dead letter, as ever). Always set; throws `Error` when an
+   * offloader is already enabled — use `reviseDeadLetterS3` (not yet
+   * implemented; a restart re-points a construction-time offload).
+   * Returns `void`. A restart restores the unconfigured construction
+   * state; the enable is not persisted.
+   */
+  enableDeadLetterS3?: (s3Opts: DeadLetterS3OffloadConfig) => void;
+  /**
    * WR-489: live-revise the audit-event syslog sink — the collector,
    * transport, facility, format, and knobs — at runtime, no restart.
    * The patch is partial: an omitted field keeps its live value. The
@@ -12623,6 +12668,12 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     (opts.endpointHealth ?? opts.retry?.endpointHealth)?.onEndpointDegraded;
   let operatorEndpointRecoveredCallback: ((info: EndpointRecoveredInfo) => void) | undefined =
     (opts.endpointHealth ?? opts.retry?.endpointHealth)?.onEndpointRecovered;
+  // WR-493: the dead-letter S3 offloader cell (like the WR-490 audit
+  // S3 cell): a startup-configured offloader is installed below, and
+  // `enableDeadLetterS3` installs one at runtime. Declared here — the
+  // queue's `onDeadLetter` wrapper below reads the cell at call time,
+  // so every new dead letter triggers a scan once an offloader exists.
+  let deadLetterS3Offloader: DeadLetterS3Offloader | undefined;
   const queue = new RetryQueue({
     // WR-146: the queue talks to the hedged wrapper (a pure pass-through
     // when hedging is off) so the server's `defaultSender` handle keeps
@@ -13447,6 +13498,14 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // cannot bypass the `dead_letter` audit (nor the transform /
       // schema / integrity / response-too-large lines above it).
       operatorDeadLetterCallback?.(item, attempts, lastError, failureClass, summary);
+      // WR-493: fire-and-forget dead-letter S3 offload. The entry is
+      // already in the queue's dead-letter list when this hook fires
+      // (retry.ts pushes before invoking `onDeadLetter`), so the scan
+      // sees it. `scanAndUpload()` never throws and never touches the
+      // delivery path; entries already uploaded are skipped by the
+      // offloader's marker set, and failures are counted for the next
+      // scan's retry. Unset when no offloader is configured.
+      void deadLetterS3Offloader?.scanAndUpload();
     },
     onCircuitStateChange: (endpoint, from, to, tenant) => {
       const event =
@@ -13764,6 +13823,27 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
             : undefined,
       })
     : undefined;
+  // WR-493: the offloader's view of the live dead-letter store — the
+  // WR-128 export source plus the queue's purge path for
+  // `deleteLocalAfterUpload`.
+  function deadLetterS3Source(): DeadLetterS3Source {
+    return {
+      entries: () => queue.getDeadLetter(),
+      decrypt: (e) => queue.decryptDeadLetterPayload(e),
+      purge: (id) => queue.purgeDeadLetter(id),
+    };
+  }
+  // WR-493: dead-letter S3 offload — the offloader reads the live
+  // dead-letter list through the WR-128 export source (see the
+  // `onDeadLetter` hook above for the trigger). Constructed here, so
+  // an illegal config throws `RangeError` and the relay never starts
+  // (the `DeadLetterS3Offloader` constructor validates). No
+  // `sealedDir` gate: the source is the live queue, not sealed
+  // segments. A startup-configured offloader needs no backfill scan —
+  // the queue starts empty and the hook covers every new dead letter.
+  if (opts.deadLetterS3 !== undefined) {
+    deadLetterS3Offloader = new DeadLetterS3Offloader(opts.deadLetterS3, deadLetterS3Source());
+  }
   // WR-78: tenant usage metering for usage-based billing. One permanent
   // subscription feeds the meter from the queue's delivery events
   // (delivered / retrying / dead_letter per tenant); intake records
@@ -22405,6 +22485,47 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     });
     opts.auditLog.append({
       event: "audit_sink_revised",
+      previous: null,
+      current: {
+        origin: new URL(s3Opts.endpoint).origin,
+        bucket: s3Opts.bucket,
+        keyPrefix: s3Opts.keyPrefix ?? "",
+      },
+    });
+    void offloader.scanAndUpload();
+  };
+
+  // WR-493: live enable of the dead-letter S3 offload on a relay
+  // constructed without one. Validate-then-apply, in order: an
+  // already-enabled offloader throws `Error` (never build a second
+  // offloader — two offloaders would race the same entries and the
+  // second would re-PUT them; use `reviseDeadLetterS3` to move an
+  // enabled offloader once it exists). The offloader is constructed
+  // next, so `assertValidDeadLetterS3Config`'s illegal endpoint /
+  // bucket / region / secretRef throws `RangeError` before the live
+  // cell moves — a bad enable leaves the relay unconfigured and a
+  // later legal enable still works. Then the cell is assigned (the
+  // `onDeadLetter` hook reads it at call time, so later dead letters
+  // trigger scans exactly like a startup-configured offloader), the
+  // enable is audited as `dead_letter_s3_enabled` with `previous:
+  // null` — a new action in the `*_enabled` family, not
+  // `audit_sink_revised` (that action belongs to the audit-log S3
+  // offload) — recording only the endpoint origin, the bucket, and
+  // the key prefix, never secret material, and one immediate
+  // fire-and-forget scan backfills dead letters accumulated before
+  // the enable (`scanAndUpload()` never throws; failures are counted
+  // for the next dead letter's retry). The enable is not persisted:
+  // a restart restores the unconfigured construction state.
+  server.enableDeadLetterS3 = (s3Opts: DeadLetterS3OffloadConfig): void => {
+    if (deadLetterS3Offloader !== undefined) {
+      throw new Error(
+        "enableDeadLetterS3: dead-letter S3 offload is already enabled — use reviseDeadLetterS3"
+      );
+    }
+    const offloader = new DeadLetterS3Offloader(s3Opts, deadLetterS3Source());
+    deadLetterS3Offloader = offloader;
+    opts.auditLog.append({
+      event: "dead_letter_s3_enabled",
       previous: null,
       current: {
         origin: new URL(s3Opts.endpoint).origin,
