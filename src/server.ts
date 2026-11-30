@@ -2702,7 +2702,9 @@ export interface RelayServerOptions {
    * `server.reviseArchiveS3` (WR-492) — the endpoint, bucket, region,
    * key prefix, access key id, secret reference, flags, and timeout
    * move at runtime; the sealed directory and the secret resolver
-   * never move.
+   * never move. Live-enableable when unset via
+   * `server.enableArchiveS3` (WR-495) — same options, no restart,
+   * backfills segments sealed before the enable.
    */
   archiveS3?: ArchiveS3OffloadConfig;
   /**
@@ -7952,6 +7954,32 @@ export interface RelayServer extends Server {
    */
   enableAuditS3?: (s3Opts: AuditS3OffloadConfig) => void;
   /**
+   * WR-495: live-enable the delivery-event archive S3 offload on a
+   * relay constructed without one — no restart. The full options are
+   * required: the offloader is constructed first, so an illegal
+   * endpoint / bucket / region / secretRef throws `RangeError` and
+   * the relay stays unconfigured — a later legal enable still works.
+   * The offloader is then installed, so every new seal triggers a
+   * fire-and-forget scan exactly like a startup-configured one (the
+   * seal hook reads the mutable offloader cell at call time). The
+   * enable is audited as `archive_s3_enabled` with `previous: null`
+   * and `current` recording only the endpoint origin, the bucket, and
+   * the key prefix — never secret material (the `secretRef` is a
+   * reference name and is not recorded either). The enable event
+   * itself is written to the live audit file, so it only reaches the
+   * archive S3 with the next sealed delivery-event segment: it is
+   * never itself an archived delivery event. Enabling also runs one
+   * immediate scan, so segments sealed before the enable are
+   * backfilled (failures are counted and retried on the next seal, as
+   * ever). Always set; throws `RangeError` when the relay has no
+   * `eventArchive.sealedDir`, or when `s3Opts.sealedDir` does not
+   * match it, and `Error` when an offloader is already enabled — use
+   * `reviseArchiveS3` (WR-492) to move it.
+   * Returns `void`. A restart restores the unconfigured construction
+   * state; the enable is not persisted.
+   */
+  enableArchiveS3?: (s3Opts: ArchiveS3OffloadConfig) => void;
+  /**
    * WR-493: live-enable the dead-letter S3 offload on a relay
    * constructed without one — no restart. The full options are
    * required: the offloader is constructed first, so an illegal
@@ -8050,8 +8078,7 @@ export interface RelayServer extends Server {
    * next sealed delivery-event segment: a revision is never itself an
    * archived delivery event. Always set; throws `Error` when no
    * archive S3 offload was configured — enable it first with
-   * `enableArchiveS3` (not yet implemented; the offload is
-   * construction-time only until then). This only swaps the offload
+   * `enableArchiveS3` (WR-495). This only swaps the offload
    * target / knobs; the seal schedule, the deterministic keys, and
    * the `.uploaded` markers are untouched, and a revision is never
    * persisted — a restart restores the construction-time config.
@@ -13838,7 +13865,14 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       "createRelayServer: `archiveS3` requires `eventArchive.sealedDir` to be set"
     );
   }
-  const archiveS3Offloader =
+  // WR-495: the archive S3 offloader is a mutable cell (like the
+  // WR-490 audit S3 cell and the WR-493 dead-letter S3 cell): a
+  // startup-configured offloader is installed here, and
+  // `enableArchiveS3` installs one at runtime. The seal hook is
+  // registered whenever the archiver exists and reads the cell at
+  // call time — with the cell empty the hook is a no-op, zero
+  // uploads, so an unconfigured relay seals exactly as before.
+  let archiveS3Offloader: ArchiveS3Offloader | undefined =
     opts.archiveS3 !== undefined ? new ArchiveS3Offloader(opts.archiveS3) : undefined;
   const eventArchiver = opts.eventArchive
     ? new DeliveryEventArchiver({
@@ -13848,12 +13882,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         // intentionally not awaited: uploads never touch the delivery
         // path, and failures are counted in the offloader's stats for
         // the next seal's scan to retry.
-        onSegmentSealed:
-          archiveS3Offloader !== undefined
-            ? () => {
-                void archiveS3Offloader.scanAndUpload();
-              }
-            : undefined,
+        onSegmentSealed: () => {
+          void archiveS3Offloader?.scanAndUpload();
+        },
       })
     : undefined;
   // WR-493: the offloader's view of the live dead-letter store — the
@@ -22518,6 +22549,65 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     });
     opts.auditLog.append({
       event: "audit_sink_revised",
+      previous: null,
+      current: {
+        origin: new URL(s3Opts.endpoint).origin,
+        bucket: s3Opts.bucket,
+        keyPrefix: s3Opts.keyPrefix ?? "",
+      },
+    });
+    void offloader.scanAndUpload();
+  };
+
+  // WR-495: live enable of the delivery-event archive S3 offload on
+  // a relay constructed without one. Validate-then-apply, in order:
+  // the relay must have an `eventArchive` with a `sealedDir` (the
+  // startup gate's wording — the offloader only ever sees sealed
+  // segments); the configured `sealedDir` must equal the archive's
+  // (a mismatch would scan the wrong directory and silently idle —
+  // the startup path never checks this, the live path must); an
+  // already-enabled offloader throws `Error` (never build a second
+  // offloader — two offloaders would race the same segments and the
+  // second would re-PUT them; use `reviseArchiveS3` (WR-492) to move
+  // an enabled offloader). The offloader is constructed next, so
+  // `assertValidArchiveS3Config`'s illegal endpoint / bucket /
+  // region / secretRef throws `RangeError` before the live cell
+  // moves — a bad enable leaves the relay unconfigured and a later
+  // legal enable still works. Then the cell is assigned (the seal
+  // hook reads it at call time, so later seals upload exactly like a
+  // startup-configured offloader), the enable is audited as
+  // `archive_s3_enabled` with `previous: null` — a new action in the
+  // `*_enabled` family, not `audit_sink_revised` (that action
+  // belongs to the audit-log S3 offload) — recording only the
+  // endpoint origin, the bucket, and the key prefix, never secret
+  // material, and one immediate fire-and-forget scan backfills
+  // segments sealed before the enable (`scanAndUpload()` never
+  // throws; failures are counted for the next seal's retry). The
+  // enable event itself lands in the live audit file and only
+  // reaches the archive S3 with the next sealed delivery-event
+  // segment — enabling is not the same as "the enable event is
+  // already in S3". The enable is not persisted: a restart restores
+  // the unconfigured construction state.
+  server.enableArchiveS3 = (s3Opts: ArchiveS3OffloadConfig): void => {
+    if (opts.eventArchive?.sealedDir === undefined) {
+      throw new RangeError(
+        "enableArchiveS3: `archiveS3` requires `eventArchive.sealedDir` to be set"
+      );
+    }
+    if (s3Opts.sealedDir !== opts.eventArchive.sealedDir) {
+      throw new RangeError(
+        "enableArchiveS3: `archiveS3.sealedDir` must match the event archive's `sealedDir`"
+      );
+    }
+    if (archiveS3Offloader !== undefined) {
+      throw new Error(
+        "enableArchiveS3: archive S3 offload is already enabled — use reviseArchiveS3"
+      );
+    }
+    const offloader = new ArchiveS3Offloader(s3Opts);
+    archiveS3Offloader = offloader;
+    opts.auditLog.append({
+      event: "archive_s3_enabled",
       previous: null,
       current: {
         origin: new URL(s3Opts.endpoint).origin,

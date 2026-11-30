@@ -14907,7 +14907,11 @@ recording only the endpoint origin, bucket, and key prefix — never secret
 material — and the revision event itself is written to the live audit
 file, never to the delivery-event archive stream. Segments sealed before
 the revision upload on the next scan under the new target, and an upload
-already in flight finishes on the config it started with. `archiveS3`
+already in flight finishes on the config it started with. Live-enableable
+when unset via `server.enableArchiveS3(...)` (WR-495) — same options, no
+restart; it backfills segments sealed before the enable (audited as
+`archive_s3_enabled`), and the enable event itself only reaches the
+archive S3 with the next sealed delivery-event segment. `archiveS3`
 without `eventArchive.sealedDir` fails fast at startup. Orthogonal to the
 dead-letter export (WR-128, local CSV/JSONL export *with* payloads) and
 to EB-163 (durable-log segment offload in realtime-event-bus): this
