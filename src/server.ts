@@ -521,6 +521,7 @@ import { DeliveryEventArchiver } from "./event-archive.ts";
 import {
   ArchiveS3Offloader,
   type ArchiveS3OffloadConfig,
+  type ArchiveS3Revision,
 } from "./archive-s3.ts";
 import {
   assertValidCloudEventsConfig,
@@ -2691,7 +2692,11 @@ export interface RelayServerOptions {
    * under a deterministic key, signed with the WR-116 SigV4 pipeline.
    * Uploads run fire-and-forget on each seal and never touch the
    * delivery path — failures are counted in the offloader's stats and
-   * retried on the next seal. Unset by default.
+   * retried on the next seal. Unset by default. Live-revisable via
+   * `server.reviseArchiveS3` (WR-492) — the endpoint, bucket, region,
+   * key prefix, access key id, secret reference, flags, and timeout
+   * move at runtime; the sealed directory and the secret resolver
+   * never move.
    */
   archiveS3?: ArchiveS3OffloadConfig;
   /**
@@ -7975,6 +7980,37 @@ export interface RelayServer extends Server {
    * `audit_sink_revised` audit.
    */
   reviseAuditS3?: (patch: AuditS3Revision) => void;
+  /**
+   * WR-492: live-revise the delivery-event archive S3 offload — the
+   * endpoint, bucket, region, key prefix, access key id, secret
+   * reference, delete-local flag, dry-run flag, and request timeout —
+   * at runtime, no restart. The patch is partial: an omitted field
+   * keeps its live value. The whole patch is validated first (an
+   * illegal value throws `RangeError` and the live config is
+   * untouched), and the new config applies from the next segment;
+   * segments already uploaded are never re-sent, and an upload
+   * already in flight finishes on the config it started with — its
+   * signing and PUT never split across two targets. The sealed
+   * directory and the secret resolver never move. A patch identical
+   * to the live values is a silent no-op. A real revision is audited
+   * as `audit_sink_revised` with `previous` / `current` recording
+   * only the endpoint origin, the bucket, and the key prefix — never
+   * secret material (the `secretRef` is a reference name and is not
+   * recorded either) — and the revision event itself is written to
+   * the live audit file, so it only reaches the archive S3 with the
+   * next sealed delivery-event segment: a revision is never itself an
+   * archived delivery event. Always set; throws `Error` when no
+   * archive S3 offload was configured — enable it first with
+   * `enableArchiveS3` (not yet implemented; the offload is
+   * construction-time only until then). This only swaps the offload
+   * target / knobs; the seal schedule, the deterministic keys, and
+   * the `.uploaded` markers are untouched, and a revision is never
+   * persisted — a restart restores the construction-time config.
+   * Direct offloader users use `ArchiveS3Offloader.reviseOptions`
+   * instead — calling the offloader method on a server-owned
+   * offloader would skip the `audit_sink_revised` audit.
+   */
+  reviseArchiveS3?: (patch: ArchiveS3Revision) => void;
   /**
    * WR-427: live-revise the outbound payload schema registry — swap,
    * add, or clear per-endpoint rules at runtime, no restart. The
@@ -22431,6 +22467,46 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const prev = auditS3Offloader.configSnapshot();
     auditS3Offloader.reviseOptions(patch);
     const next = auditS3Offloader.configSnapshot();
+    if (next.version === prev.version) return; // Same-value: silent no-op.
+    opts.auditLog.append({
+      event: "audit_sink_revised",
+      previous: {
+        origin: new URL(prev.endpoint).origin,
+        bucket: prev.bucket,
+        keyPrefix: prev.keyPrefix,
+      },
+      current: {
+        origin: new URL(next.endpoint).origin,
+        bucket: next.bucket,
+        keyPrefix: next.keyPrefix,
+      },
+    });
+  };
+
+  // WR-492: live archive-S3-offload revision. The offloader owns the
+  // config and validates the whole patch first (an illegal value throws
+  // `RangeError` and the live config is left completely intact); the
+  // server only snapshots before/after. A same-value revision is a
+  // silent no-op — the offloader's revision counter does not move, so
+  // nothing is audited. A real revision is audited as
+  // `audit_sink_revised` with `previous` / `current` recording only
+  // the endpoint origin, the bucket, and the key prefix, never secret
+  // material (the `secretRef` name is not recorded either). The
+  // revision event is appended to the audit log — never to the
+  // delivery-event archive stream — so it rides to the archive S3
+  // only with the next sealed delivery-event segment. Stats and the
+  // `.uploaded` markers are untouched: a revision loses no segments
+  // and replays none; pending segments upload on the next scan under
+  // the new target.
+  server.reviseArchiveS3 = (patch: ArchiveS3Revision): void => {
+    if (archiveS3Offloader === undefined) {
+      throw new Error(
+        "reviseArchiveS3: archive S3 offload is not configured — enable it first with enableArchiveS3"
+      );
+    }
+    const prev = archiveS3Offloader.configSnapshot();
+    archiveS3Offloader.reviseOptions(patch);
+    const next = archiveS3Offloader.configSnapshot();
     if (next.version === prev.version) return; // Same-value: silent no-op.
     opts.auditLog.append({
       event: "audit_sink_revised",

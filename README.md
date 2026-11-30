@@ -14876,8 +14876,20 @@ each seal and never touch the delivery path: failures are counted
 (`uploadFailures`) and retried on the next seal's scan; an uploaded
 segment is renamed to `<name>.jsonl.uploaded` (local bytes kept) unless
 `deleteLocalAfterUpload: true` deletes it; `dryRun: true` rehearses by
-recording the intended keys with zero network I/O. `archiveS3` without
-`eventArchive.sealedDir` fails fast at startup. Orthogonal to the
+recording the intended keys with zero network I/O. Live-revisable when
+configured via `server.reviseArchiveS3(...)` (WR-492) — the endpoint,
+bucket, region, key prefix, access key id, secret reference,
+delete-local flag, dry-run flag, and request timeout move at runtime;
+the sealed directory and the secret resolver never move. The whole patch
+is validated first (an illegal value throws `RangeError` and the live
+config is untouched); a same-value patch is a silent no-op. A real
+revision is audited as `audit_sink_revised` with `previous` / `current`
+recording only the endpoint origin, bucket, and key prefix — never secret
+material — and the revision event itself is written to the live audit
+file, never to the delivery-event archive stream. Segments sealed before
+the revision upload on the next scan under the new target, and an upload
+already in flight finishes on the config it started with. `archiveS3`
+without `eventArchive.sealedDir` fails fast at startup. Orthogonal to the
 dead-letter export (WR-128, local CSV/JSONL export *with* payloads) and
 to EB-163 (durable-log segment offload in realtime-event-bus): this
 offloads the *delivery-event archive*, payload-free metadata lines.
