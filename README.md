@@ -14911,7 +14911,13 @@ already in flight finishes on the config it started with. Live-enableable
 when unset via `server.enableArchiveS3(...)` (WR-495) — same options, no
 restart; it backfills segments sealed before the enable (audited as
 `archive_s3_enabled`), and the enable event itself only reaches the
-archive S3 with the next sealed delivery-event segment. `archiveS3`
+archive S3 with the next sealed delivery-event segment. Manually
+triggerable via `server.triggerArchiveS3Offload()` (WR-496) — runs one
+scan on demand and returns what the pass did, so a revision is walked
+at once instead of waiting for the next seal (on a quiet relay a
+revision would otherwise sit unapplied); audited as
+`archive_s3_offload_triggered` with `detail: { uploaded, failed }`,
+never the keys, and a trigger never throws for a remote failure. `archiveS3`
 without `eventArchive.sealedDir` fails fast at startup. Orthogonal to the
 dead-letter export (WR-128, local CSV/JSONL export *with* payloads) and
 to EB-163 (durable-log segment offload in realtime-event-bus): this
