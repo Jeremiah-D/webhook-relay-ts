@@ -5,6 +5,8 @@
  * downstream probe state (WR-34), per-endpoint queue depth (WR-153),
  * the global retry-budget headroom
  * (WR-38), and the top-N tenants by delivery volume (WR-78 usage meter).
+ * WR-499 adds the three S3 cold-backup lanes' read-only counts
+ * (uploaded / failures / pending per lane).
  *
  * Pure read aggregation: it only calls the queue's stats getters and the
  * usage meter's snapshot, so it has zero write impact. It complements
@@ -113,6 +115,28 @@ export interface HealthSummaryTenantUsage {
   urgent: number;
 }
 
+/**
+ * WR-499 one S3 cold-backup lane's read-only counts — the same three
+ * numbers every offloader's `stats()` reports. Counts only: no
+ * endpoint, bucket, key prefix, or secret material ever reaches the
+ * summary, so this is safe to show on the operator dashboard.
+ */
+export interface HealthSummaryS3OffloadCounts {
+  /** Segments/entries successfully uploaded (real, not dry-run). */
+  uploaded: number;
+  /** Upload attempts that failed (counted, retried on the next scan). */
+  uploadFailures: number;
+  /** Segments/entries currently awaiting upload (in dry-run: the intended keys a scan rehearsed). */
+  pending: number;
+}
+
+/** WR-499 the three S3 cold-backup lanes' read-only counts; a lane is absent when unconfigured. */
+export interface HealthSummaryS3Offload {
+  archive?: HealthSummaryS3OffloadCounts;
+  audit?: HealthSummaryS3OffloadCounts;
+  deadLetter?: HealthSummaryS3OffloadCounts;
+}
+
 /** The `GET /health/summary` response body. */
 export interface HealthSummary {
   /** ISO-8601 instant the snapshot was taken. */
@@ -124,6 +148,12 @@ export interface HealthSummary {
    * limiter is unconfigured.
    */
   inboundRateLimit?: HealthSummaryInboundRateLimit;
+  /**
+   * WR-499 S3 cold-backup offload counts (archive / audit /
+   * dead-letter); absent when no offload lane is configured, and a
+   * lane is absent when that lane is unconfigured.
+   */
+  s3Offload?: HealthSummaryS3Offload;
   /** One row per (tenant, endpoint) with any health signal, first-seen order. */
   endpoints: HealthSummaryEndpoint[];
   /** Top tenants by delivery volume in the usage window (WR-78); empty when usage metering is unconfigured. */
@@ -145,6 +175,12 @@ export interface HealthSummaryInput {
    * adaptive limiter is not configured.
    */
   inboundRateLimit?: HealthSummaryInboundRateLimit;
+  /**
+   * WR-499 the three S3 cold-backup lanes' read-only counts;
+   * `undefined` (or all lanes absent) when no offload lane is
+   * configured. Each lane carries only the three count keys.
+   */
+  s3Offload?: HealthSummaryS3Offload;
   /** Rows to keep in `tenantUsageTop`. Default 10. */
   topTenants?: number;
 }
@@ -255,6 +291,38 @@ export function buildHealthSummary(input: HealthSummaryInput): HealthSummary {
       urgent: u.urgent,
     }));
 
+  // WR-499: copy each configured lane's three counts into fresh
+  // objects — the snapshot carries counts only (no endpoint, bucket,
+  // key prefix, or secret material), and mutating the snapshot can
+  // never touch the live offloader stats. The whole section is absent
+  // when no lane is configured.
+  const copyCounts = (
+    c: HealthSummaryS3OffloadCounts
+  ): HealthSummaryS3OffloadCounts => ({
+    uploaded: c.uploaded,
+    uploadFailures: c.uploadFailures,
+    pending: c.pending,
+  });
+  const s3Offload: HealthSummaryS3Offload | undefined =
+    input.s3Offload === undefined
+      ? undefined
+      : {
+          ...(input.s3Offload.archive !== undefined
+            ? { archive: copyCounts(input.s3Offload.archive) }
+            : {}),
+          ...(input.s3Offload.audit !== undefined
+            ? { audit: copyCounts(input.s3Offload.audit) }
+            : {}),
+          ...(input.s3Offload.deadLetter !== undefined
+            ? { deadLetter: copyCounts(input.s3Offload.deadLetter) }
+            : {}),
+        };
+  const hasS3Lane =
+    s3Offload !== undefined &&
+    (s3Offload.archive !== undefined ||
+      s3Offload.audit !== undefined ||
+      s3Offload.deadLetter !== undefined);
+
   return {
     at: new Date().toISOString(),
     ...(input.retryBudget !== undefined
@@ -274,6 +342,7 @@ export function buildHealthSummary(input: HealthSummaryInput): HealthSummary {
           },
         }
       : {}),
+    ...(hasS3Lane ? { s3Offload: s3Offload! } : {}),
     endpoints: [...rows.values()],
     tenantUsageTop,
   };

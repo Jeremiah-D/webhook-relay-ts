@@ -13801,6 +13801,14 @@ read instead of correlating five series by hand:
   (`retriesPerMinute` / `depleted`); absent when the budget is disabled.
 - `tenantUsageTop` — the top-10 tenants by delivery volume in the WR-78
   usage window (empty when usage metering is unconfigured).
+- `s3Offload` — the WR-499 S3 cold-backup lanes' read-only counts
+  (`archive` / `audit` / `deadLetter`, each `uploaded` /
+  `uploadFailures` / `pending`); absent when no offload lane is
+  configured, and a lane is absent when that lane is unconfigured.
+  Counts only — no endpoint, bucket, key prefix, or secret material —
+  so an operator can see at a glance whether a cold-backup lane is
+  backlogged or failing without digging through logs. In dry-run a
+  lane's `pending` counts the intended keys a scan rehearsed.
 
 Pure read aggregation with zero write impact — fetching the summary
 emits no audit event — and the machine-readable complement of the

@@ -15401,6 +15401,23 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
                 }
               : undefined;
           })(),
+          // WR-499: surface the three S3 cold-backup lanes' read-only
+          // counts (uploaded / failures / pending); a lane is absent
+          // when unconfigured, and the whole section is absent when no
+          // lane is configured. Counts only — no endpoint, bucket, key
+          // prefix, or secret material ever reaches the summary.
+          s3Offload: (() => {
+            const archive = archiveS3Offloader?.stats;
+            const audit = auditS3Offloader?.stats;
+            const deadLetter = deadLetterS3Offloader?.stats;
+            return archive === undefined && audit === undefined && deadLetter === undefined
+              ? undefined
+              : {
+                  ...(archive !== undefined ? { archive } : {}),
+                  ...(audit !== undefined ? { audit } : {}),
+                  ...(deadLetter !== undefined ? { deadLetter } : {}),
+                };
+          })(),
         })
       );
       return;
