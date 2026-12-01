@@ -8182,6 +8182,37 @@ export interface RelayServer extends Server {
    */
   triggerAuditS3Offload?: () => Promise<AuditUploadResult[]>;
   /**
+   * WR-501: live-disable the sealed-audit-segment S3 offload — no
+   * restart. Clears the offloader cell, so the seal hook (which reads
+   * the cell at call time, with `?.`) becomes a no-op and later seals
+   * upload nothing; a bucket retired or revoked mid-flight no longer
+   * needs a whole-relay restart to stop the flow. Two audit-lane
+   * traps the archive and dead-letter lanes do not have were fixed
+   * with this disable: the construction-time seal hook read the cell
+   * without `?.`, so a cleared cell threw `TypeError` on every seal
+   * (swallowed by the audit log's error-isolated fan-out, once per
+   * seal, forever), and the `enableAuditS3` hook captured the
+   * offloader constant instead of the cell, so clearing the cell
+   * could not stop a runtime-enabled offload — both hooks now read
+   * the cell, and the hook is registered at most once per relay, so
+   * a disable followed by a re-enable never double-scans a seal.
+   * The disable is audited as `audit_s3_offload_disabled` with
+   * `detail: { origin, bucket, keyPrefix }` — the identity of the
+   * stopped target, along the enable's `previous` / `current` shape
+   * — never secret material (the `secretRef` is a reference name and
+   * is not recorded either). The disable event itself is written to
+   * the live audit file, so it only reaches the audit S3 with the
+   * next sealed audit segment after a re-enable: a disable is never
+   * itself an archived audit event. Local segments and their
+   * `.uploaded` markers are untouched: segments sealed before the
+   * disable stay pending, and a later `enableAuditS3` backfills
+   * them (an already-uploaded segment is never re-sent). Always set;
+   * throws `Error` when no audit S3 offload was configured —
+   * enable it first with `enableAuditS3` (WR-490). The disable is
+   * not persisted — a restart restores the construction-time config.
+   */
+  disableAuditS3?: () => void;
+  /**
    * WR-498: manually trigger one dead-letter S3 offload pass — no new
    * dead letter wait. Runs the offloader's `scanAndUpload()` once
    * and returns what the pass did (`DeadLetterUploadResult[]`, one
@@ -13976,14 +14007,28 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   // installed here, and `enableAuditS3` installs one at runtime.
   let auditS3Offloader: AuditS3Offloader | undefined =
     opts.auditS3 !== undefined ? new AuditS3Offloader(opts.auditS3) : undefined;
+  // WR-501: the seal hook is registered at most once per relay — here
+  // when the relay is constructed with `auditS3`, or at the first
+  // `enableAuditS3` when it was constructed without one. A disable
+  // clears only the cell, never the hook, so a re-enable must not
+  // register a second hook: two hooks would fire two concurrent scans
+  // per seal and double-PUT (scanAndUpload has no in-flight guard —
+  // WR-490's enable test already notes overlapping scans double-PUT).
+  let auditS3SealHookRegistered = false;
   if (auditS3Offloader !== undefined) {
     // WR-190: fire-and-forget offload on each audit segment seal. The
     // promise is intentionally not awaited: uploads never touch the
     // audit or delivery paths, and failures are counted in the
     // offloader's stats for the next seal's scan to retry.
+    // WR-501: the hook reads the cell at call time, with `?.` — after
+    // a `disableAuditS3` clears the cell the hook is a no-op instead
+    // of throwing `TypeError` on every seal (the throw would be
+    // swallowed by the audit log's error-isolated fan-out, once per
+    // seal, forever).
     opts.auditLog.onAuditSegmentSealed(() => {
-      void auditS3Offloader.scanAndUpload();
+      void auditS3Offloader?.scanAndUpload();
     });
+    auditS3SealHookRegistered = true;
   }
   // WR-55: persistent delivery-event archive. Subscribes to the queue's
   // delivery events and appends every event to `<dir>/events.jsonl`
@@ -22664,7 +22709,10 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   // endpoint / bucket / region / secretRef throws `RangeError` before
   // the live cell moves — a bad enable leaves the relay unconfigured
   // and a later legal enable still works. Then the cell is assigned
-  // and the seal hook is registered (the startup wiring, verbatim),
+  // and the seal hook is registered when none exists yet (WR-501: the
+  // hook reads the cell at call time, never a captured offloader —
+  // a disable after a runtime enable must stop the flow, and a
+  // re-enable after a disable must not register a second hook),
   // the enable is audited as `audit_sink_revised` with `previous:
   // null` (the WR-487/488 enable-family precedent — no new action),
   // recording only the endpoint origin, the bucket, and the key
@@ -22692,9 +22740,20 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     }
     const offloader = new AuditS3Offloader(s3Opts);
     auditS3Offloader = offloader;
-    opts.auditLog.onAuditSegmentSealed(() => {
-      void offloader.scanAndUpload();
-    });
+    // WR-501: the hook reads the cell at call time, with `?.` — the
+    // previous wiring captured the `offloader` constant, so a later
+    // `disableAuditS3` (which clears only the cell) could not stop a
+    // runtime-enabled offload: seals kept uploading to the old bucket
+    // after the disable. Registered only when no hook exists yet (the
+    // construction wiring above, or a previous enable): a second hook
+    // would double-scan each seal. Revising in place keeps the same
+    // instance, so reading the cell is equivalent for `reviseAuditS3`.
+    if (!auditS3SealHookRegistered) {
+      opts.auditLog.onAuditSegmentSealed(() => {
+        void auditS3Offloader?.scanAndUpload();
+      });
+      auditS3SealHookRegistered = true;
+    }
     opts.auditLog.append({
       event: "audit_sink_revised",
       previous: null,
@@ -23033,6 +23092,42 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       detail: { uploaded, failed },
     });
     return results;
+  };
+
+  // WR-501: live disable of the sealed-audit-segment S3 offload.
+  // Clears the offloader cell — both seal hooks (the
+  // construction-time one and the `enableAuditS3` one) read the cell
+  // at call time with `?.`, so clearing it is a clean stop: no hook
+  // to unregister, no scan in flight to cancel (a scan already
+  // running finishes on the offloader it started with, its results
+  // landing in that offloader's stats, which are dropped with it).
+  // The disable is audited as `audit_s3_offload_disabled` with
+  // `detail: { origin, bucket, keyPrefix }` — the stopped target's
+  // identity, snapshot before the cell clears (along the enable's
+  // `previous` / `current` shape), never secret material. The disable
+  // event is appended to the live audit file, so it only reaches the
+  // audit S3 with the next sealed audit segment after a re-enable.
+  // Local segments and their `.uploaded` markers are untouched:
+  // pending segments stay pending and a later `enableAuditS3`
+  // backfills them, while an already-uploaded segment is never
+  // re-sent. The disable is not persisted: a restart restores the
+  // construction-time config.
+  server.disableAuditS3 = (): void => {
+    if (auditS3Offloader === undefined) {
+      throw new Error(
+        "disableAuditS3: audit S3 offload is not configured — enable it first with enableAuditS3"
+      );
+    }
+    const prev = auditS3Offloader.configSnapshot();
+    auditS3Offloader = undefined;
+    opts.auditLog.append({
+      event: "audit_s3_offload_disabled",
+      detail: {
+        origin: new URL(prev.endpoint).origin,
+        bucket: prev.bucket,
+        keyPrefix: prev.keyPrefix,
+      },
+    });
   };
 
   // WR-498: manual trigger of the dead-letter S3 offload. Runs the

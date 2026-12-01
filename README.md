@@ -7191,7 +7191,15 @@ would otherwise sit unapplied, and after a certificate rotation or
 bucket migration the operator can verify the audit upload channel
 immediately); audited as `audit_s3_offload_triggered` with `detail: {
 uploaded, failed }`, never the keys, and a trigger never throws for a
-remote failure.
+remote failure. Live-disableable via `server.disableAuditS3()`
+(WR-501) — clears the offloader cell, so later seals upload nothing
+(no restart needed when a bucket is retired or revoked); audited as
+`audit_s3_offload_disabled` with `detail: { origin, bucket,
+keyPrefix }`, never secret material; local segments and `.uploaded`
+markers are untouched, so a later `enableAuditS3` backfills the
+still-pending ones and never re-sends an uploaded one. The disable
+event itself only reaches S3 with the next sealed segment after a
+re-enable.
 
 ## Dead-letter S3 archive offload (opt-in)
 
