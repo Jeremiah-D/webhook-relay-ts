@@ -8250,6 +8250,29 @@ export interface RelayServer extends Server {
    */
   triggerDeadLetterS3Offload?: () => Promise<DeadLetterUploadResult[]>;
   /**
+   * WR-502: live-disable the dead-letter S3 offload — no restart.
+   * Clears the offloader cell, so the `onDeadLetter` hook (which
+   * reads the cell at call time, with `?.`) becomes a no-op and later
+   * dead letters upload nothing; a bucket retired or revoked
+   * mid-flight no longer needs a whole-relay restart to stop the
+   * flow. The disable is audited as
+   * `dead_letter_s3_offload_disabled` with `detail: { origin, bucket,
+   * keyPrefix }` — the identity of the stopped target, along the
+   * enable's `previous` / `current` shape — never secret material
+   * (the `secretRef` is a reference name and is not recorded either).
+   * The disable event itself is written to the live audit file, so
+   * it is not itself a dead-letter entry and never reaches the
+   * dead-letter S3 bucket. Uploaded entries and their `.uploaded`
+   * markers are untouched, and a failed entry stays in the
+   * dead-letter list: a later `enableDeadLetterS3` backfills the
+   * still-pending ones (an already-uploaded entry is never re-sent).
+   * Always set; throws `Error` when no dead-letter S3 offload was
+   * configured — enable it first with `enableDeadLetterS3` (WR-493).
+   * The disable is not persisted — a restart restores the
+   * construction-time config.
+   */
+  disableDeadLetterS3?: () => void;
+  /**
    * WR-494: live-revise the dead-letter S3 offload — the endpoint,
    * bucket, region, key prefix, access key id, secret reference,
    * delete-local flag, dry-run flag, and request timeout — at runtime,
@@ -23171,6 +23194,41 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       detail: { uploaded, failed },
     });
     return results;
+  };
+
+  // WR-502: live disable of the dead-letter S3 offload. Clears the
+  // offloader cell — the `onDeadLetter` hook reads the cell at call
+  // time with `?.`, so clearing it is a clean stop: no hook to
+  // unregister, no scan in flight to cancel (a scan already running
+  // finishes on the offloader it started with, its results landing
+  // in that offloader's stats, which are dropped with it). The
+  // disable is audited as `dead_letter_s3_offload_disabled` with
+  // `detail: { origin, bucket, keyPrefix }` — the stopped target's
+  // identity, snapshot before the cell clears (along the enable's
+  // `previous` / `current` shape), never secret material. The disable
+  // event is appended to the live audit file, so it is not itself a
+  // dead-letter entry and never reaches the dead-letter S3 bucket.
+  // Uploaded entries and their `.uploaded` markers are untouched,
+  // and a failed entry stays in the dead-letter list: a later
+  // `enableDeadLetterS3` backfills the still-pending ones, while an
+  // already-uploaded entry is never re-sent. The disable is not
+  // persisted: a restart restores the construction-time config.
+  server.disableDeadLetterS3 = (): void => {
+    if (deadLetterS3Offloader === undefined) {
+      throw new Error(
+        "disableDeadLetterS3: dead-letter S3 offload is not configured — enable it first with enableDeadLetterS3"
+      );
+    }
+    const prev = deadLetterS3Offloader.configSnapshot();
+    deadLetterS3Offloader = undefined;
+    opts.auditLog.append({
+      event: "dead_letter_s3_offload_disabled",
+      detail: {
+        origin: new URL(prev.endpoint).origin,
+        bucket: prev.bucket,
+        keyPrefix: prev.keyPrefix,
+      },
+    });
   };
 
   // WR-494: live dead-letter-S3-offload revision. The offloader owns

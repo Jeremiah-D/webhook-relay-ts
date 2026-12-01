@@ -7263,6 +7263,16 @@ rotation or bucket migration the operator can verify the dead-letter
 upload channel immediately); audited as
 `dead_letter_s3_offload_triggered` with `detail: { uploaded, failed
 }`, never the keys, and a trigger never throws for a remote failure.
+Live-disableable via `server.disableDeadLetterS3()` (WR-502) — clears
+the offloader cell, so later dead letters upload nothing (no restart
+needed when a bucket is retired or revoked); audited as
+`dead_letter_s3_offload_disabled` with `detail: { origin, bucket,
+keyPrefix }`, never secret material; uploaded entries and their
+`.uploaded` markers are untouched, and a failed entry stays in the
+dead-letter list, so a later `enableDeadLetterS3` backfills the
+still-pending ones and never re-sends an uploaded one. The disable
+event itself is written to the live audit file, so it never reaches
+the dead-letter S3 bucket.
 The enable is not
 persisted across restarts.
 
@@ -14984,6 +14994,12 @@ scan from the queue's `onDeadLetter` hook. Live-revisable by WR-494:
 `server.reviseDeadLetterS3` moves the offload target and knobs at
 runtime (audited as `dead_letter_s3_revised`); the marker directory
 and the secret resolver never move, and a revision is not persisted.
+Live-disableable by WR-502: `server.disableDeadLetterS3` clears the
+offloader cell, so later dead letters upload nothing (audited as
+`dead_letter_s3_offload_disabled` with `detail: { origin, bucket,
+keyPrefix }`, never secret material); uploaded markers and failed
+entries are untouched, so a later `enableDeadLetterS3` backfills the
+still-pending ones and never re-sends an uploaded one.
 Orthogonal to
 WR-188 (payload-free metadata) and WR-128 (local operator download).
 
