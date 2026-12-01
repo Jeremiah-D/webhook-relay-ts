@@ -543,6 +543,7 @@ import {
   type DeadLetterS3OffloadConfig,
   type DeadLetterS3Revision,
   type DeadLetterS3Source,
+  type DeadLetterUploadResult,
 } from "./deadletter-s3.ts";
 import { resolveOrderedConfig } from "./ordered.ts";
 import { buildDeliverySnapshot } from "./delivery-status.ts";
@@ -8158,6 +8159,43 @@ export interface RelayServer extends Server {
    * offloader would skip the `audit_s3_offload_triggered` audit.
    */
   triggerAuditS3Offload?: () => Promise<AuditUploadResult[]>;
+  /**
+   * WR-498: manually trigger one dead-letter S3 offload pass — no new
+   * dead letter wait. Runs the offloader's `scanAndUpload()` once
+   * and returns what the pass did (`DeadLetterUploadResult[]`, one
+   * entry per pending dead letter), so an operator can push pending
+   * dead letters to S3 inside a maintenance window instead of waiting
+   * for the next dead letter — the only rhythm that otherwise runs a
+   * scan (the `onDeadLetter` hook) — and a target moved by
+   * `reviseDeadLetterS3` (WR-494) is walked at once instead of from
+   * the next dead letter: on a quiet relay (no new dead letters) a
+   * revision would otherwise sit unapplied indefinitely — which
+   * matters after a certificate rotation or a bucket migration, when
+   * the operator wants to verify the dead-letter upload channel at
+   * once instead of waiting for the next poisoned delivery or
+   * restarting the relay. The pass itself is unchanged: entries
+   * already uploaded are never re-sent (`.uploaded` markers), a
+   * dry-run only rehearses (keys are recorded, zero network I/O, no
+   * markers, no stat changes), and per-entry failures are counted in
+   * `uploadFailures` and retried on the next trigger — the trigger
+   * never throws for a remote failure. The trigger is audited as
+   * `dead_letter_s3_offload_triggered` with `detail: { uploaded,
+   * failed }` — the keys are never recorded, since a key names a
+   * remote object — even when there was nothing pending (a zero
+   * result is still audited, so an operator can see the trigger ran),
+   * and the trigger event itself is written to the live audit file,
+   * so it is not itself a dead-letter entry and never reaches the
+   * dead-letter S3 bucket. Stats are untouched beyond what the pass
+   * itself does: a trigger resets nothing and replays nothing.
+   * Always set; throws `Error` when no dead-letter S3 offload was
+   * configured — enable it first with `enableDeadLetterS3` (WR-493).
+   * The trigger is not persisted — a restart restores the
+   * construction-time rhythm (hook scans only). Direct offloader
+   * users use `DeadLetterS3Offloader.scanAndUpload` instead —
+   * calling the offloader method on a server-owned offloader would
+   * skip the `dead_letter_s3_offload_triggered` audit.
+   */
+  triggerDeadLetterS3Offload?: () => Promise<DeadLetterUploadResult[]>;
   /**
    * WR-494: live-revise the dead-letter S3 offload — the endpoint,
    * bucket, region, key prefix, access key id, secret reference,
@@ -22918,6 +22956,49 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const failed = results.filter((r) => !r.ok).length;
     opts.auditLog.append({
       event: "audit_s3_offload_triggered",
+      detail: { uploaded, failed },
+    });
+    return results;
+  };
+
+  // WR-498: manual trigger of the dead-letter S3 offload. Runs the
+  // offloader's `scanAndUpload()` once, on demand, and returns what
+  // the pass did — so an operator can push pending dead letters to S3
+  // inside a maintenance window instead of waiting for the next dead
+  // letter (the only rhythm that otherwise runs a scan, via the
+  // `onDeadLetter` hook), and a target moved by
+  // `reviseDeadLetterS3` (WR-494) is walked at once instead of from
+  // the next dead letter — on a quiet relay (no new dead letters) a
+  // revision would otherwise sit unapplied indefinitely, which
+  // matters after a certificate rotation or a bucket migration, when
+  // the operator wants to verify the dead-letter upload channel at
+  // once. The pass itself is unchanged: entries already uploaded are
+  // never re-sent (`.uploaded` markers), a dry-run only rehearses
+  // (keys are recorded, zero network I/O, no markers, no stat
+  // changes), and per-entry failures are counted in `uploadFailures`
+  // and retried on the next trigger — the trigger never throws for a
+  // remote failure (`scanAndUpload()` never throws). The trigger is
+  // audited as `dead_letter_s3_offload_triggered` with `detail: {
+  // uploaded, failed }` — the keys are never recorded, since a key
+  // names a remote object — even when there was nothing pending (a
+  // zero result is still audited, so an operator can see the trigger
+  // ran). The trigger event is appended to the live audit file, so it
+  // is not itself a dead-letter entry and never reaches the
+  // dead-letter S3 bucket. Stats are untouched beyond what the pass
+  // itself does: a trigger resets nothing and replays nothing. The
+  // trigger is not persisted: a restart restores the
+  // construction-time rhythm (hook scans only).
+  server.triggerDeadLetterS3Offload = async (): Promise<DeadLetterUploadResult[]> => {
+    if (deadLetterS3Offloader === undefined) {
+      throw new Error(
+        "triggerDeadLetterS3Offload: dead-letter S3 offload is not configured — enable it first with enableDeadLetterS3"
+      );
+    }
+    const results = await deadLetterS3Offloader.scanAndUpload();
+    const uploaded = results.filter((r) => r.ok && r.dryRun !== true).length;
+    const failed = results.filter((r) => !r.ok).length;
+    opts.auditLog.append({
+      event: "dead_letter_s3_offload_triggered",
       detail: { uploaded, failed },
     });
     return results;

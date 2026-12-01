@@ -7246,7 +7246,16 @@ bucket, region, key prefix, access key id, secret reference, flags,
 and timeout, audited as `dead_letter_s3_revised` with
 `previous`/`current` recording only the endpoint origin, bucket, and
 key prefix; the marker directory and the secret resolver never move,
-and a revision is not persisted across restarts. The enable is not
+and a revision is not persisted across restarts. Manually triggerable
+via `server.triggerDeadLetterS3Offload()` (WR-498) — runs one scan on
+demand and returns what the pass did, so a revision is walked at once
+instead of waiting for the next dead letter (on a quiet relay a
+revision would otherwise sit unapplied, and after a certificate
+rotation or bucket migration the operator can verify the dead-letter
+upload channel immediately); audited as
+`dead_letter_s3_offload_triggered` with `detail: { uploaded, failed
+}`, never the keys, and a trigger never throws for a remote failure.
+The enable is not
 persisted across restarts.
 
 ## SQS delivery sink (opt-in)
