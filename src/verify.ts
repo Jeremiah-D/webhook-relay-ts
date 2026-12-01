@@ -511,6 +511,47 @@ export interface StripeSignatureConfig {
   nowMs?: () => number;
 }
 
+/** WR-503: patch for {@link StripeSignatureVerifier.rotateSecrets}. */
+export interface StripeSecretsRevision {
+  /**
+   * The replacement secret set — a whole-set atomic swap, not an
+   * append. Pass `[oldKey, newKey]` for the overlap window, then
+   * `[newKey]` to close it.
+   */
+  secrets: string | string[];
+  /** New timestamp tolerance in seconds; omitted keeps the live value. */
+  toleranceSec?: number;
+}
+
+/**
+ * Shared gate for a Stripe secret set: a non-empty string or an array
+ * of non-empty strings, copied so later caller mutation cannot reach
+ * the live set. Throws `RangeError` — the constructor rethrows it as
+ * `Error` to keep its existing contract.
+ */
+function normalizeStripeSecrets(secrets: string | string[]): string[] {
+  const list = Array.isArray(secrets) ? secrets : [secrets];
+  if (list.length === 0 || list.some((s) => typeof s !== "string" || s === "")) {
+    throw new RangeError(
+      "StripeSignatureVerifier: `secrets` must be a non-empty string or an array of non-empty strings"
+    );
+  }
+  return [...list];
+}
+
+/** Shared gate for a Stripe timestamp tolerance: a non-negative finite number. */
+function normalizeStripeTolerance(toleranceSec: number | undefined, fallback: number): number {
+  const value = toleranceSec ?? fallback;
+  if (!Number.isFinite(value) || value < 0) {
+    throw new RangeError("StripeSignatureVerifier: `toleranceSec` must be a non-negative number");
+  }
+  return value;
+}
+
+function sameStringList(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((s, i) => s === b[i]);
+}
+
 /**
  * Stripe-style webhook signature verifier (WR-176). Header format:
  * `t=<unix_ts>,v1=<hex>[,v1=<hex>...]`; the signed payload is
@@ -544,27 +585,58 @@ export interface StripeSignatureConfig {
 export class StripeSignatureVerifier implements Verifier {
   readonly name = "stripe-signature";
 
-  private readonly secrets: string[];
-  private readonly toleranceSec: number;
+  private secrets: string[];
+  private toleranceSec: number;
   private readonly nowMs: () => number;
 
   constructor(config: StripeSignatureConfig) {
-    const secrets = Array.isArray(config?.secrets) ? config.secrets : [config?.secrets];
-    if (
-      secrets.length === 0 ||
-      secrets.some((s) => typeof s !== "string" || s === "")
-    ) {
-      throw new Error(
-        "StripeSignatureVerifier: `secrets` must be a non-empty string or an array of non-empty strings"
+    try {
+      this.secrets = normalizeStripeSecrets(config?.secrets);
+      this.toleranceSec = normalizeStripeTolerance(
+        config?.toleranceSec,
+        DEFAULT_STRIPE_TOLERANCE_SEC
       );
+    } catch (err) {
+      // Keep the constructor's existing contract: validation failures
+      // surface as `Error`, while rotateSecrets reports `RangeError`.
+      if (err instanceof RangeError) throw new Error(err.message);
+      throw err;
     }
-    const toleranceSec = config?.toleranceSec ?? DEFAULT_STRIPE_TOLERANCE_SEC;
-    if (!Number.isFinite(toleranceSec) || toleranceSec < 0) {
-      throw new Error("StripeSignatureVerifier: `toleranceSec` must be a non-negative number");
-    }
-    this.secrets = secrets;
-    this.toleranceSec = toleranceSec;
     this.nowMs = config?.nowMs ?? Date.now;
+  }
+
+  /**
+   * WR-503: live-rotate the signing secret set (and optionally the
+   * timestamp tolerance) without restarting the relay. The patch is
+   * validated first — an illegal secret set or tolerance throws
+   * `RangeError` and the live set is untouched. A patch identical to
+   * the live set is a silent no-op returning `false`; a real rotation
+   * returns `true`. The swap is a single reference assignment, so a
+   * `verify` already in flight finishes against the secret set it
+   * started with and only the next call sees the new set.
+   *
+   * Whole-set replacement: pass `[oldKey, newKey]` for the overlap
+   * window, then `[newKey]` to close it. Roll the secret in the
+   * Stripe dashboard first, then rotate here — after the close, a
+   * header signed with the old secret is a 401.
+   */
+  rotateSecrets(secrets: string | string[], opts?: { toleranceSec?: number }): boolean {
+    const nextSecrets = normalizeStripeSecrets(secrets);
+    const nextTolerance = normalizeStripeTolerance(opts?.toleranceSec, this.toleranceSec);
+    if (sameStringList(this.secrets, nextSecrets) && nextTolerance === this.toleranceSec) {
+      return false; // Same-value: silent no-op.
+    }
+    this.secrets = nextSecrets;
+    this.toleranceSec = nextTolerance;
+    return true;
+  }
+
+  /**
+   * WR-503: snapshot of the live secret set — only the secret count
+   * and the tolerance, never the secret material.
+   */
+  describeSecrets(): { count: number; toleranceSec: number } {
+    return { count: this.secrets.length, toleranceSec: this.toleranceSec };
   }
 
   verify(rawBody: Buffer, header: string, opts: VerifyOptions = {}): boolean {
@@ -578,7 +650,10 @@ export class StripeSignatureVerifier implements Verifier {
         return false;
       }
       const signed = Buffer.concat([Buffer.from(`${parsed.timestamp}.`, "utf8"), rawBody]);
-      for (const secret of this.secrets) {
+      // Read the live set once: a rotation mid-call must not change
+      // the secret set this verification is decided against.
+      const secrets = this.secrets;
+      for (const secret of secrets) {
         const expected = hmacSha256(secret, signed);
         for (const sig of parsed.signatures) {
           if (expected.length === sig.length && timingSafeEqual(expected, sig)) {

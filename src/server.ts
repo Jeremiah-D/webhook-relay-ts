@@ -14,12 +14,14 @@ import {
   HmacSha256Verifier,
   RotatingHmacVerifier,
   RotatingRsaPssVerifier,
+  StripeSignatureVerifier,
   selectEndpointBodyLimit,
   selectEndpointVerifier,
   signSha256,
   type EndpointBodyLimitRule,
   type EndpointVerifierRule,
   type SigningKey,
+  type StripeSecretsRevision,
   type Verifier,
 } from "./verify.ts";
 import {
@@ -8445,6 +8447,38 @@ export interface RelayServer extends Server {
    * returned snapshot never touches the live rules.
    */
   getEndpointVerifiers?: () => Array<{ pattern: string; verifier: string }> | undefined;
+  /**
+   * WR-503: live-rotate the Stripe webhook signing secrets for one
+   * pinned endpoint rule, no restart. `pattern` matches exactly one
+   * rule in the live endpoint-verifier table (the pattern string
+   * itself, not a request path — a prefix rule is matched by its
+   * full `"/hooks/*"` pattern); the rule's verifier must be a
+   * `StripeSignatureVerifier`, otherwise this throws `Error`. An
+   * un-matched pattern throws `Error`. The patch follows
+   * `StripeSecretsRevision` and is validated first (an empty secret
+   * set or a bad tolerance throws `RangeError` and the live secrets
+   * are untouched). A patch identical to the live secrets is a
+   * silent no-op with no audit event. A real rotation is audited as
+   * `stripe_secrets_rotated` with `detail: { pattern, secretCount,
+   * toleranceSec }` — counts only, never secret material. The swap
+   * is whole-set and atomic: pass `[oldKey, newKey]` for the overlap
+   * window, then `[newKey]` to close it; roll the secret in the
+   * Stripe dashboard first, then rotate here — after the close, a
+   * header signed with the old secret is a 401. The rotation takes
+   * effect from the next request; a request already verified keeps
+   * the secret set it started with. Other rules are untouched, and
+   * there is no persistence: a restart returns to the construction
+   * `secrets`. Always set.
+   */
+  rotateStripeSecrets?: (pattern: string, patch: StripeSecretsRevision) => void;
+  /**
+   * WR-503: the live Stripe secret set for one pinned endpoint rule —
+   * `{ count, toleranceSec }` (secret count and timestamp tolerance,
+   * never secret material). `undefined` when no rule matches the
+   * pattern or the matched rule's verifier is not a
+   * `StripeSignatureVerifier`. Always set.
+   */
+  getStripeSecrets?: (pattern: string) => { count: number; toleranceSec: number } | undefined;
   /**
    * WR-431: live-revise the chaos drill rules — set a new fault rule
    * for an endpoint, replace one, or clear one (`null`), no restart.
@@ -23469,6 +23503,56 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   server.getEndpointVerifiers = (): Array<{ pattern: string; verifier: string }> | undefined => {
     const snapshot = describeEndpointVerifierRules(liveEndpointVerifiers.rules);
     return snapshot === null ? undefined : snapshot;
+  };
+
+  // WR-503: live Stripe webhook secret rotation for one pinned rule.
+  // The rule is matched by its exact pattern string; a non-Stripe
+  // verifier on that pattern is an `Error` (rotating its secrets
+  // would be meaningless — only `StripeSignatureVerifier` holds a
+  // secret set). Validation happens inside `rotateSecrets` before
+  // anything is applied, and a same-value patch returns `false`, so
+  // no audit event is written for a no-op. A real rotation is
+  // audited as `stripe_secrets_rotated` with `detail: { pattern,
+  // secretCount, toleranceSec }` — counts only, never secret
+  // material. The verifier object itself is mutated in place, so a
+  // request already verified keeps the secret set it started with
+  // and the next request reads the new set. No persistence: a
+  // restart returns to the construction `secrets`.
+  server.rotateStripeSecrets = (pattern: string, patch: StripeSecretsRevision): void => {
+    const rule = liveEndpointVerifiers.rules?.find((r) => r.pattern === pattern);
+    if (rule === undefined) {
+      throw new Error(`rotateStripeSecrets: no endpoint verifier rule matches pattern "${pattern}"`);
+    }
+    if (!(rule.verifier instanceof StripeSignatureVerifier)) {
+      throw new Error(
+        `rotateStripeSecrets: verifier for pattern "${pattern}" is not a StripeSignatureVerifier`
+      );
+    }
+    const changed = rule.verifier.rotateSecrets(patch?.secrets, {
+      toleranceSec: patch?.toleranceSec,
+    });
+    if (!changed) return; // Same-value: silent no-op.
+    const snapshot = rule.verifier.describeSecrets();
+    opts.auditLog.append({
+      event: "stripe_secrets_rotated",
+      detail: {
+        pattern,
+        secretCount: snapshot.count,
+        toleranceSec: snapshot.toleranceSec,
+      },
+    });
+  };
+
+  // WR-503: live Stripe secret-set snapshot for one pinned rule —
+  // `{ count, toleranceSec }`, never secret material. `undefined`
+  // when no rule matches the pattern or the matched rule's verifier
+  // is not a `StripeSignatureVerifier`.
+  server.getStripeSecrets = (pattern: string): { count: number; toleranceSec: number } | undefined => {
+    const rule = liveEndpointVerifiers.rules?.find((r) => r.pattern === pattern);
+    if (rule === undefined || !(rule.verifier instanceof StripeSignatureVerifier)) {
+      return undefined;
+    }
+    return rule.verifier.describeSecrets();
   };
 
   // WR-431: live chaos drill rule revision. The map owns the rules

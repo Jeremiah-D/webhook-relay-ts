@@ -2369,6 +2369,15 @@ Details:
   values (upstream-side rotation) and the verifier accepts multiple
   configured secrets (relay-side rotation): any (secret, `v1`) pair that
   matches authenticates.
+- **Live rotation.** `server.rotateStripeSecrets("/hooks/stripe", { secrets })`
+  swaps the whole secret set without restarting: pass `[oldKey, newKey]`
+  for the overlap window, then `[newKey]` to close it. Roll the secret in
+  the Stripe dashboard first, then rotate here — after the close, a header
+  signed with the old secret is a 401. A same-value rotation is a silent
+  no-op; a real one is audited as `stripe_secrets_rotated` (pattern,
+  secret count, tolerance — never key material).
+  `server.getStripeSecrets(pattern)` reports `{ count, toleranceSec }`. A
+  restart returns to the construction-time secrets.
 - **Timestamp is mandatory.** A missing `t=` (unparsable header) or a
   timestamp outside `toleranceSec` (default 300s, both directions) is an
   explicit rejection — replay protection, never a silent pass.
