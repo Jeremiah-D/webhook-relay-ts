@@ -7183,7 +7183,15 @@ no-op. A real revision is audited as `audit_sink_revised` with
 `previous` / `current` recording only the endpoint origin, bucket, and
 key prefix — never secret material. Segments sealed before the revision
 upload on the next scan under the new target, and an upload already in
-flight finishes on the config it started with.
+flight finishes on the config it started with. Manually triggerable
+via `server.triggerAuditS3Offload()` (WR-497) — runs one scan on
+demand and returns what the pass did, so a revision is walked at once
+instead of waiting for the next seal (on a quiet relay a revision
+would otherwise sit unapplied, and after a certificate rotation or
+bucket migration the operator can verify the audit upload channel
+immediately); audited as `audit_s3_offload_triggered` with `detail: {
+uploaded, failed }`, never the keys, and a trigger never throws for a
+remote failure.
 
 ## Dead-letter S3 archive offload (opt-in)
 

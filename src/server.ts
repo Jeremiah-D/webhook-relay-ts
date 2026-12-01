@@ -536,6 +536,7 @@ import {
   AuditS3Offloader,
   type AuditS3OffloadConfig,
   type AuditS3Revision,
+  type AuditUploadResult,
 } from "./audit-s3.ts";
 import {
   DeadLetterS3Offloader,
@@ -8121,6 +8122,42 @@ export interface RelayServer extends Server {
    * offloader would skip the `archive_s3_offload_triggered` audit.
    */
   triggerArchiveS3Offload?: () => Promise<ArchiveUploadResult[]>;
+  /**
+   * WR-497: manually trigger one sealed-audit-segment S3 offload
+   * pass — no seal wait. Runs the offloader's `scanAndUpload()` once
+   * and returns what the pass did (`AuditUploadResult[]`, one entry
+   * per pending segment), so an operator can push sealed audit
+   * segments to S3 inside a maintenance window instead of waiting for
+   * the next seal — the only rhythm that otherwise runs a scan — and
+   * a target moved by `reviseAuditS3` (WR-491) is walked at once
+   * instead of from the next seal: on a quiet relay (no new audit
+   * writes, no new seals) a revision would otherwise sit unapplied
+   * indefinitely — which matters after a certificate rotation or a
+   * bucket migration, when the operator wants to verify the audit
+   * upload channel at once instead of waiting for the next segment
+   * to seal or restarting the relay. The pass itself is unchanged:
+   * segments already uploaded are never re-sent (`.uploaded`
+   * markers), a dry-run only rehearses (keys are recorded, zero
+   * network I/O, no markers, no stat changes), and per-segment
+   * failures are counted in `uploadFailures` and retried on the next
+   * trigger — the trigger never throws for a remote failure. The
+   * trigger is audited as `audit_s3_offload_triggered` with `detail:
+   * { uploaded, failed }` — the keys are never recorded, since a key
+   * names a remote object — even when there was nothing pending (a
+   * zero result is still audited, so an operator can see the trigger
+   * ran), and the trigger event itself is written to the live audit
+   * file, so it only reaches the audit S3 with the next sealed audit
+   * segment: a trigger is never itself an archived audit event.
+   * Stats are untouched beyond what the pass itself does: a trigger
+   * resets nothing and replays nothing. Always set; throws `Error`
+   * when no audit S3 offload was configured — enable it first with
+   * `enableAuditS3` (WR-490). The trigger is not persisted — a
+   * restart restores the construction-time rhythm (seal scans only).
+   * Direct offloader users use `AuditS3Offloader.scanAndUpload`
+   * instead — calling the offloader method on a server-owned
+   * offloader would skip the `audit_s3_offload_triggered` audit.
+   */
+  triggerAuditS3Offload?: () => Promise<AuditUploadResult[]>;
   /**
    * WR-494: live-revise the dead-letter S3 offload — the endpoint,
    * bucket, region, key prefix, access key id, secret reference,
@@ -22838,6 +22875,49 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const failed = results.filter((r) => !r.ok).length;
     opts.auditLog.append({
       event: "archive_s3_offload_triggered",
+      detail: { uploaded, failed },
+    });
+    return results;
+  };
+
+  // WR-497: manual trigger of the sealed-audit-segment S3 offload.
+  // Runs the offloader's `scanAndUpload()` once, on demand, and
+  // returns what the pass did — so an operator can push sealed audit
+  // segments to S3 inside a maintenance window instead of waiting for
+  // the next seal (the only rhythm that otherwise runs a scan), and a
+  // target moved by `reviseAuditS3` (WR-491) is walked at once
+  // instead of from the next seal — on a quiet relay (no new audit
+  // writes, no new seals) a revision would otherwise sit unapplied
+  // indefinitely, which matters after a certificate rotation or a
+  // bucket migration, when the operator wants to verify the audit
+  // upload channel at once. The pass itself is unchanged: segments
+  // already uploaded are never re-sent (`.uploaded` markers), a
+  // dry-run only rehearses (keys are recorded, zero network I/O, no
+  // markers, no stat changes), and per-segment failures are counted
+  // in `uploadFailures` and retried on the next trigger — the trigger
+  // never throws for a remote failure (`scanAndUpload()` never
+  // throws). The trigger is audited as
+  // `audit_s3_offload_triggered` with `detail: { uploaded, failed
+  // }` — the keys are never recorded, since a key names a remote
+  // object — even when there was nothing pending (a zero result is
+  // still audited, so an operator can see the trigger ran). The
+  // trigger event is appended to the live audit file, so it only
+  // reaches the audit S3 with the next sealed audit segment: a
+  // trigger is never itself an archived audit event. Stats are
+  // untouched beyond what the pass itself does: a trigger resets
+  // nothing and replays nothing. The trigger is not persisted: a
+  // restart restores the construction-time rhythm (seal scans only).
+  server.triggerAuditS3Offload = async (): Promise<AuditUploadResult[]> => {
+    if (auditS3Offloader === undefined) {
+      throw new Error(
+        "triggerAuditS3Offload: audit S3 offload is not configured — enable it first with enableAuditS3"
+      );
+    }
+    const results = await auditS3Offloader.scanAndUpload();
+    const uploaded = results.filter((r) => r.ok && r.dryRun !== true).length;
+    const failed = results.filter((r) => !r.ok).length;
+    opts.auditLog.append({
+      event: "audit_s3_offload_triggered",
       detail: { uploaded, failed },
     });
     return results;
