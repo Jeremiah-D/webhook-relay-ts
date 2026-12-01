@@ -8124,6 +8124,28 @@ export interface RelayServer extends Server {
    */
   triggerArchiveS3Offload?: () => Promise<ArchiveUploadResult[]>;
   /**
+   * WR-500: live-disable the delivery-event archive S3 offload — no
+   * restart. Clears the offloader cell, so the seal hook (which reads
+   * the cell at call time, with `?.`) becomes a no-op and later seals
+   * upload nothing; a bucket retired or revoked mid-flight no longer
+   * needs a whole-relay restart to stop the flow. The disable is
+   * audited as `archive_s3_offload_disabled` with `detail: { origin,
+   * bucket, keyPrefix }` — the identity of the stopped target, along
+   * the enable's `previous` / `current` shape — never secret
+   * material (the `secretRef` is a reference name and is not recorded
+   * either). The disable event itself is written to the live audit
+   * file, so it only reaches the archive S3 with the next sealed
+   * delivery-event segment after a re-enable: a disable is never
+   * itself an archived delivery event. Local segments and their
+   * `.uploaded` markers are untouched: segments sealed before the
+   * disable stay pending, and a later `enableArchiveS3` backfills
+   * them (an already-uploaded segment is never re-sent). Always set;
+   * throws `Error` when no archive S3 offload was configured —
+   * enable it first with `enableArchiveS3` (WR-495). The disable is
+   * not persisted — a restart restores the construction-time config.
+   */
+  disableArchiveS3?: () => void;
+  /**
    * WR-497: manually trigger one sealed-audit-segment S3 offload
    * pass — no seal wait. Runs the offloader's `scanAndUpload()` once
    * and returns what the pass did (`AuditUploadResult[]`, one entry
@@ -22933,6 +22955,41 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       detail: { uploaded, failed },
     });
     return results;
+  };
+
+  // WR-500: live disable of the delivery-event archive S3 offload.
+  // Clears the offloader cell — the seal hook reads the cell at call
+  // time with `?.` (server.ts:13995), so clearing it is a clean stop:
+  // no hook to unregister, no scan in flight to cancel (a scan
+  // already running finishes on the offloader it started with, its
+  // results landing in that offloader's stats, which are dropped with
+  // it). The disable is audited as
+  // `archive_s3_offload_disabled` with `detail: { origin, bucket,
+  // keyPrefix }` — the stopped target's identity, snapshot before the
+  // cell clears (along the enable's `previous` / `current` shape),
+  // never secret material. The disable event is appended to the live
+  // audit file, so it only reaches the archive S3 with the next
+  // sealed delivery-event segment after a re-enable. Local segments
+  // and their `.uploaded` markers are untouched: pending segments
+  // stay pending and a later `enableArchiveS3` backfills them, while
+  // an already-uploaded segment is never re-sent. The disable is not
+  // persisted: a restart restores the construction-time config.
+  server.disableArchiveS3 = (): void => {
+    if (archiveS3Offloader === undefined) {
+      throw new Error(
+        "disableArchiveS3: archive S3 offload is not configured — enable it first with enableArchiveS3"
+      );
+    }
+    const prev = archiveS3Offloader.configSnapshot();
+    archiveS3Offloader = undefined;
+    opts.auditLog.append({
+      event: "archive_s3_offload_disabled",
+      detail: {
+        origin: new URL(prev.endpoint).origin,
+        bucket: prev.bucket,
+        keyPrefix: prev.keyPrefix,
+      },
+    });
   };
 
   // WR-497: manual trigger of the sealed-audit-segment S3 offload.

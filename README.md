@@ -14942,7 +14942,14 @@ scan on demand and returns what the pass did, so a revision is walked
 at once instead of waiting for the next seal (on a quiet relay a
 revision would otherwise sit unapplied); audited as
 `archive_s3_offload_triggered` with `detail: { uploaded, failed }`,
-never the keys, and a trigger never throws for a remote failure. `archiveS3`
+never the keys, and a trigger never throws for a remote failure.
+Live-disableable via `server.disableArchiveS3()` (WR-500) — clears
+the offloader cell, so later seals upload nothing (no restart needed
+when a bucket is retired or revoked); audited as
+`archive_s3_offload_disabled` with `detail: { origin, bucket,
+keyPrefix }`, never secret material; local segments and `.uploaded`
+markers are untouched, so a later `enableArchiveS3` backfills the
+still-pending ones and never re-sends an uploaded one. `archiveS3`
 without `eventArchive.sealedDir` fails fast at startup. Orthogonal to the
 dead-letter export (WR-128, local CSV/JSONL export *with* payloads) and
 to EB-163 (durable-log segment offload in realtime-event-bus): this
