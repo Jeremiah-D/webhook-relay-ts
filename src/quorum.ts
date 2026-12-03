@@ -70,6 +70,33 @@ export interface QuorumFanoutConfig {
  */
 export type QuorumConfig = Record<string, QuorumFanoutConfig>;
 
+/**
+ * WR-505: partial patch for `QuorumFanoutSet.reviseConfig` /
+ * `RetryQueue.reviseQuorum` / `RelayServer.reviseQuorum`. Each field is
+ * optional — omitted fields keep their live values.
+ */
+export type QuorumRevision = {
+  targets?: string[];
+  quorum?: number;
+};
+
+/**
+ * WR-505: whether two fan-out configs are the same verdict shape.
+ * Target order matters: dispatch indexes members by position
+ * (`<id>:quorum:<i>`), so a reordered list is a different config even
+ * when the set of URLs is identical.
+ */
+export function quorumFanoutConfigsEqual(
+  a: QuorumFanoutConfig,
+  b: QuorumFanoutConfig
+): boolean {
+  return (
+    a.quorum === b.quorum &&
+    a.targets.length === b.targets.length &&
+    a.targets.every((t, i) => t === b.targets[i])
+  );
+}
+
 /** Lifecycle state of one fan-out (see the module doc for the semantics). */
 export type QuorumFanoutStatus = "in_progress" | "satisfied" | "partial" | "failed";
 
@@ -767,6 +794,65 @@ export class QuorumFanoutSet {
    */
   currentRetention(): QuorumRetention {
     return { retentionMs: this.retentionMs, maxFanouts: this.maxFanouts };
+  }
+
+  /**
+   * WR-505: revise one endpoint's live fan-out config (partial —
+   * omitted fields keep their live values). The merged config is
+   * checked against the same gates as construction
+   * (`assertValidQuorumFanout`): non-empty deduplicated absolute
+   * http(s) targets, never the logical endpoint itself, quorum in
+   * `[1, targets.length]`. An illegal patch throws `RangeError` and
+   * the live config is left completely intact; an empty or non-object
+   * patch is a `RangeError`; an unknown endpoint throws `Error`. A
+   * same-value patch is a silent no-op that returns the current
+   * snapshot. The new config takes effect at the next `dispatch()`:
+   * the fan-out state snapshots `targets` / `quorum` at dispatch
+   * time, so a fan-out already in flight keeps judging its verdict
+   * by the config it started with — revising never re-judges an
+   * in-flight verdict, never drops an in-flight member, and never
+   * touches retention, counters, or callbacks. Returns the live
+   * config snapshot.
+   */
+  reviseConfig(endpoint: string, patch: QuorumRevision): QuorumFanoutConfig {
+    const live = this.configs.get(endpoint);
+    if (live === undefined) {
+      throw new Error(`reviseConfig: no quorum fan-out configured for ${endpoint}`);
+    }
+    if (patch === null || typeof patch !== "object" || Array.isArray(patch)) {
+      throw new RangeError(
+        `reviseConfig: patch must be an object with at least one of targets / quorum, got ${JSON.stringify(patch)}`
+      );
+    }
+    if (Object.keys(patch).length === 0) {
+      throw new RangeError("reviseConfig: patch must not be empty");
+    }
+    // Validate-then-apply: the merged config faces the full
+    // construction gates, so a half-legal patch applies nothing. The
+    // merged targets are copied only after validation passes, so a
+    // non-array patch value can never be spread or aliased in.
+    const merged: QuorumFanoutConfig = {
+      targets: patch.targets === undefined ? [...live.targets] : patch.targets,
+      quorum: patch.quorum ?? live.quorum,
+    };
+    assertValidQuorumFanout(endpoint, merged);
+    if (quorumFanoutConfigsEqual(merged, live)) {
+      return this.getConfig(endpoint)!;
+    }
+    this.configs.set(endpoint, { targets: [...merged.targets], quorum: merged.quorum });
+    return this.getConfig(endpoint)!;
+  }
+
+  /**
+   * WR-505: snapshot of one endpoint's live fan-out config. Reads
+   * the live values, so a runtime revision is visible immediately.
+   * Returns a fresh object, never a live reference; `undefined`
+   * when the endpoint has no quorum fan-out configured.
+   */
+  getConfig(endpoint: string): QuorumFanoutConfig | undefined {
+    const live = this.configs.get(endpoint);
+    if (live === undefined) return undefined;
+    return { targets: [...live.targets], quorum: live.quorum };
   }
 
   /**

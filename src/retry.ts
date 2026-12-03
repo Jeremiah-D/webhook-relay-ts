@@ -207,6 +207,7 @@ export type {
   QuorumMetricsInput,
   QuorumRetention,
   QuorumRetentionRevision,
+  QuorumRevision,
   QuorumSatisfiedInfo,
   QuorumTargetDeadLetteredInfo,
 };
@@ -424,6 +425,7 @@ import {
   type QuorumMetricsInput,
   type QuorumRetention,
   type QuorumRetentionRevision,
+  type QuorumRevision,
   type QuorumSatisfiedInfo,
   type QuorumTargetDeadLetteredInfo,
 } from "./quorum.ts";
@@ -13107,6 +13109,42 @@ export class RetryQueue {
    */
   getQuorumRetention(): QuorumRetention | undefined {
     return this.quorum?.currentRetention();
+  }
+
+  /**
+   * WR-505: revise one endpoint's live quorum fan-out config
+   * (partial — omitted fields keep their live values). The merged
+   * config is checked against the same gates as construction:
+   * non-empty deduplicated absolute http(s) targets, never the
+   * logical endpoint itself, quorum in `[1, targets.length]`. An
+   * illegal patch throws `RangeError` and the live config is left
+   * completely intact; an empty patch is a `RangeError`; a
+   * same-value revision is a silent no-op. The new config governs
+   * the next `dispatch()` for that endpoint — a fan-out already in
+   * flight keeps the config it started with (its verdict is never
+   * re-judged, its members never dropped), and retention, counters,
+   * and callbacks are untouched. Throws `Error` when quorum fan-out
+   * was never configured — enabling it needs a restart — or when
+   * the endpoint has no quorum config. Returns the live config
+   * snapshot.
+   */
+  reviseQuorum(endpoint: string, patch: QuorumRevision): QuorumFanoutConfig {
+    if (this.quorum === undefined) {
+      throw new Error(
+        "reviseQuorum: quorum fan-out is not configured — enabling it requires a restart"
+      );
+    }
+    return this.quorum.reviseConfig(endpoint, patch);
+  }
+
+  /**
+   * WR-505: live quorum fan-out config for one endpoint.
+   * `undefined` when quorum fan-out was never configured or the
+   * endpoint has no quorum config. Reads the live values, so a
+   * runtime revision is visible immediately.
+   */
+  getQuorum(endpoint: string): QuorumFanoutConfig | undefined {
+    return this.quorum?.getConfig(endpoint);
   }
 
   /**

@@ -31,7 +31,7 @@ import {
   selectSignatureAlgorithmVerifier,
   type SignatureAlgorithmRule,
 } from "./signature-alg.ts";
-import { RetryQueue, errorBudgetBurnAuditEvent, type AssertionFailureInfo, type AttemptFailedInfo, type BatchInfo, type BurnRateAlertInfo, type CanaryRolloutEndpointTuning, type CanaryRolloutEvent, type CanaryRolloutRevision, type CircuitStateChangeCallback, type DeadLetterEscalationCallbacksRevision, type DeliveryDeadlineConfig, type DeliveryDeadlineExceededInfo, type DeliveryDeadlineRevision, type DeliveryReceiptCallbacksRevision, type DeliveryEvent, type DeliveryEventType, type DeliveryPriority, type DownstreamResponse, type DownstreamResponseSummary, type EndpointAutoDisableRevision, type EndpointPauseCallbacksRevision, type EndpointPauseInfo, type ErrorBudgetConfig, type ErrorBudgetRevision, type EscalationConfig, type EscalationRevision, type FailoverEndpointConfig, type FailoverRevision, type FailoverSwitchEvent, type FailureClass, type LatencyTrackerOptions, type QuorumCallbacksRevision, type QuorumRetention, type QuorumRetentionRevision, type ReplayCallbacksRevision, type ReplayForcedInfo, type ReplayIdempotencyConfig, type ReplayIdempotencyRevision, type ReplaySkippedInfo, type ResponseAssertionRule, type ResponseAssertionsRevision, type RetryItem, type RetryBudgetDepletedInfo, type ScheduledFiredEvent, type Sender, type SenderCallOptions, type SemanticFailureInfo, type ShadowCallbacksRevision, type MaintenanceWindowTransition, type SloMissInfo, type SloRiskConfig, type SloRiskInfo, type SloRiskRevision, type StarvationGuardAuditEvent, type TenantBudgetAuditEvent, type UrgentDowngradedEvent, type WeightTuningConfig, type WeightTuningRevision, type WeightsRetunedInfo } from "./retry.ts";
+import { RetryQueue, errorBudgetBurnAuditEvent, type AssertionFailureInfo, type AttemptFailedInfo, type BatchInfo, type BurnRateAlertInfo, type CanaryRolloutEndpointTuning, type CanaryRolloutEvent, type CanaryRolloutRevision, type CircuitStateChangeCallback, type DeadLetterEscalationCallbacksRevision, type DeliveryDeadlineConfig, type DeliveryDeadlineExceededInfo, type DeliveryDeadlineRevision, type DeliveryReceiptCallbacksRevision, type DeliveryEvent, type DeliveryEventType, type DeliveryPriority, type DownstreamResponse, type DownstreamResponseSummary, type EndpointAutoDisableRevision, type EndpointPauseCallbacksRevision, type EndpointPauseInfo, type ErrorBudgetConfig, type ErrorBudgetRevision, type EscalationConfig, type EscalationRevision, type FailoverEndpointConfig, type FailoverRevision, type FailoverSwitchEvent, type FailureClass, type LatencyTrackerOptions, type QuorumCallbacksRevision, type QuorumFanoutConfig, type QuorumRetention, type QuorumRetentionRevision, type QuorumRevision, type ReplayCallbacksRevision, type ReplayForcedInfo, type ReplayIdempotencyConfig, type ReplayIdempotencyRevision, type ReplaySkippedInfo, type ResponseAssertionRule, type ResponseAssertionsRevision, type RetryItem, type RetryBudgetDepletedInfo, type ScheduledFiredEvent, type Sender, type SenderCallOptions, type SemanticFailureInfo, type ShadowCallbacksRevision, type MaintenanceWindowTransition, type SloMissInfo, type SloRiskConfig, type SloRiskInfo, type SloRiskRevision, type StarvationGuardAuditEvent, type TenantBudgetAuditEvent, type UrgentDowngradedEvent, type WeightTuningConfig, type WeightTuningRevision, type WeightsRetunedInfo } from "./retry.ts";
 import { parseDeliverAtHeader, DELIVER_AT_HEADER } from "./retry.ts";
 import type { ShadowDeliveredInfo, ShadowFailedInfo, ShadowTargetConfig, ShadowTargetsConfig } from "./retry.ts";
 import type {
@@ -9662,6 +9662,35 @@ export interface RelayServer extends Server {
    * quorum fan-out was never configured.
    */
   getQuorumRetention?: () => QuorumRetention | undefined;
+  /**
+   * WR-505: revise one endpoint's live quorum fan-out config at
+   * runtime (`targets` / `quorum`, partial — omitted fields keep their
+   * live values). The merged config is checked against the same gates
+   * as construction: non-empty deduplicated absolute `http:`/`https:`
+   * targets, never the logical endpoint itself, quorum in
+   * `[1, targets.length]`. An illegal patch throws `RangeError` and
+   * the live config is untouched; an empty patch is a `RangeError`; a
+   * same-value revision is a silent no-op with no audit event. A real
+   * revision is audited as `quorum_revised` with `endpoint` and
+   * `previous` / `current` (each `{ targets, quorum }`, the
+   * construction values as first `previous`), and returns the live
+   * config. The new config governs the next dispatch for that
+   * endpoint — a fan-out already in flight keeps the config it
+   * started with (its verdict is never re-judged, its members never
+   * dropped); retention, evicted counts, and callbacks are untouched.
+   * Always set; throws `Error` when quorum fan-out was never
+   * configured — enabling it needs a restart — or when the endpoint
+   * has no quorum config. This revises the threshold and target set;
+   * WR-106 is the fan-out mechanism itself, WR-350 revises retention,
+   * and WR-396 revises the observers.
+   */
+  reviseQuorum?: (endpoint: string, patch: QuorumRevision) => QuorumFanoutConfig;
+  /**
+   * WR-505: live quorum fan-out config for one endpoint. Always set;
+   * `undefined` when quorum fan-out was never configured or the
+   * endpoint has no quorum config.
+   */
+  getQuorum?: (endpoint: string) => QuorumFanoutConfig | undefined;
   /**
    * WR-351: revise one endpoint's live canary ramp tuning at runtime
    * (`steps` / `dwellMs` / `maxConsecutiveStepFailures` /
@@ -25824,6 +25853,48 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   // WR-350: live quorum retention tuning. Always set; `undefined` when
   // quorum fan-out was never configured.
   server.getQuorumRetention = (): QuorumRetention | undefined => queue.getQuorumRetention();
+
+  // WR-505: revise one endpoint's live quorum fan-out config. The
+  // method is always set (like reviseQuorumRetention above); with
+  // quorum unconfigured — or the endpoint without a quorum config —
+  // the queue throws Error — enabling quorum fan-out needs a restart.
+  // A real revision is audited as `quorum_revised` with `endpoint`
+  // and the previous and current `{ targets, quorum }` (the
+  // construction values as first `previous`); a same-value revision
+  // is a silent no-op. The new config governs the next dispatch for
+  // that endpoint — a fan-out already in flight keeps the config it
+  // started with.
+  server.reviseQuorum = (endpoint: string, patch: QuorumRevision): QuorumFanoutConfig => {
+    const prev = queue.getQuorum(endpoint);
+    if (prev === undefined) {
+      // Delegates to the queue for the canonical "must restart" /
+      // unknown-endpoint Error.
+      return queue.reviseQuorum(endpoint, patch);
+    }
+    // Validate-then-apply inside reviseConfig: an illegal patch
+    // throws RangeError and the live config is left completely intact.
+    const next = queue.reviseQuorum(endpoint, patch);
+    if (
+      next.quorum === prev.quorum &&
+      next.targets.length === prev.targets.length &&
+      next.targets.every((t, i) => t === prev.targets[i])
+    ) {
+      return next;
+    }
+    opts.auditLog.append({
+      event: "quorum_revised",
+      endpoint,
+      previous: prev,
+      current: next,
+    });
+    return next;
+  };
+
+  // WR-505: live quorum fan-out config for one endpoint. Always set;
+  // `undefined` when quorum fan-out was never configured or the
+  // endpoint has no quorum config.
+  server.getQuorum = (endpoint: string): QuorumFanoutConfig | undefined =>
+    queue.getQuorum(endpoint);
 
   // WR-351: live per-endpoint canary ramp revision. The method is always
   // set (like reviseFailover above); with the endpoint unconfigured the

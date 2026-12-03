@@ -5133,6 +5133,24 @@ const server = createRelayServer({
   observers; the retention values still go through `reviseQuorumRetention`
   (WR-350), and the M/N verdicts, the member lifecycle, the sweep,
   and the counters are untouched.
+  The threshold and target set are live-revisable too (WR-505):
+  `reviseQuorum(endpoint, { targets?, quorum? })` / `getQuorum(endpoint)`
+  on the queue and the server — partial, so an omitted field keeps its
+  live value. The merged config is checked against the same gates as
+  construction (non-empty deduplicated absolute `http:`/`https:` targets,
+  never the logical endpoint itself, quorum in `[1, targets.length]`);
+  an illegal patch throws `RangeError` and leaves the live config
+  untouched, an empty patch is a `RangeError`, and a same-value revision
+  is a silent no-op. A real revision is audited as `quorum_revised` with
+  `endpoint` and `previous` / `current` (each `{ targets, quorum }`).
+  The new config governs the next dispatch for that endpoint — a fan-out
+  already in flight keeps the config it started with, so its verdict is
+  never re-judged and its members never dropped; retention, the evicted
+  count, and the callbacks are untouched. Revising when quorum fan-out
+  was never configured, or the endpoint has no quorum config, throws
+  `Error` — enabling it needs a restart. This only moves the threshold
+  and target set; retention still goes through `reviseQuorumRetention`
+  (WR-350) and the observers through `reviseQuorumCallbacks` (WR-396).
 - **Invalid configs throw `RangeError` at startup** — empty/duplicate/
   non-`http(s)` targets, fanning out to the logical endpoint itself
   (double-delivery), or a quorum outside `[1, targets.length]`. Absent =
