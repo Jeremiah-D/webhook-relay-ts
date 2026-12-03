@@ -5760,6 +5760,23 @@ const server = createRelayServer({
   code that is not an uppercase ISO 3166-1 alpha-2 string, an illegal
   `default`, or a malformed `countries` map throws `RangeError` at
   startup, so a bad config can never fail a request mid-flight.
+- **Live revision, audited** — `server.reviseGeoIp({ table?, policy? })`
+  (WR-504) retunes the table and/or policy without a restart: omitted
+  fields keep their live values, so the operator can swap one CIDR row
+  or flip one country's verdict without restating the rest. The merged
+  config is validated whole before anything moves (an illegal patch
+  throws `RangeError` and the live gate is untouched), and a same-value
+  revision is a silent no-op. The next request after a revision is
+  judged by the new table/policy; requests already classified keep the
+  verdict they got. Every real revision is audited as `geo_ip_revised`
+  with `previous` / `current` each carrying only `{ default, countries,
+  tableEntryCount }` — never full CIDR rows, so the audit stays small
+  however large the table grows; `server.getGeoIp()` returns a copy of
+  the live config. With no `geoIp` configured the method throws
+  `Error` — enabling the gate needs a restart — and a restart restores
+  the construction values (revisions are not persisted). The egress
+  residency gate holds its own compiled table (WR-374/376) and is
+  untouched by a GeoIP revision.
 
 ## Inbound auth-failure IP banning / fail2ban (opt-in)
 

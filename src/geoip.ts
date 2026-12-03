@@ -78,6 +78,31 @@ export interface GeoIpOptions {
   policy: GeoPolicy;
 }
 
+/**
+ * A live snapshot of a {@link GeoIpInboundPolicy}: the table and policy
+ * as plain config. Snapshots are copies — mutating one never moves the
+ * live gate.
+ */
+export interface GeoIpPolicy {
+  /** The table rows in match order (copies, never live references). */
+  table: GeoIpTableEntry[];
+  /** The admission policy (a copy of the live one). */
+  policy: GeoPolicy;
+}
+
+/**
+ * Partial live revision for {@link GeoIpInboundPolicy.revise} (WR-504):
+ * every field is optional and an omitted field keeps its live value, so
+ * the operator can retune just the table, just the default, or just one
+ * country's verdict without restating the rest.
+ */
+export interface GeoIpRevision {
+  /** Replacement table (matched in order, first match wins). */
+  table?: GeoIpTableEntry[];
+  /** Replacement policy (replaces `default` and `countries` wholesale). */
+  policy?: GeoPolicy;
+}
+
 /** A table row with its CIDR pre-parsed (startup cost, not per-request). */
 export interface CompiledGeoIpTableEntry {
   cidr: ParsedCidr;
@@ -207,22 +232,92 @@ export function resolveGeoVerdict(
 }
 
 /**
+ * Deep equality for {@link GeoIpPolicy} snapshots: table rows compared
+ * in order (cidr + country), the policy default compared, and the
+ * countries map compared key by key (order-insensitive — a revision
+ * that only restates the same countries in a different order is a
+ * no-op, not a change).
+ */
+export function geoIpPoliciesEqual(a: GeoIpPolicy, b: GeoIpPolicy): boolean {
+  if (a.policy.default !== b.policy.default) return false;
+  const aCountries = a.policy.countries;
+  const bCountries = b.policy.countries;
+  const aKeys = Object.keys(aCountries);
+  const bKeys = Object.keys(bCountries);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const cc of aKeys) {
+    if (aCountries[cc] !== bCountries[cc]) return false;
+  }
+  if (a.table.length !== b.table.length) return false;
+  for (let i = 0; i < a.table.length; i++) {
+    if (a.table[i].cidr !== b.table[i].cidr || a.table[i].country !== b.table[i].country) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * The inbound GeoIP gate: a validated table + policy, constructed once at
  * server startup (invalid config throws RangeError there); `classify` is
  * then safe to call on every request — it never throws on hostile
- * input.
+ * input. WR-504: the table and policy are live-revisable via `revise` —
+ * `classify` reads the live fields on every call, so the next request
+ * after a revision is judged by the new table/policy, while a request
+ * already classified keeps the verdict it got (classification is
+ * synchronous, so there is no in-flight request left to re-judge).
  */
 export class GeoIpInboundPolicy {
-  private readonly table: CompiledGeoIpTableEntry[];
-  private readonly policy: GeoPolicy;
+  private table: CompiledGeoIpTableEntry[];
+  /** The table rows as plain config (kept so `snapshot` can hand them back). */
+  private rawTable: GeoIpTableEntry[];
+  private policy: GeoPolicy;
 
   constructor(opts: GeoIpOptions) {
     assertValidGeoIpOptions(opts);
-    this.table = (opts.table ?? []).map((entry) => ({
-      cidr: parseCidr(entry.cidr),
-      country: entry.country,
-    }));
-    this.policy = opts.policy;
+    this.rawTable = (opts.table ?? []).map((entry) => ({ ...entry }));
+    this.table = compileGeoIpTable(opts.table);
+    // Own copies: later caller-side mutation of `opts` must not move
+    // the live gate behind the operator's back.
+    this.policy = { default: opts.policy.default, countries: { ...opts.policy.countries } };
+  }
+
+  /**
+   * A copy of the live table + policy as plain config. Mutating the
+   * returned snapshot never moves the live gate.
+   */
+  snapshot(): GeoIpPolicy {
+    return {
+      table: this.rawTable.map((entry) => ({ ...entry })),
+      policy: { default: this.policy.default, countries: { ...this.policy.countries } },
+    };
+  }
+
+  /**
+   * Live-revise the table and/or policy (WR-504). Omitted fields keep
+   * their live values; the merged config is validated whole via
+   * `assertValidGeoIpOptions` before anything moves, so an illegal
+   * patch throws `RangeError` and the live gate is left completely
+   * intact. A same-value revision is a no-op (the table is not even
+   * recompiled). A real revision recompiles the table and takes effect
+   * on the next `classify` call. Returns a snapshot of the new live
+   * config.
+   */
+  revise(patch: GeoIpRevision): GeoIpPolicy {
+    const nextTable = patch.table !== undefined ? patch.table : this.rawTable;
+    const nextPolicy = patch.policy !== undefined ? patch.policy : this.policy;
+    // Validate the merged config first — an illegal patch must not
+    // move the live gate at all, not even halfway.
+    assertValidGeoIpOptions({ table: nextTable, policy: nextPolicy });
+    const next: GeoIpPolicy = {
+      table: nextTable.map((entry) => ({ ...entry })),
+      policy: { default: nextPolicy.default, countries: { ...nextPolicy.countries } },
+    };
+    if (geoIpPoliciesEqual(next, this.snapshot())) return this.snapshot();
+    this.rawTable = next.table.map((entry) => ({ ...entry }));
+    this.table = compileGeoIpTable(next.table);
+    this.policy = { default: next.policy.default, countries: { ...next.policy.countries } };
+    return this.snapshot();
   }
 
   /**

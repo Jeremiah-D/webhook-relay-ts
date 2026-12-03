@@ -316,7 +316,13 @@ import {
   type Fail2BanOptions,
   type Fail2BanRevision,
 } from "./fail2ban.ts";
-import { GeoIpInboundPolicy, type GeoIpOptions } from "./geoip.ts";
+import {
+  GeoIpInboundPolicy,
+  geoIpPoliciesEqual,
+  type GeoIpOptions,
+  type GeoIpPolicy,
+  type GeoIpRevision,
+} from "./geoip.ts";
 import { InboundApiKeyAuth, type ApiKeyOptions, type EndpointApiKeyRule } from "./api-key.ts";
 import {
   SenderReputationTracker,
@@ -2347,6 +2353,12 @@ export interface RelayServerOptions {
    * the direct socket peer — identical trusted-proxy semantics either
    * way. Off by default: with no `geoIp`, intake behavior is exactly the
    * legacy one. Invalid tables/policies throw `RangeError` at startup.
+   *
+   * WR-504: the table and policy are live-revisable without a restart
+   * via `server.reviseGeoIp({ table?, policy? })` (audited as
+   * `geo_ip_revised`; `server.getGeoIp()` reads the live config) — the
+   * next request after a revision is judged by the new values, and a
+   * restart restores the construction values.
    */
   geoIp?: GeoIpOptions;
   /**
@@ -7786,6 +7798,32 @@ export interface RelayServer extends Server {
    * live reference.
    */
   getEgressResidency?: (tenant: string) => string[] | undefined;
+  /**
+   * WR-504: live-revise the inbound GeoIP country table and/or policy
+   * at runtime (`table` and `policy` are each optional — an omitted
+   * field keeps its live value, so the operator can swap one CIDR row
+   * or flip one country's verdict without restating the rest). The
+   * merged config is validated whole before anything moves, so an
+   * illegal patch throws `RangeError` and the live gate is untouched;
+   * a same-value revision is a silent no-op with no audit event. A
+   * real revision is audited as `geo_ip_revised` with `previous` /
+   * `current` each carrying `{ default, countries, tableEntryCount }`
+   * (never full CIDR rows, so the audit stays small), and takes effect
+   * on the next request — requests already classified keep the verdict
+   * they got. Always set; throws `Error` when no GeoIP policy was ever
+   * configured — enabling it needs a restart. A restart restores the
+   * construction values: revisions are not persisted. This is only the
+   * audited server skin over the gate; the egress residency gate is a
+   * separate compiled table (`reviseEgressResidency`, WR-376) and is
+   * untouched by a GeoIP revision.
+   */
+  reviseGeoIp?: (patch: GeoIpRevision) => GeoIpPolicy;
+  /**
+   * WR-504: live inbound GeoIP table + policy. Always set; `undefined`
+   * when the policy was never configured. Returns a fresh snapshot,
+   * never a live reference.
+   */
+  getGeoIp?: () => GeoIpPolicy | undefined;
   /**
    * WR-345: revise the live dead-letter replay egress rate at runtime
    * (`replaysPerSecond`, partial — omitted fields keep their live
@@ -22310,6 +22348,49 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   // was never configured.
   server.getEgressResidency = (tenant: string): string[] | undefined =>
     defaultSender?.egressResidencyGate?.allowedCountries(tenant);
+
+  // WR-504: audited inbound GeoIP revision. The method is always set
+  // (like reviseEgressResidency above); with the policy unconfigured
+  // the revision throws Error — enabling it needs a restart. A real
+  // revision is audited as `geo_ip_revised` with the previous /
+  // current config summarized as `{ default, countries,
+  // tableEntryCount }` (never full CIDR rows — the audit stays small
+  // however large the operator's table grows); a same-value revision
+  // is a silent no-op. The gate validates the merged config first, so
+  // an illegal patch throws RangeError and the live gate is left
+  // completely intact. The next request after a revision is judged by
+  // the new table/policy; the egress residency gate holds its own
+  // compiled table and is untouched.
+  server.reviseGeoIp = (patch: GeoIpRevision): GeoIpPolicy => {
+    if (geoIpPolicy === undefined) {
+      throw new Error(
+        "reviseGeoIp: geo IP policy is not configured — enabling it requires a restart: " +
+          "the policy is created at startup and a running relay cannot start gating by country without one"
+      );
+    }
+    const prev = geoIpPolicy.snapshot();
+    const next = geoIpPolicy.revise(patch);
+    if (geoIpPoliciesEqual(prev, next)) {
+      return next;
+    }
+    const summarize = (policy: GeoIpPolicy) => ({
+      default: policy.policy.default,
+      countries: { ...policy.policy.countries },
+      tableEntryCount: policy.table.length,
+    });
+    opts.auditLog.append({
+      event: "geo_ip_revised",
+      previous: summarize(prev),
+      current: summarize(next),
+    });
+    return next;
+  };
+
+  // WR-504: live inbound GeoIP table + policy. Always set; `undefined`
+  // when the policy was never configured. Returns a fresh snapshot,
+  // never a live reference.
+  server.getGeoIp = (): GeoIpPolicy | undefined =>
+    geoIpPolicy === undefined ? undefined : geoIpPolicy.snapshot();
 
   // WR-345: replay egress rate runtime revision. The method is always
   // set (like reviseAdaptiveBackoff above). WR-446: with the gate
