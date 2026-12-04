@@ -5795,6 +5795,13 @@ const server = createRelayServer({
   the construction values (revisions are not persisted). The egress
   residency gate holds its own compiled table (WR-374/376) and is
   untouched by a GeoIP revision.
+- **Operator read-only route** — `GET /geoip` (WR-508) exposes the
+  same live `{ table, policy }` snapshot `server.getGeoIp()` returns,
+  so the operator can verify the table a revision just installed
+  without entering the process. Read-only: revisions still go through
+  the programmatic `reviseGeoIp`. 404 when the gate is not configured,
+  and fail-closed 404 without an operator credential; the snapshot is a
+  copy, so mutating the response never moves the live gate.
 
 ## Inbound auth-failure IP banning / fail2ban (opt-in)
 

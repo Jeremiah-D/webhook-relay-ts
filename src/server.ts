@@ -11363,6 +11363,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/endpoint-health" ||
     pathname === "/quorum" ||
     pathname === "/quorum/stats" ||
+    // WR-508: live inbound GeoIP policy snapshot.
+    pathname === "/geoip" ||
     pathname === "/usage" ||
     // WR-197: centralized operator action audit log.
     pathname === "/operator-audit" ||
@@ -14901,6 +14903,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isEndpointHealth = pathname === "/endpoint-health";
     const isQuorum = pathname === "/quorum";
     const isQuorumStats = pathname === "/quorum/stats";
+    const isGeoIp = pathname === "/geoip";
     const isUsage = pathname === "/usage";
     const isOperatorAudit = pathname === "/operator-audit";
     const isWatermarks = pathname === "/watermarks";
@@ -15523,6 +15526,20 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // count. Same operator-token guard (fail-closed without
       // operatorToken).
       respondJson(res, 200, { fanouts: queue.getQuorumStats(), evicted: queue.getQuorumEvictedCount() });
+      return;
+    }
+    if (isGeoIp) {
+      // WR-508: live inbound GeoIP policy snapshot — the same { table,
+      // policy } copy server.getGeoIp() returns, so the operator can
+      // verify the table a WR-504 revision just installed. Same
+      // operator-token guard as the other operator endpoints (404 when
+      // no operatorToken — fail closed); when the gate itself is
+      // unconfigured the endpoint 404s without leaking anything.
+      if (geoIpPolicy === undefined) {
+        respondJson(res, 404, { error: "geo IP policy is not configured" });
+        return;
+      }
+      respondJson(res, 200, geoIpPolicy.snapshot());
       return;
     }
     if (isUsage) {

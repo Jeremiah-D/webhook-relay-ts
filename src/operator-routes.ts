@@ -431,6 +431,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "`{ fanouts: [...], evicted }`.",
   },
   {
+    path: "/geoip",
+    pattern: exact("/geoip"),
+    methods: ["GET"],
+    summary: "Live inbound GeoIP policy snapshot",
+    description:
+      "WR-508: the live inbound GeoIP table and policy after a WR-504 revision ({ table, policy }, same source as server.getGeoIp(); table rows are CIDR + country code, no secret material); 404 when unconfigured; read-only, revisions still go through the programmatic reviseGeoIp.",
+    okDescription: "JSON GeoIP policy snapshot.",
+  },
+  {
     path: "/usage",
     pattern: exact("/usage"),
     methods: ["GET"],
