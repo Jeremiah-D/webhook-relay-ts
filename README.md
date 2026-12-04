@@ -7058,7 +7058,20 @@ tail (pre-enable events are not replayed), and audits the enable as
 `audit_sink_revised` with `previous: null`, so the SIEM sees the
 switch-on; the enable event itself is forwarded. A second enable
 throws — use `reviseAuditSink` to move an enabled sink — and a restart
-restores the unconfigured state.
+restores the unconfigured state. Live disable —
+`server.disableAuditSink()` (WR-507) stops the forwarding worker with
+no restart: new audit events stop reaching the SIEM at once. The
+disable is audited as `audit_sink_disabled` (`detail` with the target
+origin and tenant-override count only, never key material); the disable
+event itself is never forwarded while the sink is down — the worker is
+already stopped when it is appended — it only enters the audit log,
+queryable via `GET /audit`. Events appended while the sink is disabled
+stay in the log; a later `enableAuditSink` resumes at-least-once from
+the saved cursor, so events already delivered are never resent, while
+events that were never delivered (including ones appended during the
+disabled window) are forwarded then. Counters and the cursor file are
+untouched. With no sink configured, `disableAuditSink` throws — as does
+a second disable — and a restart restores the construction-time state.
 
 - **Signed** — every delivery carries
   `x-relay-audit-signature: sha256=<hex>` (HMAC-SHA256 over the exact

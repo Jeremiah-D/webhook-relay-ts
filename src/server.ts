@@ -2785,7 +2785,9 @@ export interface RelayServerOptions {
    * the forwarding target, secret, per-tenant overrides, and knobs
    * move at runtime; the cursor never moves. Live-enableable when
    * unset via `server.enableAuditSink` (WR-487) — same options, no
-   * restart, starts at the current log tail.
+   * restart, starts at the current log tail. Live-disableable via
+   * `server.disableAuditSink` (WR-507) — stops the worker, no
+   * restart; the disable event itself is never forwarded.
    */
   auditSink?: AuditSinkOptions;
   /**
@@ -7945,6 +7947,24 @@ export interface RelayServer extends Server {
    * the unconfigured construction state; the enable is not persisted.
    */
   enableAuditSink?: (sinkOpts: AuditSinkOptions) => AuditSinkConfigSnapshot;
+  /**
+   * WR-507: live-disable the audit-event webhook sink — no restart.
+   * Stops the background worker and clears the sink, so new audit
+   * events stop forwarding at once; the disable is audited as
+   * `audit_sink_disabled` with `detail` recording only the target
+   * origin and the tenant-override count, never key material — and
+   * the disable event itself is never forwarded to the SIEM (the
+   * worker is already stopped when it is appended), it only enters
+   * the audit log, queryable via `GET /audit`. Events appended while
+   * disabled stay in the log; a later `enableAuditSink` resumes
+   * at-least-once from the saved cursor, so events already delivered
+   * are never resent while events never delivered are forwarded
+   * then. Counters and the cursor file are untouched. Always set;
+   * throws `Error` when no audit sink is configured — enable it
+   * first with `enableAuditSink`. A restart restores the
+   * construction-time state; the disable is not persisted.
+   */
+  disableAuditSink?: () => void;
   /**
    * WR-488: live-enable the audit-event syslog sink on a relay
    * constructed without one — no restart. The full options are
@@ -22818,6 +22838,37 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       current: { origin: snapshot.origin, tenantSinkCount: snapshot.tenantSinkCount },
     });
     return snapshot;
+  };
+
+  // WR-507: live disable of the audit-event webhook sink. Stop first,
+  // then audit: `stop()` halts the poller and abandons in-flight
+  // POSTs without advancing the cursor (at-least-once — the next
+  // start redelivers them), so appending the disable event after the
+  // stop guarantees the SIEM never sees it while the sink is down;
+  // the event only enters the audit log, queryable via `GET /audit`.
+  // The disable is audited as `audit_sink_disabled` with `detail`
+  // recording only the target origin and the tenant-override count,
+  // never key material (the WR-502 disable-family shape). The cursor
+  // file is left alone, so a later `enableAuditSink` resumes from
+  // the saved offset: events already delivered are never resent,
+  // events appended while disabled that were never delivered are
+  // forwarded on re-enable. Counters are untouched. Unconfigured
+  // throws `Error`; a second disable throws the same — the cell is
+  // already clear. The disable is not persisted: a restart restores
+  // the construction-time config.
+  server.disableAuditSink = (): void => {
+    if (auditSink === undefined) {
+      throw new Error(
+        "disableAuditSink: audit sink is not configured — enable it first with enableAuditSink"
+      );
+    }
+    const prev = auditSink.configSnapshot();
+    auditSink.stop();
+    auditSink = undefined;
+    opts.auditLog.append({
+      event: "audit_sink_disabled",
+      detail: { origin: prev.origin, tenantSinkCount: prev.tenantSinkCount },
+    });
   };
 
   // WR-488: live enable of the audit-event syslog sink on a relay

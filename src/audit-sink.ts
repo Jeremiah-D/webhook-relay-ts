@@ -391,7 +391,9 @@ export function writeCursorFile(path: string, offset: number): void {
  * `stop()` halts it. The zero value is unusable. Live-revisable via
  * `reviseOptions` (WR-413) — the forwarding target, secret,
  * per-tenant overrides, and knobs move at runtime; the cursor never
- * moves.
+ * moves. Live-disableable via the server's `disableAuditSink`
+ * (WR-507), which calls `stop()` and drops the instance — the cursor
+ * file is left for the next enable.
  */
 export class AuditSink {
   private readonly auditLog: AuditLog;
