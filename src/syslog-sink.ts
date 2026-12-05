@@ -613,6 +613,9 @@ export function cefLine(eventName: string, rec: Record<string, unknown>, product
  * `stop()` halts it. The zero value is unusable. Live-revisable via
  * `reviseOptions` (WR-489) — the collector, transport, facility,
  * format, and knobs move at runtime; the cursor never moves.
+ * Live-disableable via the server's `disableSyslogSink` (WR-510) —
+ * `stop()` halts the worker and the server clears the cell; a later
+ * `enableSyslogSink` resumes at-least-once from the saved cursor.
  */
 export class SyslogAuditSink {
   private readonly auditLog: AuditLog;

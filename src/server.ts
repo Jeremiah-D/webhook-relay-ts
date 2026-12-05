@@ -2804,6 +2804,8 @@ export interface RelayServerOptions {
    * restart, starts at the current log tail. Live-revisable via
    * `server.reviseSyslogSink` (WR-489) — the collector, transport,
    * facility, format, and knobs move at runtime; the cursor never moves.
+   * Live-disableable via `server.disableSyslogSink` (WR-510) — stops the worker, no
+   * restart; the disable event itself is never forwarded.
    */
   syslogSink?: SyslogAuditSinkOptions;
 }
@@ -8001,6 +8003,27 @@ export interface RelayServer extends Server {
    * persisted.
    */
   enableSyslogSink?: (sinkOpts: SyslogAuditSinkOptions) => void;
+  /**
+   * WR-510: live-disable the audit-event syslog sink — no restart.
+   * Stops the background worker and clears the sink, so new audit
+   * events stop forwarding at once; the disable is audited as
+   * `syslog_sink_disabled` with `detail` recording the collector
+   * identity from `SyslogAuditSink.configSnapshot()` — host, port,
+   * transport, facility, and format (the revision counter is not
+   * config and is not recorded) — never key material, a syslog sink
+   * carries none — and the disable event itself is never forwarded
+   * to the collector (the worker is already stopped when it is
+   * appended), it only enters the audit log, queryable via
+   * `GET /audit`. Events appended while disabled stay in the log; a
+   * later `enableSyslogSink` resumes at-least-once from the saved
+   * cursor, so events already delivered are never resent while
+   * events never delivered are forwarded then. Counters and the
+   * cursor file are untouched. Always set; throws `Error` when no
+   * syslog sink is configured — enable it first with
+   * `enableSyslogSink`. A restart restores the construction-time
+   * state; the disable is not persisted.
+   */
+  disableSyslogSink?: () => void;
   /**
    * WR-490: live-enable the audit-log S3 offload on a relay
    * constructed without one — no restart. The full options are
@@ -22971,6 +22994,45 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         host: sinkOpts.host,
         transport: sinkOpts.transport ?? "udp",
         format: sinkOpts.format ?? "rfc5424",
+      },
+    });
+  };
+
+  // WR-510: live disable of the audit-event syslog sink. Stop first,
+  // then audit: `stop()` halts the poller and abandons in-flight
+  // sends without advancing the cursor (at-least-once — the next
+  // start redelivers them), so appending the disable event after the
+  // stop guarantees the collector never sees it while the sink is
+  // down; the event only enters the audit log, queryable via
+  // `GET /audit`. The disable is audited as `syslog_sink_disabled`
+  // with `detail` recording the collector identity from
+  // `SyslogAuditSink.configSnapshot()` — host, port, transport,
+  // facility, and format (the revision counter is not config) — never
+  // key material (a syslog sink carries none; the WR-502
+  // disable-family shape). The cursor file is left alone, so a later
+  // `enableSyslogSink` resumes from the saved offset: events already
+  // delivered are never resent, events appended while disabled that
+  // were never delivered are forwarded on re-enable. Counters are
+  // untouched. Unconfigured throws `Error`; a second disable throws
+  // the same — the cell is already clear. The disable is not
+  // persisted: a restart restores the construction-time config.
+  server.disableSyslogSink = (): void => {
+    if (syslogSink === undefined) {
+      throw new Error(
+        "disableSyslogSink: syslog sink is not configured — enable it first with enableSyslogSink"
+      );
+    }
+    const prev = syslogSink.configSnapshot();
+    syslogSink.stop();
+    syslogSink = undefined;
+    opts.auditLog.append({
+      event: "syslog_sink_disabled",
+      detail: {
+        host: prev.host,
+        port: prev.port,
+        transport: prev.transport,
+        facility: prev.facility,
+        format: prev.format,
       },
     });
   };

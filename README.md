@@ -7169,6 +7169,22 @@ itself is forwarded to the new target. The cursor file is never moved
 (`cursorFile` is not revisable) and a revision is not persisted — a
 restart restores the construction-time config.
 
+Live disable — `server.disableSyslogSink()` (WR-510) stops the
+forwarding worker with no restart: new audit events stop reaching the
+collector at once. The disable is audited as `syslog_sink_disabled`
+(`detail` with the collector identity — host, port, transport,
+facility, and format — never key material, a syslog sink carries
+none); the disable event itself is never forwarded while the sink is
+down — the worker is already stopped when it is appended — it only
+enters the audit log, queryable via `GET /audit`. Events appended
+while the sink is disabled stay in the log; a later
+`enableSyslogSink` resumes at-least-once from the saved cursor, so
+events already delivered are never resent, while events that were
+never delivered (including ones appended during the disabled window)
+are forwarded then. Counters and the cursor file are untouched. With
+no sink configured, `disableSyslogSink` throws — as does a second
+disable — and a restart restores the construction-time state.
+
 - **Same outbox contract as the webhook sink** — background tail
   worker, byte-offset cursor file (atomic tmp+rename, survives
   restarts), at-least-once in order, first start begins at the log
