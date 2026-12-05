@@ -43,9 +43,10 @@ function item(id: string, tenantId = "acme", targetUrl = TARGET): RetryItem {
 /**
  * Manual timer with single-step control: rate-limit delays re-arm
  * timers, so the tests advance one wave at a time instead of draining
- * everything. The limiter itself still runs on the real clock after
- * an enable (no `now` can be injected through the enable path), so
- * refill waits use a real `sleep` before the step.
+ * everything. The limiter follows the queue's `scheduled.now` clock
+ * (see `reviseTenantRateLimit`), so tests that assert exact
+ * `retryAfterMs` values drive a manual clock and advance it
+ * explicitly instead of sleeping on the real clock.
  */
 function manualTimer() {
   const pending: Array<() => void> = [];
@@ -96,6 +97,11 @@ describe("RetryQueue tenant rate-limit live enable (WR-463)", () => {
   it("explicit reject-429 enable: admission denies, dispatch never re-checks; switching back to queue resumes pacing", async () => {
     const t = manualTimer();
     let delivered = 0;
+    // Manual clock: the two back-to-back admissions below must see
+    // zero elapsed time, or the denial reports 999 instead of 1000
+    // whenever the real clock ticks between them under load (CI
+    // 2026-12-05: 999 !== 1000; 2026-12-04: 946 !== 1000).
+    let nowMs = Date.now();
     const q = new RetryQueue({
       sender: (async () => {
         delivered++;
@@ -103,6 +109,7 @@ describe("RetryQueue tenant rate-limit live enable (WR-463)", () => {
       }) as Sender,
       setTimer: t.setTimer,
       clearTimer: t.clearTimer,
+      scheduled: { now: () => nowMs },
       random: () => 0,
       maxAttempts: 1,
       jitterMs: 0,
@@ -131,7 +138,7 @@ describe("RetryQueue tenant rate-limit live enable (WR-463)", () => {
       await t.step();
       assert.equal(delivered, 1, "over-limit attempt must park, not dispatch");
       assert.ok(t.pendingCount() >= 1, "a reschedule timer must be parked");
-      await sleep(1500);
+      nowMs += 1500; // one token refills on the manual clock
       await t.step();
       assert.equal(delivered, 2);
     } finally {
@@ -233,11 +240,23 @@ describe("RetryQueue tenant rate-limit live enable (WR-463)", () => {
     await new Promise<void>((r) => collector.listen(0, "127.0.0.1", r));
     const caddr = collector.address();
     assert.ok(caddr && typeof caddr === "object");
+    // Manual clock + timers: with a real clock, b2's first take must
+    // land within 100ms of b1's take to be denied, and under load the
+    // waitFor poll loop can stall past the refill (CI 2026-12-04:
+    // `limited` 0 instead of 1, no rate_limited record). Driving the
+    // clock makes the denial deterministic; the OTLP export still runs
+    // on real timers (its own setTimeout), so the posts waitFor stays.
+    const t = manualTimer();
+    let nowMs = Date.now();
     let calls = 0;
     const q = new RetryQueue({
       sender: (async () => {
         calls += 1;
       }) as Sender,
+      setTimer: t.setTimer,
+      clearTimer: t.clearTimer,
+      scheduled: { now: () => nowMs },
+      random: () => 0, // no jitter: delays are exactly retryAfterMs
       maxAttempts: 1,
       otlp: { endpoint: `http://127.0.0.1:${caddr.port}/v1/logs` },
     });
@@ -245,7 +264,8 @@ describe("RetryQueue tenant rate-limit live enable (WR-463)", () => {
     try {
       // No limiter yet: the first delivery is unlimited.
       q.enqueue(item("pre"));
-      await waitFor(() => calls === 1);
+      await t.step();
+      assert.equal(calls, 1);
       // Enable: 1 token per 100ms, burst 1. The first burst is
       // available immediately; the next attempt must wait for refill.
       assert.deepEqual(q.reviseTenantRateLimit({ burst: 1, refillPerSecond: 10 }), {
@@ -255,9 +275,17 @@ describe("RetryQueue tenant rate-limit live enable (WR-463)", () => {
         endpoints: {},
       });
       q.enqueue(item("b1"));
-      await waitFor(() => calls === 2);
+      await t.step();
+      assert.equal(calls, 2);
+      // The clock is frozen, so b2's first attempt finds the bucket
+      // empty and is denied (limited), then parks for the refill.
       q.enqueue(item("b2"));
-      await waitFor(() => calls === 3);
+      await t.step();
+      assert.equal(calls, 2, "b2 must park until a token refills");
+      assert.ok(t.pendingCount() >= 1, "a reschedule timer must be parked");
+      nowMs += 150; // 1.5 tokens refill at 10/sec
+      await t.step();
+      assert.equal(calls, 3);
       const rows = q.getTenantRateLimitStats() ?? [];
       const row = rows.find((s) => s.endpoint === TARGET && s.tenant === "acme");
       assert.ok(row, "expected a stats row for the tenant scope");
@@ -270,16 +298,26 @@ describe("RetryQueue tenant rate-limit live enable (WR-463)", () => {
           .includes(`relay_tenant_ratelimited_total{endpoint="${TARGET}",tenant="acme"} 1`),
         q.renderMetrics()
       );
-      await waitFor(() => posts.length > 0, 5000);
-      const records = posts.flatMap((p) => {
-        const parsed = JSON.parse(p) as {
-          resourceLogs: Array<{
-            scopeLogs: Array<{ logRecords: Array<{ body: { stringValue: string }; attributes: Array<{ key: string; value: { stringValue?: string; intValue?: string } }> }> }>;
-          }>;
-        };
-        return parsed.resourceLogs.flatMap((rl) => rl.scopeLogs.flatMap((sl) => sl.logRecords));
-      });
-      const rl = records.find((r) => r.body.stringValue === "rate_limited");
+      // Wait for a post carrying the rate_limited record itself, not
+      // just any post: the exporter flushes 50ms after the first
+      // buffered event, so under load the first post can land before
+      // the denial is recorded (and the record then rides a later
+      // flush — `record()` re-arms it).
+      const rateLimitedRecord = ():
+        | { body: { stringValue: string }; attributes: Array<{ key: string; value: { stringValue?: string; intValue?: string } }> }
+        | undefined => {
+        const records = posts.flatMap((p) => {
+          const parsed = JSON.parse(p) as {
+            resourceLogs: Array<{
+              scopeLogs: Array<{ logRecords: Array<{ body: { stringValue: string }; attributes: Array<{ key: string; value: { stringValue?: string; intValue?: string } }> }> }>;
+            }>;
+          };
+          return parsed.resourceLogs.flatMap((rl) => rl.scopeLogs.flatMap((sl) => sl.logRecords));
+        });
+        return records.find((r) => r.body.stringValue === "rate_limited");
+      };
+      await waitFor(() => rateLimitedRecord() !== undefined, 5000);
+      const rl = rateLimitedRecord();
       assert.ok(rl, "expected a rate_limited OTLP record");
       const attrs = Object.fromEntries(rl.attributes.map((a) => [a.key, a.value.stringValue ?? a.value.intValue]));
       assert.equal(attrs["relay.event_type"], "rate_limited");

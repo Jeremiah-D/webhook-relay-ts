@@ -17406,10 +17406,18 @@ export class RetryQueue {
           "reviseTenantRateLimit: enabling the tenant rate limit requires both burst and refillPerSecond — an empty or single-field patch cannot enable it"
         );
       }
+      // WR-463: the live-created limiter follows the queue's injectable
+      // clock (defaults to `Date.now`), so the enable path is
+      // deterministic under test — mirroring `enableLatency`'s `now`
+      // forwarding and `OutboundRateLimiter`'s. Without it the limiter
+      // always ran on the real clock here, and a >1ms gap between two
+      // back-to-back admissions under load reported retryAfterMs 999
+      // instead of 1000 (CI 2026-12-05: 999 !== 1000).
       this.tenantRateLimiter = new TenantRateLimiter({
         burst: patch.burst,
         refillPerSecond: patch.refillPerSecond,
         mode: patch.mode,
+        now: this.scheduledNow,
       });
       return this.tenantRateLimiter.current();
     }
