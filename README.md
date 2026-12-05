@@ -7184,6 +7184,15 @@ never delivered (including ones appended during the disabled window)
 are forwarded then. Counters and the cursor file are untouched. With
 no sink configured, `disableSyslogSink` throws — as does a second
 disable — and a restart restores the construction-time state.
+Operator read-only route — `GET /syslog-sink` (WR-511) exposes the same
+live `{ host, port, transport, facility, format, version }` snapshot
+`server.getSyslogSink()` returns, so the operator can confirm which
+collector the sink currently forwards to without grepping the audit
+log or re-calling `enableSyslogSink` (which throws when already
+enabled). Read-only: enabling/revising/disabling still go through the
+programmatic methods. 404 when the sink is not configured, and
+fail-closed 404 without an operator credential; the snapshot is a
+fresh object, so mutating the response never moves the live sink.
 
 - **Same outbox contract as the webhook sink** — background tail
   worker, byte-offset cursor file (atomic tmp+rename, survives

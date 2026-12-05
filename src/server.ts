@@ -484,7 +484,7 @@ import {
 } from "./egress-residency.ts";
 import { warmupOutboundPool, resolveWarmupOptions } from "./warmup.ts";
 import { AuditSink, type AuditSinkConfigSnapshot, type AuditSinkOptions, type AuditSinkRevision } from "./audit-sink.ts";
-import { SyslogAuditSink, type SyslogAuditSinkOptions, type SyslogSinkRevision } from "./syslog-sink.ts";
+import { SyslogAuditSink, type SyslogAuditSinkOptions, type SyslogSinkConfigSnapshot, type SyslogSinkRevision } from "./syslog-sink.ts";
 import {
   assertValidProxyUrl,
   createProxiedAgent,
@@ -7982,6 +7982,22 @@ export interface RelayServer extends Server {
    */
   disableAuditSink?: () => void;
   /**
+   * WR-511: live audit-event syslog sink config snapshot — the same
+   * `{ host, port, transport, facility, format, version }` shape
+   * `SyslogAuditSink.configSnapshot()` returns (collector identity,
+   * envelope, and format, plus the revision counter; a syslog sink
+   * carries no secret material, so the snapshot can name the full
+   * target), so the operator can confirm which collector the sink
+   * currently forwards to without grepping the audit log or
+   * re-calling `enableSyslogSink` (which throws when already
+   * enabled). `undefined` when no sink is configured (never
+   * configured, or disabled via `disableSyslogSink`). Read-only:
+   * the snapshot is a fresh object, and enabling / revising /
+   * disabling still go through `enableSyslogSink` /
+   * `reviseSyslogSink` / `disableSyslogSink`.
+   */
+  getSyslogSink?: () => SyslogSinkConfigSnapshot | undefined;
+  /**
    * WR-488: live-enable the audit-event syslog sink on a relay
    * constructed without one — no restart. The full options are
    * required (`host` mandatory, `port` default 514, `cursorFile`
@@ -7998,8 +8014,8 @@ export interface RelayServer extends Server {
    * and the enable event itself is forwarded, so the SIEM sees the
    * sink was switched on. Always set; throws `Error` when a sink is
    * already enabled — use `reviseSyslogSink` to move it. Returns
-   * `void`: the syslog sink has no config snapshot. A restart
-   * restores the unconfigured construction state; the enable is not
+   * `void`; the live config is readable via `getSyslogSink` (WR-511).
+   * A restart restores the unconfigured construction state; the enable is not
    * persisted.
    */
   enableSyslogSink?: (sinkOpts: SyslogAuditSinkOptions) => void;
@@ -11404,6 +11420,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/geoip" ||
     // WR-509: live audit sink config snapshot.
     pathname === "/audit-sink" ||
+    // WR-511: live syslog sink config snapshot.
+    pathname === "/syslog-sink" ||
     pathname === "/usage" ||
     // WR-197: centralized operator action audit log.
     pathname === "/operator-audit" ||
@@ -14944,6 +14962,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isQuorumStats = pathname === "/quorum/stats";
     const isGeoIp = pathname === "/geoip";
     const isAuditSink = pathname === "/audit-sink";
+    const isSyslogSink = pathname === "/syslog-sink";
     const isUsage = pathname === "/usage";
     const isOperatorAudit = pathname === "/operator-audit";
     const isWatermarks = pathname === "/watermarks";
@@ -15595,6 +15614,21 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, auditSink.configSnapshot());
+      return;
+    }
+    if (isSyslogSink) {
+      // WR-511: live audit-event syslog sink config snapshot — the
+      // same `{ host, port, transport, facility, format, version }`
+      // shape `server.getSyslogSink()` returns, so the operator can
+      // confirm which collector the sink currently forwards to. Same
+      // operator-token guard as the other operator endpoints (404 when
+      // no operatorToken — fail closed); when the sink itself is
+      // unconfigured the endpoint 404s without leaking anything.
+      if (syslogSink === undefined) {
+        respondJson(res, 404, { error: "syslog sink is not configured" });
+        return;
+      }
+      respondJson(res, 200, syslogSink.configSnapshot());
       return;
     }
     if (isUsage) {
@@ -22997,6 +23031,20 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       },
     });
   };
+
+  // WR-511: live audit-event syslog sink config snapshot — the same
+  // `{ host, port, transport, facility, format, version }` shape
+  // `SyslogAuditSink.configSnapshot()` returns (collector identity,
+  // envelope, and format, plus the revision counter; a syslog sink
+  // carries no secret material, so the snapshot can name the full
+  // target), so the operator can confirm which collector the sink
+  // currently forwards to without grepping the audit log or
+  // re-calling `enableSyslogSink` (which throws when already
+  // enabled). `undefined` when no sink is configured. Read-only:
+  // `configSnapshot()` builds a fresh object, and enabling /
+  // revising / disabling still go through their own methods.
+  server.getSyslogSink = (): SyslogSinkConfigSnapshot | undefined =>
+    syslogSink === undefined ? undefined : syslogSink.configSnapshot();
 
   // WR-510: live disable of the audit-event syslog sink. Stop first,
   // then audit: `stop()` halts the poller and abandons in-flight

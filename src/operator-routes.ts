@@ -449,6 +449,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON audit sink config snapshot.",
   },
   {
+    path: "/syslog-sink",
+    pattern: exact("/syslog-sink"),
+    methods: ["GET"],
+    summary: "Live syslog sink config snapshot",
+    description:
+      "WR-511: the live audit-event syslog sink config ({ host, port, transport, facility, format, version }, same source as server.getSyslogSink(); collector identity, envelope, and format only, a syslog sink carries no secret material); 404 when unconfigured; read-only, enabling/revising/disabling still go through the programmatic enableSyslogSink / reviseSyslogSink / disableSyslogSink.",
+    okDescription: "JSON syslog sink config snapshot.",
+  },
+  {
     path: "/usage",
     pattern: exact("/usage"),
     methods: ["GET"],

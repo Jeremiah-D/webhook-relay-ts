@@ -47,6 +47,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/quorum/stats", ["GET"]],
   ["/geoip", ["GET"]],
   ["/audit-sink", ["GET"]],
+  ["/syslog-sink", ["GET"]],
   ["/usage", ["GET"]],
   ["/operator-audit", ["GET"]],
   ["/watermarks", ["GET"]],
