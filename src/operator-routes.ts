@@ -440,6 +440,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON GeoIP policy snapshot.",
   },
   {
+    path: "/audit-sink",
+    pattern: exact("/audit-sink"),
+    methods: ["GET"],
+    summary: "Live audit sink config snapshot",
+    description:
+      "WR-509: the live audit-event webhook sink config ({ origin, tenantSinkCount, version }, same source as server.getAuditSink(); target origin and per-tenant override count only, no secret material); 404 when unconfigured; read-only, enabling/revising/disabling still go through the programmatic enableAuditSink / reviseAuditSink / disableAuditSink.",
+    okDescription: "JSON audit sink config snapshot.",
+  },
+  {
     path: "/usage",
     pattern: exact("/usage"),
     methods: ["GET"],

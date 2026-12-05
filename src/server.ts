@@ -7948,6 +7948,20 @@ export interface RelayServer extends Server {
    */
   enableAuditSink?: (sinkOpts: AuditSinkOptions) => AuditSinkConfigSnapshot;
   /**
+   * WR-509: live audit-event webhook sink config snapshot — the same
+   * `{ origin, tenantSinkCount, version }` shape
+   * `AuditSink.configSnapshot()` returns (target origin and
+   * per-tenant override count only, never key material), so the
+   * operator can confirm which SIEM the sink currently forwards to
+   * without grepping the audit log or re-calling `enableAuditSink`
+   * (which throws when already enabled). `undefined` when no sink is
+   * configured (never configured, or disabled via `disableAuditSink`).
+   * Read-only: the snapshot is a fresh object, and enabling /
+   * revising / disabling still go through `enableAuditSink` /
+   * `reviseAuditSink` / `disableAuditSink`.
+   */
+  getAuditSink?: () => AuditSinkConfigSnapshot | undefined;
+  /**
    * WR-507: live-disable the audit-event webhook sink — no restart.
    * Stops the background worker and clears the sink, so new audit
    * events stop forwarding at once; the disable is audited as
@@ -11365,6 +11379,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/quorum/stats" ||
     // WR-508: live inbound GeoIP policy snapshot.
     pathname === "/geoip" ||
+    // WR-509: live audit sink config snapshot.
+    pathname === "/audit-sink" ||
     pathname === "/usage" ||
     // WR-197: centralized operator action audit log.
     pathname === "/operator-audit" ||
@@ -14904,6 +14920,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isQuorum = pathname === "/quorum";
     const isQuorumStats = pathname === "/quorum/stats";
     const isGeoIp = pathname === "/geoip";
+    const isAuditSink = pathname === "/audit-sink";
     const isUsage = pathname === "/usage";
     const isOperatorAudit = pathname === "/operator-audit";
     const isWatermarks = pathname === "/watermarks";
@@ -15540,6 +15557,21 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, geoIpPolicy.snapshot());
+      return;
+    }
+    if (isAuditSink) {
+      // WR-509: live audit-event webhook sink config snapshot — the
+      // same `{ origin, tenantSinkCount, version }` shape
+      // `server.getAuditSink()` returns, so the operator can confirm
+      // which SIEM the sink currently forwards to. Same operator-token
+      // guard as the other operator endpoints (404 when no
+      // operatorToken — fail closed); when the sink itself is
+      // unconfigured the endpoint 404s without leaking anything.
+      if (auditSink === undefined) {
+        respondJson(res, 404, { error: "audit sink is not configured" });
+        return;
+      }
+      respondJson(res, 200, auditSink.configSnapshot());
       return;
     }
     if (isUsage) {
@@ -22856,6 +22888,19 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     });
     return snapshot;
   };
+
+  // WR-509: live audit-event webhook sink config snapshot — the same
+  // `{ origin, tenantSinkCount, version }` shape
+  // `AuditSink.configSnapshot()` returns (target origin and
+  // per-tenant override count only, never key material), so the
+  // operator can confirm which SIEM the sink currently forwards to
+  // without grepping the audit log or re-calling `enableAuditSink`
+  // (which throws when already enabled). `undefined` when no sink is
+  // configured. Read-only: `configSnapshot()` builds a fresh object,
+  // and enabling / revising / disabling still go through their own
+  // methods.
+  server.getAuditSink = (): AuditSinkConfigSnapshot | undefined =>
+    auditSink === undefined ? undefined : auditSink.configSnapshot();
 
   // WR-507: live disable of the audit-event webhook sink. Stop first,
   // then audit: `stop()` halts the poller and abandons in-flight

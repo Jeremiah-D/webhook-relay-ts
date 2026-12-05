@@ -7079,6 +7079,15 @@ events that were never delivered (including ones appended during the
 disabled window) are forwarded then. Counters and the cursor file are
 untouched. With no sink configured, `disableAuditSink` throws — as does
 a second disable — and a restart restores the construction-time state.
+Operator read-only route — `GET /audit-sink` (WR-509) exposes the same
+live `{ origin, tenantSinkCount, version }` snapshot
+`server.getAuditSink()` returns, so the operator can confirm which SIEM
+the sink currently forwards to without grepping the audit log or
+re-calling `enableAuditSink` (which throws when already enabled).
+Read-only: enabling/revising/disabling still go through the programmatic
+methods. 404 when the sink is not configured, and fail-closed 404
+without an operator credential; the snapshot is a fresh object, so
+mutating the response never moves the live sink.
 
 - **Signed** — every delivery carries
   `x-relay-audit-signature: sha256=<hex>` (HMAC-SHA256 over the exact
