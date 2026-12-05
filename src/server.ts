@@ -466,7 +466,7 @@ import {
   type DnsCacheOptions,
   type DnsCacheRevision,
 } from "./dns-cache.ts";
-import { DnsPin, type DnsPinMismatchInfo, type DnsPinOptions } from "./dns-pin.ts";
+import { DnsPin, type DnsPinMismatchInfo, type DnsPinOptions, type DnsPinStats } from "./dns-pin.ts";
 import {
   OutboundSsrfGuard,
   type OutboundSsrfAllowlistedInfo,
@@ -1592,7 +1592,9 @@ export interface RelayServerOptions {
    * a hostname pins the baseline, and a later drift is refused
    * fail-closed (`mode: "enforce"`, default) or served with a warning
    * (`mode: "warn"`). Every drift is audited as `dns_pin_mismatch`.
-   * Counters render into `GET /metrics` as `relay_dns_pin_*`.
+   * Counters render into `GET /metrics` as `relay_dns_pin_*`; the
+   * live counters are readable via `server.getDnsPinStats()` and the
+   * pinned baselines via `GET /dns-pin` (WR-512).
    * `undefined` keeps the OS-resolver behavior. Invalid values throw
    * `RangeError` at startup.
    */
@@ -7998,6 +8000,18 @@ export interface RelayServer extends Server {
    */
   getSyslogSink?: () => SyslogSinkConfigSnapshot | undefined;
   /**
+   * WR-512: live DNS pin stats snapshot — the same `DnsPinStats`
+   * shape `DnsPin.getStats()` returns (pinned host count, checked /
+   * mismatch / refused / warned counters), so the operator can
+   * confirm the pin's live counters without grepping `GET /metrics`.
+   * `undefined` when pinning is not configured (or a custom sender
+   * is injected — the pin lives on the default sender). Read-only:
+   * the snapshot is a fresh object, and the baselines themselves
+   * still move only via `sender.dnsPin.reset(hostname)`; the full
+   * hostname -> pinned address map is readable via `GET /dns-pin`.
+   */
+  getDnsPinStats?: () => DnsPinStats | undefined;
+  /**
    * WR-488: live-enable the audit-event syslog sink on a relay
    * constructed without one — no restart. The full options are
    * required (`host` mandatory, `port` default 514, `cursorFile`
@@ -11422,6 +11436,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/audit-sink" ||
     // WR-511: live syslog sink config snapshot.
     pathname === "/syslog-sink" ||
+    // WR-512: live DNS pin baseline and counters snapshot.
+    pathname === "/dns-pin" ||
     pathname === "/usage" ||
     // WR-197: centralized operator action audit log.
     pathname === "/operator-audit" ||
@@ -14963,6 +14979,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isGeoIp = pathname === "/geoip";
     const isAuditSink = pathname === "/audit-sink";
     const isSyslogSink = pathname === "/syslog-sink";
+    const isDnsPin = pathname === "/dns-pin";
     const isUsage = pathname === "/usage";
     const isOperatorAudit = pathname === "/operator-audit";
     const isWatermarks = pathname === "/watermarks";
@@ -15629,6 +15646,26 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, syslogSink.configSnapshot());
+      return;
+    }
+    if (isDnsPin) {
+      // WR-512: live DNS pin baseline and counters — the same stats
+      // shape `server.getDnsPinStats()` returns, plus the hostname ->
+      // pinned address map from `DnsPin.listPinned()`, so the operator
+      // can confirm the pinned baseline and the mismatch count without
+      // grepping `GET /metrics` or the audit log. Same operator-token
+      // guard as the other operator endpoints (404 when no
+      // operatorToken — fail closed); when pinning itself is
+      // unconfigured the endpoint 404s without leaking anything. The
+      // response carries pinned baselines and counters only — a DNS
+      // pin holds no secret material — and both halves are fresh
+      // copies, so mutating the response never moves the live pin.
+      const pin = defaultSender?.dnsPin;
+      if (pin === undefined) {
+        respondJson(res, 404, { error: "dns pin is not configured" });
+        return;
+      }
+      respondJson(res, 200, { ...pin.getStats(), pinned: pin.listPinned() });
       return;
     }
     if (isUsage) {
@@ -23045,6 +23082,18 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   // revising / disabling still go through their own methods.
   server.getSyslogSink = (): SyslogSinkConfigSnapshot | undefined =>
     syslogSink === undefined ? undefined : syslogSink.configSnapshot();
+
+  // WR-512: live DNS pin stats snapshot — the same `DnsPinStats`
+  // shape `DnsPin.getStats()` returns (pinned host count, checked /
+  // mismatch / refused / warned counters), so the operator can confirm
+  // the pin's live counters without grepping `GET /metrics`.
+  // `undefined` when pinning is not configured (or a custom sender is
+  // injected — the pin lives on the default sender). Read-only:
+  // `getStats()` builds a fresh object, and the baselines themselves
+  // still move only via `sender.dnsPin.reset(hostname)`; the full
+  // hostname -> pinned address map is readable via `GET /dns-pin`.
+  server.getDnsPinStats = (): DnsPinStats | undefined =>
+    defaultSender?.dnsPin?.getStats();
 
   // WR-510: live disable of the audit-event syslog sink. Stop first,
   // then audit: `stop()` halts the poller and abandons in-flight

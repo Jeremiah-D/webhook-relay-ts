@@ -12778,8 +12778,15 @@ const server = createRelayServer({
 - **Observability** — `GET /metrics` renders `relay_dns_pin_*`
   (`lookups_total{result="checked"|"refused"|"warned"}`,
   `mismatches_total`, `hosts` gauge); `sender.dnsPin.getStats()` exposes
-  the counters. Bounded by `maxHosts` (default 1024, longest-pinned
-  evicted); invalid `mode` / `maxHosts` throw `RangeError` at startup.
+  the counters. Operator read-only route — `GET /dns-pin` (WR-512)
+  exposes the same live counters from `server.getDnsPinStats()` plus the
+  hostname → pinned address map (`DnsPin.listPinned()`), so the operator
+  can confirm the pinned baseline and the mismatch count without grepping
+  metrics or the audit log. 404 when pinning is not configured, and
+  fail-closed 404 without an operator credential; read-only — baselines
+  still move only via `sender.dnsPin.reset(hostname)`. Bounded by
+  `maxHosts` (default 1024, longest-pinned evicted); invalid `mode` /
+  `maxHosts` throw `RangeError` at startup.
 
 ## Outbound SSRF guard (opt-in)
 

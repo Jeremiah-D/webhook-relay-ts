@@ -458,6 +458,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON syslog sink config snapshot.",
   },
   {
+    path: "/dns-pin",
+    pattern: exact("/dns-pin"),
+    methods: ["GET"],
+    summary: "Live DNS pin baseline and counters snapshot",
+    description:
+      "WR-512: the live DNS pin state (counters from server.getDnsPinStats() — hosts, checked, mismatches, refused, warned — plus the hostname -> pinned address map from DnsPin.listPinned(); pinned baselines and mismatch counts only, a DNS pin holds no secret material); 404 when pinning is unconfigured; read-only, baselines still move only via sender.dnsPin.reset(hostname).",
+    okDescription: "JSON DNS pin stats and pinned baselines.",
+  },
+  {
     path: "/usage",
     pattern: exact("/usage"),
     methods: ["GET"],

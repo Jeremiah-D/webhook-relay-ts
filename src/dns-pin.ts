@@ -342,6 +342,19 @@ export class DnsPin {
   }
 
   /**
+   * WR-512: snapshot of every pinned baseline — hostname -> sorted
+   * pinned addresses. A fresh object with fresh arrays: mutating the
+   * snapshot never moves the live pin (the `GET /dns-pin` operator
+   * route serves this map alongside `getStats()`). Empty object until
+   * the first hostname pins.
+   */
+  listPinned(): Record<string, string[]> {
+    const out: Record<string, string[]> = {};
+    for (const [hostname, pinned] of this.pins) out[hostname] = [...pinned];
+    return out;
+  }
+
+  /**
    * Drop pin baselines — `reset(hostname)` for one hostname,
    * `reset()` for all. The next successful lookup re-baselines. The
    * operator escape hatch after verifying a legitimate address change;
