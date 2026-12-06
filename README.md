@@ -2059,7 +2059,12 @@ reliability primitives that matter for any signed-payload pipeline.
   (`intervalMs` / `probeTimeoutMs` / `failureThreshold`, partial —
   omitted fields keep their live values); `server.getProxyHealthConfig()`
   returns the live config (the getter is only mounted when `proxyHealth`
-  was configured, or once probing is enabled at runtime). A running monitor re-arms its pending timers at the
+  was configured, or once probing is enabled at runtime). The live config
+  and per-proxy stats are operator-readable via `GET /proxy-health`
+  (WR-518) — the same `{ config, stats }` shape
+  `server.getProxyHealthConfig()` / `server.getProxyHealthStats()` return
+  (404 when proxy health is not configured; proxy URLs are
+  userinfo-stripped, no proxy credentials). A running monitor re-arms its pending timers at the
   new interval (no extra round, probe counts and health state untouched);
   `probeTimeoutMs` takes effect from the next probe and
   `failureThreshold` from the next failed probe — lowering the threshold

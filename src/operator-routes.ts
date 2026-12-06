@@ -510,6 +510,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/proxy-health",
+    pattern: exact("/proxy-health"),
+    methods: ["GET"],
+    summary: "Live outbound proxy health snapshot",
+    description:
+      "WR-518: the live outbound proxy health snapshot ({ config, stats } — the three probe knobs { intervalMs, probeTimeoutMs, failureThreshold } from server.getProxyHealthConfig() plus one row per tracked proxy from server.getProxyHealthStats() — proxyUrl (userinfo-stripped), healthy, success, failure, consecutiveFailures, lastProbeAtMs; no proxy credentials, no secret material); 404 when proxy health is not configured; read-only, enabling/revising still go through the programmatic reviseProxyHealth.",
+    okDescription: "JSON outbound proxy health config and per-proxy stats.",
+  },
+  {
     path: "/usage",
     pattern: exact("/usage"),
     methods: ["GET"],

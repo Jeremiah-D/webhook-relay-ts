@@ -11480,6 +11480,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/escalation" ||
     // WR-517: live per-endpoint failover config snapshot.
     pathname === "/failover" ||
+    // WR-518: live outbound proxy health snapshot.
+    pathname === "/proxy-health" ||
     pathname === "/usage" ||
     // WR-197: centralized operator action audit log.
     pathname === "/operator-audit" ||
@@ -15026,6 +15028,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isArchiveS3Sink = pathname === "/archive-s3-sink";
     const isEscalation = pathname === "/escalation";
     const isFailover = pathname === "/failover";
+    const isProxyHealth = pathname === "/proxy-health";
     const isUsage = pathname === "/usage";
     const isOperatorAudit = pathname === "/operator-audit";
     const isWatermarks = pathname === "/watermarks";
@@ -15792,6 +15795,31 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, config);
+      return;
+    }
+    if (isProxyHealth) {
+      // WR-518: live outbound proxy health snapshot — the three-knob
+      // `{ intervalMs, probeTimeoutMs, failureThreshold }` config
+      // `server.getProxyHealthConfig()` returns plus one row per tracked
+      // proxy from `server.getProxyHealthStats()`, so the operator can
+      // confirm the live probe rhythm and which proxies are currently
+      // sick without grepping `GET /metrics` or the audit log. Same
+      // operator-token guard as the other operator endpoints (404 when
+      // no operatorToken — fail closed); when proxy health itself is
+      // unconfigured the endpoint 404s without leaking anything. Both
+      // getters are only mounted once proxy health is configured
+      // (WR-181/479), so an absent config getter is the unconfigured
+      // signal; the stats getter is mounted alongside it. The stats
+      // rows carry userinfo-stripped proxy URLs only — proxy
+      // credentials never leave the redaction boundary — and both
+      // halves are fresh copies, so mutating the response never moves
+      // the live monitor.
+      const config = server.getProxyHealthConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "proxy health is not configured" });
+        return;
+      }
+      respondJson(res, 200, { config, stats: server.getProxyHealthStats?.() ?? [] });
       return;
     }
     if (isUsage) {
