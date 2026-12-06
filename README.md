@@ -14830,6 +14830,11 @@ snapshots the live record (a deep copy). With `phaseTimeouts` never
 configured the method throws `Error` — enabling phase budgets needs a
 restart.
 
+Operator read-only route (WR-519): `GET /phase-timeouts` returns the
+live record via `server.getPhaseTimeouts()` — `{}` when unconfigured,
+with the same deep-copy semantics, so the operator can confirm the
+budgets a revision just installed without re-reading the startup config.
+
 #### Adaptive outbound timeout (WR-166)
 
 Opt-in per-attempt timeout derived from each endpoint's recent

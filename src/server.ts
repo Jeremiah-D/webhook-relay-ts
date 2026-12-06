@@ -11482,6 +11482,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/failover" ||
     // WR-518: live outbound proxy health snapshot.
     pathname === "/proxy-health" ||
+    // WR-519: live per-endpoint phase timeout budgets snapshot.
+    pathname === "/phase-timeouts" ||
     pathname === "/usage" ||
     // WR-197: centralized operator action audit log.
     pathname === "/operator-audit" ||
@@ -15029,6 +15031,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isEscalation = pathname === "/escalation";
     const isFailover = pathname === "/failover";
     const isProxyHealth = pathname === "/proxy-health";
+    const isPhaseTimeouts = pathname === "/phase-timeouts";
     const isUsage = pathname === "/usage";
     const isOperatorAudit = pathname === "/operator-audit";
     const isWatermarks = pathname === "/watermarks";
@@ -15820,6 +15823,22 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { config, stats: server.getProxyHealthStats?.() ?? [] });
+      return;
+    }
+    if (isPhaseTimeouts) {
+      // WR-519: live per-endpoint phase timeout budgets snapshot — the
+      // same Record<string, PhaseTimeoutBudgets> `server.getPhaseTimeouts()`
+      // returns, so the operator can confirm the live budgets a WR-311
+      // revision just installed without re-reading the startup config.
+      // Same operator-token guard as the other operator endpoints (404
+      // when no operatorToken — fail closed). Unlike the other
+      // config-snapshot routes this one never 404s on unconfigured
+      // budgets: the getter is always mounted and returns {} when
+      // `phaseTimeouts` was never configured. Read-only, no audit
+      // event; revisions still go through the programmatic
+      // setPhaseTimeouts. The snapshot is a deep copy, so mutating the
+      // response never moves the live budgets.
+      respondJson(res, 200, server.getPhaseTimeouts?.() ?? {});
       return;
     }
     if (isUsage) {

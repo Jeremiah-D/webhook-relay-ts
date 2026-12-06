@@ -519,6 +519,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON outbound proxy health config and per-proxy stats.",
   },
   {
+    path: "/phase-timeouts",
+    pattern: exact("/phase-timeouts"),
+    methods: ["GET"],
+    summary: "Live per-endpoint phase timeout budgets snapshot",
+    description:
+      "WR-519: the live Record from server.getPhaseTimeouts() — per-endpoint { connectMs?, tlsMs?, firstByteMs?, bodyMs? }; 200 with {} when unconfigured; read-only, revisions still go through the programmatic setPhaseTimeouts.",
+    okDescription: "JSON per-endpoint phase timeout budgets record.",
+  },
+  {
     path: "/usage",
     pattern: exact("/usage"),
     methods: ["GET"],
