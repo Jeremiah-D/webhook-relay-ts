@@ -7370,7 +7370,11 @@ keyPrefix }`, never secret material; uploaded entries and their
 dead-letter list, so a later `enableDeadLetterS3` backfills the
 still-pending ones and never re-sends an uploaded one. The disable
 event itself is written to the live audit file, so it never reaches
-the dead-letter S3 bucket.
+the dead-letter S3 bucket. The live offload target is
+operator-readable via `GET /deadletter-s3-sink` (WR-514) — the same
+`{ endpoint, bucket, keyPrefix, version }` shape
+`server.getDeadLetterS3Sink()` returns (404 when unconfigured; no
+secret material).
 The enable is not
 persisted across restarts.
 

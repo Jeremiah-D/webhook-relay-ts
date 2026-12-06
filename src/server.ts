@@ -548,6 +548,7 @@ import {
 } from "./audit-s3.ts";
 import {
   DeadLetterS3Offloader,
+  type DeadLetterS3ConfigSnapshot,
   type DeadLetterS3OffloadConfig,
   type DeadLetterS3Revision,
   type DeadLetterS3Source,
@@ -8400,6 +8401,22 @@ export interface RelayServer extends Server {
    */
   disableDeadLetterS3?: () => void;
   /**
+   * WR-514: live dead-letter S3 offload config snapshot — the same
+   * `{ endpoint, bucket, keyPrefix, version }` shape
+   * `DeadLetterS3Offloader.configSnapshot()` returns (offload target
+   * identity and the revision counter only, never key material — the
+   * `secretRef` is a reference name and is not recorded either), so
+   * the operator can confirm which S3 target dead letters currently
+   * offload to without grepping the audit log or re-calling
+   * `enableDeadLetterS3` (which throws when already enabled).
+   * `undefined` when no offload is configured (never configured, or
+   * disabled via `disableDeadLetterS3`). Read-only: the snapshot is
+   * a fresh object, and enabling / revising / disabling still go
+   * through `enableDeadLetterS3` / `reviseDeadLetterS3` /
+   * `disableDeadLetterS3`.
+   */
+  getDeadLetterS3Sink?: () => DeadLetterS3ConfigSnapshot | undefined;
+  /**
    * WR-494: live-revise the dead-letter S3 offload — the endpoint,
    * bucket, region, key prefix, access key id, secret reference,
    * delete-local flag, dry-run flag, and request timeout — at runtime,
@@ -11438,6 +11455,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/syslog-sink" ||
     // WR-512: live DNS pin baseline and counters snapshot.
     pathname === "/dns-pin" ||
+    // WR-514: live dead-letter S3 sink config snapshot.
+    pathname === "/deadletter-s3-sink" ||
     pathname === "/usage" ||
     // WR-197: centralized operator action audit log.
     pathname === "/operator-audit" ||
@@ -14980,6 +14999,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isAuditSink = pathname === "/audit-sink";
     const isSyslogSink = pathname === "/syslog-sink";
     const isDnsPin = pathname === "/dns-pin";
+    const isDeadLetterS3Sink = pathname === "/deadletter-s3-sink";
     const isUsage = pathname === "/usage";
     const isOperatorAudit = pathname === "/operator-audit";
     const isWatermarks = pathname === "/watermarks";
@@ -15666,6 +15686,22 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { ...pin.getStats(), pinned: pin.listPinned() });
+      return;
+    }
+    if (isDeadLetterS3Sink) {
+      // WR-514: live dead-letter S3 offload config snapshot — the
+      // same `{ endpoint, bucket, keyPrefix, version }` shape
+      // `server.getDeadLetterS3Sink()` returns, so the operator can
+      // confirm which S3 target dead letters currently offload to.
+      // Same operator-token guard as the other operator endpoints
+      // (404 when no operatorToken — fail closed); when the offload
+      // itself is unconfigured the endpoint 404s without leaking
+      // anything.
+      if (deadLetterS3Offloader === undefined) {
+        respondJson(res, 404, { error: "dead-letter s3 sink is not configured" });
+        return;
+      }
+      respondJson(res, 200, deadLetterS3Offloader.configSnapshot());
       return;
     }
     if (isUsage) {
@@ -23094,6 +23130,19 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   // hostname -> pinned address map is readable via `GET /dns-pin`.
   server.getDnsPinStats = (): DnsPinStats | undefined =>
     defaultSender?.dnsPin?.getStats();
+
+  // WR-514: live dead-letter S3 offload config snapshot — the same
+  // `{ endpoint, bucket, keyPrefix, version }` shape
+  // `DeadLetterS3Offloader.configSnapshot()` returns (offload target
+  // identity and the revision counter only, never key material), so
+  // the operator can confirm which S3 target dead letters currently
+  // offload to without grepping the audit log or re-calling
+  // `enableDeadLetterS3` (which throws when already enabled).
+  // `undefined` when no offload is configured. Read-only:
+  // `configSnapshot()` builds a fresh object, and enabling /
+  // revising / disabling still go through their own methods.
+  server.getDeadLetterS3Sink = (): DeadLetterS3ConfigSnapshot | undefined =>
+    deadLetterS3Offloader === undefined ? undefined : deadLetterS3Offloader.configSnapshot();
 
   // WR-510: live disable of the audit-event syslog sink. Stop first,
   // then audit: `stop()` halts the poller and abandons in-flight

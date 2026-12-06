@@ -467,6 +467,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON DNS pin stats and pinned baselines.",
   },
   {
+    path: "/deadletter-s3-sink",
+    pattern: exact("/deadletter-s3-sink"),
+    methods: ["GET"],
+    summary: "Live dead-letter S3 sink config snapshot",
+    description:
+      "WR-514: the live dead-letter S3 offload config ({ endpoint, bucket, keyPrefix, version }, same source as server.getDeadLetterS3Sink(); offload target identity and the revision counter only, no secret material); 404 when unconfigured; read-only, enabling/revising/disabling still go through the programmatic enableDeadLetterS3 / reviseDeadLetterS3 / disableDeadLetterS3.",
+    okDescription: "JSON dead-letter S3 sink config snapshot.",
+  },
+  {
     path: "/usage",
     pattern: exact("/usage"),
     methods: ["GET"],
