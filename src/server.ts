@@ -31,7 +31,7 @@ import {
   selectSignatureAlgorithmVerifier,
   type SignatureAlgorithmRule,
 } from "./signature-alg.ts";
-import { RetryQueue, errorBudgetBurnAuditEvent, type AssertionFailureInfo, type AttemptFailedInfo, type BatchInfo, type BurnRateAlertInfo, type CanaryRolloutEndpointTuning, type CanaryRolloutEvent, type CanaryRolloutRevision, type CircuitStateChangeCallback, type DeadLetterEscalationCallbacksRevision, type DeliveryDeadlineConfig, type DeliveryDeadlineExceededInfo, type DeliveryDeadlineRevision, type DeliveryReceiptCallbacksRevision, type DeliveryEvent, type DeliveryEventType, type DeliveryPriority, type DownstreamResponse, type DownstreamResponseSummary, type EndpointAutoDisableRevision, type EndpointPauseCallbacksRevision, type EndpointPauseInfo, type ErrorBudgetConfig, type ErrorBudgetRevision, type EscalationConfig, type EscalationRevision, type FailoverEndpointConfig, type FailoverRevision, type FailoverSwitchEvent, type FailureClass, type LatencyTrackerOptions, type QuorumCallbacksRevision, type QuorumFanoutConfig, type QuorumRetention, type QuorumRetentionRevision, type QuorumRevision, type ReplayCallbacksRevision, type ReplayForcedInfo, type ReplayIdempotencyConfig, type ReplayIdempotencyRevision, type ReplaySkippedInfo, type ResponseAssertionRule, type ResponseAssertionsRevision, type RetryItem, type RetryBudgetDepletedInfo, type ScheduledFiredEvent, type Sender, type SenderCallOptions, type SemanticFailureInfo, type ShadowCallbacksRevision, type MaintenanceWindowTransition, type SloMissInfo, type SloRiskConfig, type SloRiskInfo, type SloRiskRevision, type StarvationGuardAuditEvent, type TenantBudgetAuditEvent, type UrgentDowngradedEvent, type WeightTuningConfig, type WeightTuningRevision, type WeightsRetunedInfo } from "./retry.ts";
+import { RetryQueue, errorBudgetBurnAuditEvent, type AssertionFailureInfo, type AttemptFailedInfo, type BatchInfo, type BurnRateAlertInfo, type CanaryRolloutEndpointTuning, type CanaryRolloutEvent, type CanaryRolloutRevision, type CircuitStateChangeCallback, type DeadLetterEscalationCallbacksRevision, type DeadLetterEscalationStatsRow, type DeliveryDeadlineConfig, type DeliveryDeadlineExceededInfo, type DeliveryDeadlineRevision, type DeliveryReceiptCallbacksRevision, type DeliveryEvent, type DeliveryEventType, type DeliveryPriority, type DownstreamResponse, type DownstreamResponseSummary, type EndpointAutoDisableRevision, type EndpointPauseCallbacksRevision, type EndpointPauseInfo, type ErrorBudgetConfig, type ErrorBudgetRevision, type EscalationConfig, type EscalationRevision, type FailoverEndpointConfig, type FailoverRevision, type FailoverSwitchEvent, type FailureClass, type LatencyTrackerOptions, type QuorumCallbacksRevision, type QuorumFanoutConfig, type QuorumRetention, type QuorumRetentionRevision, type QuorumRevision, type ReplayCallbacksRevision, type ReplayForcedInfo, type ReplayIdempotencyConfig, type ReplayIdempotencyRevision, type ReplaySkippedInfo, type ResponseAssertionRule, type ResponseAssertionsRevision, type RetryItem, type RetryBudgetDepletedInfo, type ScheduledFiredEvent, type Sender, type SenderCallOptions, type SemanticFailureInfo, type ShadowCallbacksRevision, type MaintenanceWindowTransition, type SloMissInfo, type SloRiskConfig, type SloRiskInfo, type SloRiskRevision, type StarvationGuardAuditEvent, type TenantBudgetAuditEvent, type UrgentDowngradedEvent, type WeightTuningConfig, type WeightTuningRevision, type WeightsRetunedInfo } from "./retry.ts";
 import { parseDeliverAtHeader, DELIVER_AT_HEADER } from "./retry.ts";
 import type { ShadowDeliveredInfo, ShadowFailedInfo, ShadowTargetConfig, ShadowTargetsConfig } from "./retry.ts";
 import type {
@@ -8798,6 +8798,15 @@ export interface RelayServer extends Server {
    */
   getEscalationConfig?: () => EscalationConfig | undefined;
   /**
+   * WR-520: live per-scope dead-letter storm escalation state — one
+   * row per (tenant, endpoint) scope that has seen at least one dead
+   * letter (in-window count, threshold, edge state, last alert,
+   * cumulative escalations). Only set when `deadLetterEscalation`
+   * was configured, or once `enableEscalation` (WR-472) has mounted
+   * it at runtime; `undefined` otherwise.
+   */
+  getEscalationStats?: () => DeadLetterEscalationStatsRow[];
+  /**
    * WR-378: revise the live stale-endpoint auto-pause knobs at runtime
    * — no restart. The two knobs (`staleAfterDays`, `sweepIntervalMs`)
    * take effect on the next sweep: a tightened threshold pauses
@@ -11478,6 +11487,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/archive-s3-sink" ||
     // WR-516: live dead-letter storm escalation config snapshot.
     pathname === "/escalation" ||
+    // WR-520: live per-scope dead-letter storm escalation state.
+    pathname === "/escalation/stats" ||
     // WR-517: live per-endpoint failover config snapshot.
     pathname === "/failover" ||
     // WR-518: live outbound proxy health snapshot.
@@ -15029,6 +15040,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDeadLetterS3Sink = pathname === "/deadletter-s3-sink";
     const isArchiveS3Sink = pathname === "/archive-s3-sink";
     const isEscalation = pathname === "/escalation";
+    const isEscalationStats = pathname === "/escalation/stats";
     const isFailover = pathname === "/failover";
     const isProxyHealth = pathname === "/proxy-health";
     const isPhaseTimeouts = pathname === "/phase-timeouts";
@@ -15773,6 +15785,30 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, config);
+      return;
+    }
+    if (isEscalationStats) {
+      // WR-520: live per-scope dead-letter storm escalation state —
+      // the same `DeadLetterEscalationStatsRow[]`
+      // `server.getEscalationStats()` returns, so the operator can
+      // watch which scopes are storming, how close each is to its
+      // threshold, and whether an alert already fired, without
+      // grepping the audit log or `GET /metrics`. Same
+      // operator-token guard as the other operator endpoints (404
+      // when no operatorToken — fail closed); when escalation itself
+      // is unconfigured the endpoint 404s without leaking anything.
+      // The getter is only mounted once escalation is configured
+      // (WR-377/472), so an absent getter is the unconfigured
+      // signal; an empty scope table is an empty array. Read-only,
+      // no audit event. The rows carry scope state only — the
+      // operator url, signingSecret, and keyId live only in the
+      // resolved config and are never exposed.
+      const stats = server.getEscalationStats?.();
+      if (stats === undefined) {
+        respondJson(res, 404, { error: "escalation stats are not configured" });
+        return;
+      }
+      respondJson(res, 200, { stats });
       return;
     }
     if (isFailover) {
@@ -22914,6 +22950,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   // the enable path when escalation is enabled at runtime.
   if (queue.getEscalationConfig() !== undefined) {
     server.getEscalationConfig = (): EscalationConfig => queue.getEscalationConfig()!;
+    server.getEscalationStats = (): DeadLetterEscalationStatsRow[] =>
+      queue.getEscalationStats();
   }
 
   // WR-472: live enable of dead-letter storm escalation on a relay
@@ -22927,8 +22965,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   // unconfigured; Error when escalation is already configured, taken
   // canonical from the queue), then re-installs the runtime loop
   // check against the actually bound address — the new escalator
-  // never saw the startup install — mounts `getEscalationConfig`,
-  // and audits the enable once as `escalation_enabled` with
+  // never saw the startup install — mounts `getEscalationConfig` and
+  // `getEscalationStats`, and audits the enable once as `escalation_enabled` with
   // `previous: null` and `current` the live six-knob config (no url,
   // signingSecret, or keyId). Dead letters recorded before the enable
   // are never counted; a restart restores the unconfigured
@@ -22943,6 +22981,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     queue.enableEscalation(escalationOpts);
     installEscalationSelfCheck();
     server.getEscalationConfig = (): EscalationConfig => queue.getEscalationConfig()!;
+    server.getEscalationStats = (): DeadLetterEscalationStatsRow[] =>
+      queue.getEscalationStats();
     opts.auditLog.append({
       event: "escalation_enabled",
       previous: null,

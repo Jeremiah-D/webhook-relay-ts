@@ -494,6 +494,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON dead-letter storm escalation config snapshot.",
   },
   {
+    path: "/escalation/stats",
+    pattern: exact("/escalation/stats"),
+    methods: ["GET"],
+    summary: "Live per-scope dead-letter storm escalation state",
+    description:
+      "WR-520: the per-scope dead-letter storm escalation state (one DeadLetterEscalationStatsRow per (tenant, endpoint) scope — endpoint, tenant, windowDeadLetters, threshold, alerted, lastAlertAt, escalations — same source as server.getEscalationStats(); observation rows only, never the operator url, signingSecret, or keyId); 404 when unconfigured, empty array when no scope has dead-lettered; read-only, no audit event.",
+    okDescription: "JSON per-scope escalation stats rows.",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

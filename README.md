@@ -13796,7 +13796,12 @@ without a restart: `RetryQueue.reviseEscalation(patch)` /
 `getEscalationConfig()`. The live knobs are operator-readable via
 `GET /escalation` (WR-516) — the same six-knob shape
 `server.getEscalationConfig()` returns (404 when escalation is
-unconfigured; never the operator `url`, `signingSecret`, or `keyId`). A revision takes effect on the next dead letter:
+unconfigured; never the operator `url`, `signingSecret`, or `keyId`).
+The live per-scope state is operator-readable via
+`GET /escalation/stats` (WR-520) — the same rows
+`server.getEscalationStats()` returns (404 when escalation is
+unconfigured, `[]` when no scope has dead-lettered; observation
+state only, never the operator `url`, `signingSecret`, or `keyId`). A revision takes effect on the next dead letter:
 tightening the window prunes older samples on the next record, widening it
 never resurrects pruned samples, and an already-alerted scope is neither
 opened nor closed early — the next dead letter re-evaluates the latch
