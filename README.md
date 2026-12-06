@@ -4623,7 +4623,12 @@ const server = createRelayServer({
   switching thresholds at runtime (`failureThreshold` /
   `autoFailback` / `failbackIntervalMs`, partial — omitted fields keep
   their live values; `relay.getFailoverConfig(endpoint)` /
-  `queue.getFailoverConfig(endpoint)` read the live values). The new
+  `queue.getFailoverConfig(endpoint)` read the live values). The live
+  thresholds are operator-readable via `GET /failover?endpoint=<url>`
+  (WR-517) — the same three-field shape
+  `server.getFailoverConfig(endpoint)` returns (400 when the `endpoint`
+  query parameter is missing, 404 when the endpoint has no failover
+  config; no targets/standbys lists, no switch counts). The new
   values govern the next dispatch: tightening `failureThreshold` to or
   below the current consecutive-failure count switches on the next
   dispatch, and changing `failbackIntervalMs` never re-arms the quiet

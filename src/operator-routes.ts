@@ -494,6 +494,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON dead-letter storm escalation config snapshot.",
   },
   {
+    path: "/failover",
+    pattern: exact("/failover"),
+    methods: ["GET"],
+    summary: "Live per-endpoint failover config snapshot",
+    description:
+      "WR-517: the live per-endpoint failover switching thresholds ({ failureThreshold, autoFailback, failbackIntervalMs }, same source as server.getFailoverConfig(endpoint)); 400 when the endpoint query parameter is missing, 404 when the endpoint has no failover config; read-only, revisions still go through the programmatic reviseFailover.",
+    okDescription: "JSON per-endpoint failover config snapshot.",
+    queryParams: [
+      {
+        name: "endpoint",
+        type: "string",
+        description: "Logical endpoint URL whose failover config to read.",
+      },
+    ],
+  },
+  {
     path: "/usage",
     pattern: exact("/usage"),
     methods: ["GET"],

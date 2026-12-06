@@ -11478,6 +11478,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/archive-s3-sink" ||
     // WR-516: live dead-letter storm escalation config snapshot.
     pathname === "/escalation" ||
+    // WR-517: live per-endpoint failover config snapshot.
+    pathname === "/failover" ||
     pathname === "/usage" ||
     // WR-197: centralized operator action audit log.
     pathname === "/operator-audit" ||
@@ -15023,6 +15025,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDeadLetterS3Sink = pathname === "/deadletter-s3-sink";
     const isArchiveS3Sink = pathname === "/archive-s3-sink";
     const isEscalation = pathname === "/escalation";
+    const isFailover = pathname === "/failover";
     const isUsage = pathname === "/usage";
     const isOperatorAudit = pathname === "/operator-audit";
     const isWatermarks = pathname === "/watermarks";
@@ -15761,6 +15764,31 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getEscalationConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "escalation is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isFailover) {
+      // WR-517: live per-endpoint failover config snapshot — the same
+      // three-field `{ failureThreshold, autoFailback,
+      // failbackIntervalMs }` shape `server.getFailoverConfig(endpoint)`
+      // returns, so the operator can confirm the live switching
+      // thresholds a WR-349 revision just installed. Same
+      // operator-token guard as the other operator endpoints (404 when
+      // no operatorToken — fail closed); a missing `endpoint` query
+      // parameter 400s, and an endpoint without failover config 404s
+      // without leaking anything. The snapshot is the three config
+      // fields only — no targets/standbys lists, no switch counts.
+      const params = new URL(req.url ?? "/failover", "http://internal").searchParams;
+      const endpoint = params.get("endpoint");
+      if (endpoint === null || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint query parameter is required" });
+        return;
+      }
+      const config = server.getFailoverConfig?.(endpoint);
+      if (config === undefined) {
+        respondJson(res, 404, { error: "failover is not configured for endpoint" });
         return;
       }
       respondJson(res, 200, config);
