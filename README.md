@@ -15076,7 +15076,11 @@ when a bucket is retired or revoked); audited as
 `archive_s3_offload_disabled` with `detail: { origin, bucket,
 keyPrefix }`, never secret material; local segments and `.uploaded`
 markers are untouched, so a later `enableArchiveS3` backfills the
-still-pending ones and never re-sends an uploaded one. `archiveS3`
+still-pending ones and never re-sends an uploaded one. The live
+offload target is operator-readable via `GET /archive-s3-sink`
+(WR-515) — the same `{ endpoint, bucket, keyPrefix, version }` shape
+`server.getArchiveS3Sink()` returns (404 when unconfigured; no
+secret material). `archiveS3`
 without `eventArchive.sealedDir` fails fast at startup. Orthogonal to the
 dead-letter export (WR-128, local CSV/JSONL export *with* payloads) and
 to EB-163 (durable-log segment offload in realtime-event-bus): this

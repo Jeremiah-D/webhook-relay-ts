@@ -528,6 +528,7 @@ import type { AuditLog } from "./audit.ts";
 import { DeliveryEventArchiver } from "./event-archive.ts";
 import {
   ArchiveS3Offloader,
+  type ArchiveS3ConfigSnapshot,
   type ArchiveS3OffloadConfig,
   type ArchiveS3Revision,
   type ArchiveUploadResult,
@@ -8274,6 +8275,22 @@ export interface RelayServer extends Server {
    */
   disableArchiveS3?: () => void;
   /**
+   * WR-515: live archive S3 offload config snapshot — the same
+   * `{ endpoint, bucket, keyPrefix, version }` shape
+   * `ArchiveS3Offloader.configSnapshot()` returns (offload target
+   * identity and the revision counter only, never key material — the
+   * `secretRef` is a reference name and is not recorded either), so
+   * the operator can confirm which S3 target sealed segments
+   * currently offload to without grepping the audit log or re-calling
+   * `enableArchiveS3` (which throws when already enabled).
+   * `undefined` when no offload is configured (never configured, or
+   * disabled via `disableArchiveS3`). Read-only: the snapshot is
+   * a fresh object, and enabling / revising / disabling still go
+   * through `enableArchiveS3` / `reviseArchiveS3` /
+   * `disableArchiveS3`.
+   */
+  getArchiveS3Sink?: () => ArchiveS3ConfigSnapshot | undefined;
+  /**
    * WR-497: manually trigger one sealed-audit-segment S3 offload
    * pass — no seal wait. Runs the offloader's `scanAndUpload()` once
    * and returns what the pass did (`AuditUploadResult[]`, one entry
@@ -11457,6 +11474,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/dns-pin" ||
     // WR-514: live dead-letter S3 sink config snapshot.
     pathname === "/deadletter-s3-sink" ||
+    // WR-515: live archive S3 sink config snapshot.
+    pathname === "/archive-s3-sink" ||
     pathname === "/usage" ||
     // WR-197: centralized operator action audit log.
     pathname === "/operator-audit" ||
@@ -15000,6 +15019,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isSyslogSink = pathname === "/syslog-sink";
     const isDnsPin = pathname === "/dns-pin";
     const isDeadLetterS3Sink = pathname === "/deadletter-s3-sink";
+    const isArchiveS3Sink = pathname === "/archive-s3-sink";
     const isUsage = pathname === "/usage";
     const isOperatorAudit = pathname === "/operator-audit";
     const isWatermarks = pathname === "/watermarks";
@@ -15702,6 +15722,22 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, deadLetterS3Offloader.configSnapshot());
+      return;
+    }
+    if (isArchiveS3Sink) {
+      // WR-515: live archive S3 offload config snapshot — the
+      // same `{ endpoint, bucket, keyPrefix, version }` shape
+      // `server.getArchiveS3Sink()` returns, so the operator can
+      // confirm which S3 target sealed segments currently offload
+      // to. Same operator-token guard as the other operator
+      // endpoints (404 when no operatorToken — fail closed); when
+      // the offload itself is unconfigured the endpoint 404s
+      // without leaking anything.
+      if (archiveS3Offloader === undefined) {
+        respondJson(res, 404, { error: "archive s3 sink is not configured" });
+        return;
+      }
+      respondJson(res, 200, archiveS3Offloader.configSnapshot());
       return;
     }
     if (isUsage) {
@@ -23253,6 +23289,19 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     });
     void offloader.scanAndUpload();
   };
+
+  // WR-515: live archive S3 offload config snapshot — the same
+  // `{ endpoint, bucket, keyPrefix, version }` shape
+  // `ArchiveS3Offloader.configSnapshot()` returns (offload target
+  // identity and the revision counter only, never key material), so
+  // the operator can confirm which S3 target sealed segments
+  // currently offload to without grepping the audit log or re-calling
+  // `enableArchiveS3` (which throws when already enabled).
+  // `undefined` when no offload is configured. Read-only:
+  // `configSnapshot()` builds a fresh object, and enabling /
+  // revising / disabling still go through their own methods.
+  server.getArchiveS3Sink = (): ArchiveS3ConfigSnapshot | undefined =>
+    archiveS3Offloader === undefined ? undefined : archiveS3Offloader.configSnapshot();
 
   // WR-495: live enable of the delivery-event archive S3 offload on
   // a relay constructed without one. Validate-then-apply, in order:

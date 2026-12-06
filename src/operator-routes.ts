@@ -476,6 +476,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON dead-letter S3 sink config snapshot.",
   },
   {
+    path: "/archive-s3-sink",
+    pattern: exact("/archive-s3-sink"),
+    methods: ["GET"],
+    summary: "Live archive S3 sink config snapshot",
+    description:
+      "WR-515: the live archive S3 offload config ({ endpoint, bucket, keyPrefix, version }, same source as server.getArchiveS3Sink(); offload target identity and the revision counter only, no secret material); 404 when unconfigured; read-only, enabling/revising/disabling still go through the programmatic enableArchiveS3 / reviseArchiveS3 / disableArchiveS3.",
+    okDescription: "JSON archive S3 sink config snapshot.",
+  },
+  {
     path: "/usage",
     pattern: exact("/usage"),
     methods: ["GET"],
