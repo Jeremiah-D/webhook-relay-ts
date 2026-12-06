@@ -53,6 +53,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/archive-s3-sink", ["GET"]],
   ["/escalation", ["GET"]],
   ["/escalation/stats", ["GET"]],
+  ["/ordered", ["GET"]],
   ["/failover", ["GET"]],
   ["/proxy-health", ["GET"]],
   ["/phase-timeouts", ["GET"]],

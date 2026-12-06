@@ -71,7 +71,7 @@ import {
   type HttpHardeningOptions,
   type ResolvedHttpHardening,
 } from "./http-hardening.ts";
-import type { LatencyPhaseOptions, OrderedAuditEvent, OrderedModeOptions, OrderedRevision } from "./retry.ts";
+import type { LatencyPhaseOptions, OrderedAuditEvent, OrderedEndpointStats, OrderedModeOptions, OrderedRevision } from "./retry.ts";
 import type { BulkheadRevision, BulkheadRevisionSnapshot, CircuitProbeRevision, CircuitThresholdPatch, DeliveryWindowListEntry, DeliveryWindowSnapshot, EndpointConcurrencySnapshot, EndpointDegradedCallbacksRevision, EndpointDependencyCallbacksRevision, EndpointDependencyTransitionInfo, EndpointQuotaSnapshot, EndpointRetryBudgetSnapshot, EndpointRetryPolicyRevision, GlobalConcurrencyStats, GlobalRateLimitRevision, GlobalRateLimitStats, HolidayCalendarConfig, HolidayCalendarSnapshot, MinNormalShareSnapshot, ResolvedCircuitProbe, ResolvedCircuitThresholds, ResolvedEndpointRetryPolicy, StatusRetryPolicyConfig, TenantBudgetSnapshot, TenantConcurrencySnapshot, TenantRetryBudgetRevision } from "./retry.ts";
 import type { QueueDepthBreachInfo } from "./queue-depth.ts";
 import {
@@ -8807,6 +8807,21 @@ export interface RelayServer extends Server {
    */
   getEscalationStats?: () => DeadLetterEscalationStatsRow[];
   /**
+   * WR-521: live ordered-delivery configuration — the global bound
+   * and the per-endpoint bounds, or `undefined` when the `ordered`
+   * option was never configured. Only set when `ordered` was
+   * configured, or once `reviseOrdered` (WR-464) has enabled it at
+   * runtime; `undefined` otherwise.
+   */
+  getOrderedConfig?: () => OrderedRevision | undefined;
+  /**
+   * WR-521: live per-endpoint ordered-delivery stats — one row per
+   * endpoint on the ordered line (line depth, head id, cumulative
+   * held / parked / bypassed counts). Only set alongside
+   * `getOrderedConfig`; `[]` when the queue is empty.
+   */
+  getOrderedStats?: () => OrderedEndpointStats[];
+  /**
    * WR-378: revise the live stale-endpoint auto-pause knobs at runtime
    * — no restart. The two knobs (`staleAfterDays`, `sweepIntervalMs`)
    * take effect on the next sweep: a tightened threshold pauses
@@ -11489,6 +11504,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/escalation" ||
     // WR-520: live per-scope dead-letter storm escalation state.
     pathname === "/escalation/stats" ||
+    // WR-521: live ordered-delivery config + per-endpoint line state.
+    pathname === "/ordered" ||
     // WR-517: live per-endpoint failover config snapshot.
     pathname === "/failover" ||
     // WR-518: live outbound proxy health snapshot.
@@ -15041,6 +15058,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isArchiveS3Sink = pathname === "/archive-s3-sink";
     const isEscalation = pathname === "/escalation";
     const isEscalationStats = pathname === "/escalation/stats";
+    const isOrdered = pathname === "/ordered";
     const isFailover = pathname === "/failover";
     const isProxyHealth = pathname === "/proxy-health";
     const isPhaseTimeouts = pathname === "/phase-timeouts";
@@ -15809,6 +15827,30 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { stats });
+      return;
+    }
+    if (isOrdered) {
+      // WR-521: live ordered-delivery config + per-endpoint line
+      // state — the same `{ config, stats }` shape
+      // `server.getOrderedConfig()` / `server.getOrderedStats()`
+      // return, so the operator can confirm the live hold bounds
+      // and watch each endpoint's line depth, head id, and held
+      // follower count without grepping the audit log or
+      // `GET /metrics`. Same operator-token guard as the other
+      // operator endpoints (404 when no operatorToken — fail
+      // closed); when ordered delivery itself is unconfigured the
+      // endpoint 404s without leaking anything. The getters are
+      // only mounted once ordered delivery is configured
+      // (startup, or the WR-464 `reviseOrdered` enable), so an
+      // absent getter is the unconfigured signal; an empty queue
+      // is an empty stats array. Read-only, no audit event. The
+      // config snapshot carries bounds only — no secret material.
+      const config = server.getOrderedConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "ordered delivery is not configured" });
+        return;
+      }
+      respondJson(res, 200, { config, stats: server.getOrderedStats!() });
       return;
     }
     if (isFailover) {
@@ -26129,10 +26171,19 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   // enable is audited as one `ordered_revised` event per moved scope
   // with `previous: null`; the scopes audited are exactly the scopes
   // the patch set a bound for, global first, then endpoints in patch
-  // order — the same order as the revision path below. There is no
-  // getter to mount (unlike WR-463): the server exposes no
-  // `getOrderedConfig` / `getOrderedStats`, the queue read points are
-  // the only read points.
+  // order — the same order as the revision path below. WR-521: the
+  // enable also mounts `getOrderedConfig` / `getOrderedStats` (the
+  // startup install below does the same when `ordered` was
+  // configured at construction), so the `GET /ordered` read points
+  // appear exactly when ordered delivery exists.
+  // WR-521: live ordered-delivery config + per-endpoint line state.
+  // Only set when `ordered` was configured — `reviseOrdered`
+  // (WR-464) mounts it from the enable path when ordered delivery
+  // is enabled at runtime.
+  if (queue.getOrderedConfig() !== undefined) {
+    server.getOrderedConfig = (): OrderedRevision | undefined => queue.getOrderedConfig();
+    server.getOrderedStats = (): OrderedEndpointStats[] => queue.getOrderedStats();
+  }
   server.reviseOrdered = (patch: OrderedRevision): OrderedRevision => {
     const prev = queue.getOrderedConfig();
     const forAudit = (bound: number): number | "Infinity" =>
@@ -26143,6 +26194,11 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // an illegal patch throws RangeError in the queue before either
       // happens.
       const next = queue.reviseOrdered(patch);
+      // WR-521: the enable mounts the read points, like the startup
+      // install above — `GET /ordered` appears exactly when ordered
+      // delivery exists.
+      server.getOrderedConfig = (): OrderedRevision | undefined => queue.getOrderedConfig();
+      server.getOrderedStats = (): OrderedEndpointStats[] => queue.getOrderedStats();
       if (patch.global?.maxHeadOfLineHoldMs !== undefined) {
         opts.auditLog.append({
           event: "ordered_revised",

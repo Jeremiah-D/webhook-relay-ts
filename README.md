@@ -12601,7 +12601,12 @@ predictor (WR-71) sees held followers as ordinary pending backlog.
 relay with the feature off exposes no `relay_ordered_*` series at all.
 `onOrderedAudit` (audited by the server as `ordered_bypassed` /
 `head_of_line_parked`) is the per-event channel; `getOrderedStats` is
-the per-endpoint channel.
+the per-endpoint channel. The live config and line state are
+operator-readable via `GET /ordered` (WR-521) — the same
+`{ config, stats }` shape `server.getOrderedConfig()` /
+`server.getOrderedStats()` return (404 when ordered delivery is
+unconfigured, `stats: []` when the queue is empty; bounds only, no
+secret material; read-only, no audit event).
 
 WR-401: the audit observer is revisable live via
 `server.reviseOrderedAuditCallback(cb)` (and

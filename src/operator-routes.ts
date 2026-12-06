@@ -503,6 +503,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON per-scope escalation stats rows.",
   },
   {
+    path: "/ordered",
+    pattern: exact("/ordered"),
+    methods: ["GET"],
+    summary: "Live ordered-delivery config and per-endpoint line state",
+    description:
+      "WR-521: the live ordered-delivery config (the global and per-endpoint maxHeadOfLineHoldMs bounds, same source as server.getOrderedConfig()) plus the per-endpoint line state (one OrderedEndpointStats row per endpoint — endpoint, queued, headId, headBlockedCount, headOfLineParked, urgentBypassed — same source as server.getOrderedStats()); 404 when unconfigured, empty stats array when the queue is empty; read-only, no audit event.",
+    okDescription: "JSON ordered-delivery config and per-endpoint line stats.",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],
