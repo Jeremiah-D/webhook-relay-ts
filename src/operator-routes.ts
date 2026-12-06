@@ -485,6 +485,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON archive S3 sink config snapshot.",
   },
   {
+    path: "/escalation",
+    pattern: exact("/escalation"),
+    methods: ["GET"],
+    summary: "Live dead-letter storm escalation config snapshot",
+    description:
+      "WR-516: the live dead-letter storm escalation config (the six knobs { windowMs, threshold, cooldownMs, maxAttempts, backoffMs, timeoutMs }, same source as server.getEscalationConfig(); knobs only — never the operator url, signingSecret, or keyId); 404 when unconfigured; read-only, enabling/revising still go through the programmatic enableEscalation / reviseEscalation.",
+    okDescription: "JSON dead-letter storm escalation config snapshot.",
+  },
+  {
     path: "/usage",
     pattern: exact("/usage"),
     methods: ["GET"],

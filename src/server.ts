@@ -11476,6 +11476,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/deadletter-s3-sink" ||
     // WR-515: live archive S3 sink config snapshot.
     pathname === "/archive-s3-sink" ||
+    // WR-516: live dead-letter storm escalation config snapshot.
+    pathname === "/escalation" ||
     pathname === "/usage" ||
     // WR-197: centralized operator action audit log.
     pathname === "/operator-audit" ||
@@ -15020,6 +15022,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDnsPin = pathname === "/dns-pin";
     const isDeadLetterS3Sink = pathname === "/deadletter-s3-sink";
     const isArchiveS3Sink = pathname === "/archive-s3-sink";
+    const isEscalation = pathname === "/escalation";
     const isUsage = pathname === "/usage";
     const isOperatorAudit = pathname === "/operator-audit";
     const isWatermarks = pathname === "/watermarks";
@@ -15738,6 +15741,29 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, archiveS3Offloader.configSnapshot());
+      return;
+    }
+    if (isEscalation) {
+      // WR-516: live dead-letter storm escalation config snapshot —
+      // the same six-knob `{ windowMs, threshold, cooldownMs,
+      // maxAttempts, backoffMs, timeoutMs }` shape
+      // `server.getEscalationConfig()` returns, so the operator can
+      // confirm the live storm knobs without grepping the audit log
+      // or re-calling `enableEscalation` (which throws when already
+      // enabled). Same operator-token guard as the other operator
+      // endpoints (404 when no operatorToken — fail closed); when
+      // escalation itself is unconfigured the endpoint 404s without
+      // leaking anything. The getter is only mounted once escalation
+      // is configured (WR-377/472), so an absent getter is the
+      // unconfigured signal; its snapshot is a fresh six-knob
+      // object — the operator url, signingSecret, and keyId live
+      // only in the resolved config and are never exposed.
+      const config = server.getEscalationConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "escalation is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
       return;
     }
     if (isUsage) {
