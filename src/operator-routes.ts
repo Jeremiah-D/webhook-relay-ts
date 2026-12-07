@@ -512,6 +512,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON ordered-delivery config and per-endpoint line stats.",
   },
   {
+    path: "/adaptive-backoff",
+    pattern: exact("/adaptive-backoff"),
+    methods: ["GET"],
+    summary: "Live adaptive backoff config",
+    description:
+      "WR-522: the live adaptive backoff config (the four numeric knobs — minBaseMs, maxBaseMs, upFactor, downFactor — same source as server.getAdaptiveBackoffConfig()); 404 when unconfigured; read-only, no audit event.",
+    okDescription: "JSON adaptive backoff config (four numeric knobs).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

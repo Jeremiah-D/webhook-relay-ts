@@ -186,7 +186,11 @@ reliability primitives that matter for any signed-payload pipeline.
   `relay.reviseAdaptiveBackoff(patch)` retune the four inputs at runtime
   (partial — omitted fields keep their live values;
   `queue.getAdaptiveBackoffConfig()` / `relay.getAdaptiveBackoffConfig()`
-  read them back). Retuning clamps already-adapted bases into the new
+  read them back). The live config is also operator-readable via
+  `GET /adaptive-backoff` (WR-522) — the same four knobs
+  `server.getAdaptiveBackoffConfig()` returns (404 when adaptive backoff
+  is unconfigured; knobs only, no secret material; read-only, no audit
+  event). Retuning clamps already-adapted bases into the new
   `[minBaseMs, maxBaseMs]` at once, so the next retry wait is computed
   from the new bounds; a changed `upFactor` / `downFactor` only affects
   the next outcome's step size, and outcome streaks are untouched. The
