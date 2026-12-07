@@ -539,6 +539,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON adaptive timeout config (six numeric knobs).",
   },
   {
+    path: "/adaptive-max-delay",
+    pattern: exact("/adaptive-max-delay"),
+    methods: ["GET"],
+    summary: "Live adaptive max delay config",
+    description:
+      "WR-525: the live adaptive max delay config (the six numeric knobs — marginRatio, floorMs, ceilMs, minSamples, maxSamplesPerEndpoint, tightenFactor — same source as server.getAdaptiveMaxDelayConfig()); 404 when unconfigured; read-only, no audit event.",
+    okDescription: "JSON adaptive max delay config (six numeric knobs).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

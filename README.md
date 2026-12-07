@@ -14954,7 +14954,11 @@ config at runtime (`marginRatio` / `floorMs` / `ceilMs` / `minSamples` /
 `maxSamplesPerEndpoint` / `tightenFactor`, partial — omitted fields keep their live values);
 `server.getAdaptiveMaxDelayConfig()` returns the live config (the getter
 is only mounted when the feature was configured, or when it is enabled at
-runtime — see below). A revision clears the
+runtime — see below). The live config is also operator-readable via
+`GET /adaptive-max-delay` (WR-525) — the same six knobs
+`server.getAdaptiveMaxDelayConfig()` returns (404 when adaptive max delay
+is unconfigured; knobs only, no per-endpoint sample statistics; read-only,
+no audit event). A revision clears the
 adapted caps, so the next retry wait is bounded by the cap recomputed from
 the new formula — waits already scheduled keep the cap computed when they
 were armed, and the rolling samples (hence p99) are untouched. Since

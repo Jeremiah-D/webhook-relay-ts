@@ -11512,6 +11512,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/adaptive-concurrency" ||
     // WR-524: live adaptive timeout config.
     pathname === "/adaptive-timeout" ||
+    // WR-525: live adaptive max delay config.
+    pathname === "/adaptive-max-delay" ||
     // WR-517: live per-endpoint failover config snapshot.
     pathname === "/failover" ||
     // WR-518: live outbound proxy health snapshot.
@@ -15068,6 +15070,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isAdaptiveBackoff = pathname === "/adaptive-backoff";
     const isAdaptiveConcurrency = pathname === "/adaptive-concurrency";
     const isAdaptiveTimeout = pathname === "/adaptive-timeout";
+    const isAdaptiveMaxDelay = pathname === "/adaptive-max-delay";
     const isFailover = pathname === "/failover";
     const isProxyHealth = pathname === "/proxy-health";
     const isPhaseTimeouts = pathname === "/phase-timeouts";
@@ -15927,6 +15930,30 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getAdaptiveTimeoutConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "adaptive timeout is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isAdaptiveMaxDelay) {
+      // WR-525: live adaptive max delay config — the same six-knob
+      // `{ marginRatio, floorMs, ceilMs, minSamples,
+      // maxSamplesPerEndpoint, tightenFactor }` shape
+      // `server.getAdaptiveMaxDelayConfig()` returns, so the operator
+      // can confirm the live backoff-cap bounds and sample window
+      // without grepping the startup config or waiting for a
+      // `reviseAdaptiveMaxDelay` echo. Same operator-token guard as
+      // the other operator endpoints (404 when no operatorToken — fail
+      // closed); when adaptive max delay itself is unconfigured the
+      // endpoint 404s without leaking anything. The getter is only
+      // mounted once adaptive max delay is configured (startup, or
+      // the WR-456 `reviseAdaptiveMaxDelay` enable), so an absent
+      // getter is the unconfigured signal. Read-only, no audit event.
+      // The config snapshot carries the six numeric knobs only — no
+      // secret material, no per-endpoint sample statistics.
+      const config = server.getAdaptiveMaxDelayConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "adaptive max delay is not configured" });
         return;
       }
       respondJson(res, 200, config);
