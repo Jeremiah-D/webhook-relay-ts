@@ -557,6 +557,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON slow start config (three knobs).",
   },
   {
+    path: "/delivery-deadline",
+    pattern: exact("/delivery-deadline"),
+    methods: ["GET"],
+    summary: "Live delivery deadline config",
+    description:
+      "WR-527: the live delivery-deadline config (the per-endpoint deadlines map plus the two knobs — propagateBudget, minAttemptBudgetMs — same source as server.getDeliveryDeadlineConfig()); 404 when unconfigured; read-only, no audit event.",
+    okDescription: "JSON delivery deadline config (deadlines map plus two knobs).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

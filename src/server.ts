@@ -11516,6 +11516,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/adaptive-max-delay" ||
     // WR-526: live slow-start config.
     pathname === "/slow-start" ||
+    // WR-527: live delivery-deadline config.
+    pathname === "/delivery-deadline" ||
     // WR-517: live per-endpoint failover config snapshot.
     pathname === "/failover" ||
     // WR-518: live outbound proxy health snapshot.
@@ -15074,6 +15076,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isAdaptiveTimeout = pathname === "/adaptive-timeout";
     const isAdaptiveMaxDelay = pathname === "/adaptive-max-delay";
     const isSlowStart = pathname === "/slow-start";
+    const isDeliveryDeadline = pathname === "/delivery-deadline";
     const isFailover = pathname === "/failover";
     const isProxyHealth = pathname === "/proxy-health";
     const isPhaseTimeouts = pathname === "/phase-timeouts";
@@ -15980,6 +15983,29 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getSlowStartConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "slow start is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isDeliveryDeadline) {
+      // WR-527: live delivery-deadline config — the same
+      // `{ deadlines, propagateBudget, minAttemptBudgetMs }` shape
+      // `server.getDeliveryDeadlineConfig()` returns, so the operator can
+      // confirm the live per-endpoint deadline table at a given moment
+      // without grepping the startup config or waiting for a
+      // `reviseDeliveryDeadline` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed); when delivery deadlines themselves are unconfigured the
+      // endpoint 404s without leaking anything. The getter is only
+      // mounted once delivery deadlines are configured (startup, or the
+      // WR-444 `reviseDeliveryDeadline` enable), so an absent getter is
+      // the unconfigured signal. Read-only, no audit event. The config
+      // snapshot carries the deadlines map plus the two knobs only — no
+      // secret material, no callback or audit content.
+      const config = server.getDeliveryDeadlineConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "delivery deadline is not configured" });
         return;
       }
       respondJson(res, 200, config);

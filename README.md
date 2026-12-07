@@ -14709,7 +14709,11 @@ Off by default; invalid values throw `RangeError` at construction.
 The deadline configuration itself is live-revisable — no restart:
 `RetryQueue.reviseDeliveryDeadline(patch)` / `RelayServer.reviseDeliveryDeadline(patch)`
 (`getDeliveryDeadlineConfig()` returns the live snapshot), audited as
-`delivery_deadline_revised` with `previous` / `current`. The patch is
+`delivery_deadline_revised` with `previous` / `current`. The live config is also operator-readable via
+`GET /delivery-deadline` (WR-527) — the same deadlines map plus two knobs
+`server.getDeliveryDeadlineConfig()` returns (404 when delivery deadlines are
+unconfigured; deadlines map plus knobs only, no callback or audit content;
+read-only, no audit event). The patch is
 partial — `deadlines` merges per endpoint (a number sets that endpoint's
 deadline, `null` deletes it), `propagateBudget` / `minAttemptBudgetMs`
 merge the same way, omitted fields keep their live values. A new
