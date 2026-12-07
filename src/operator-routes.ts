@@ -548,6 +548,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON adaptive max delay config (six numeric knobs).",
   },
   {
+    path: "/slow-start",
+    pattern: exact("/slow-start"),
+    methods: ["GET"],
+    summary: "Live slow start config",
+    description:
+      "WR-526: the live slow-start config (the three ramp inputs — curve, floor, maxLimit — same source as server.getSlowStartConfig()); 404 when unconfigured; read-only, no audit event.",
+    okDescription: "JSON slow start config (three knobs).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

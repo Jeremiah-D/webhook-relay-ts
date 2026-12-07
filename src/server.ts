@@ -11514,6 +11514,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/adaptive-timeout" ||
     // WR-525: live adaptive max delay config.
     pathname === "/adaptive-max-delay" ||
+    // WR-526: live slow-start config.
+    pathname === "/slow-start" ||
     // WR-517: live per-endpoint failover config snapshot.
     pathname === "/failover" ||
     // WR-518: live outbound proxy health snapshot.
@@ -15071,6 +15073,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isAdaptiveConcurrency = pathname === "/adaptive-concurrency";
     const isAdaptiveTimeout = pathname === "/adaptive-timeout";
     const isAdaptiveMaxDelay = pathname === "/adaptive-max-delay";
+    const isSlowStart = pathname === "/slow-start";
     const isFailover = pathname === "/failover";
     const isProxyHealth = pathname === "/proxy-health";
     const isPhaseTimeouts = pathname === "/phase-timeouts";
@@ -15954,6 +15957,29 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getAdaptiveMaxDelayConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "adaptive max delay is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isSlowStart) {
+      // WR-526: live slow-start config — the same three-knob
+      // `{ curve, floor, maxLimit }` shape
+      // `server.getSlowStartConfig()` returns, so the operator can
+      // confirm the live ramp inputs at a given moment without
+      // grepping the startup config or waiting for a
+      // `reviseSlowStart` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed); when slow start itself is unconfigured the endpoint
+      // 404s without leaking anything. The getter is only mounted
+      // once slow start is configured (startup, or the WR-476
+      // `reviseSlowStart` enable), so an absent getter is the
+      // unconfigured signal. Read-only, no audit event. The config
+      // snapshot carries the three knobs only — no secret material,
+      // no per-endpoint ramp statistics.
+      const config = server.getSlowStartConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "slow start is not configured" });
         return;
       }
       respondJson(res, 200, config);

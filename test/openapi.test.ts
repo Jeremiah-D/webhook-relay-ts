@@ -58,6 +58,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/adaptive-concurrency", ["GET"]],
   ["/adaptive-timeout", ["GET"]],
   ["/adaptive-max-delay", ["GET"]],
+  ["/slow-start", ["GET"]],
   ["/failover", ["GET"]],
   ["/proxy-health", ["GET"]],
   ["/phase-timeouts", ["GET"]],

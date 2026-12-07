@@ -4223,7 +4223,11 @@ const queue = new RetryQueue({
   `relay.reviseSlowStart(patch)` retune the three inputs at runtime
   (partial — omitted fields keep their live values;
   `queue.getSlowStartConfig()` / `relay.getSlowStartConfig()` read
-  them back). A raised `floor` lifts active ramps sitting below it at
+  them back). The live config is also operator-readable via
+  `GET /slow-start` (WR-526) — the same three knobs
+  `server.getSlowStartConfig()` returns (404 when slow start is
+  unconfigured; knobs only, no per-endpoint ramp statistics;
+  read-only, no audit event). A raised `floor` lifts active ramps sitting below it at
   once, so the next dispatch gates on the new recovery start; a
   lowered `maxLimit` completes active ramps already at or above it at
   once; a changed `curve` only affects the next success step, and a
