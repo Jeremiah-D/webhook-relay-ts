@@ -566,6 +566,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON delivery deadline config (deadlines map plus two knobs).",
   },
   {
+    path: "/error-budget",
+    pattern: exact("/error-budget"),
+    methods: ["GET"],
+    summary: "Live error budget config",
+    description:
+      "WR-528: the live error-budget config (the five burn-rate knobs — fastWindowMs, slowWindowMs, budgetErrorRate, alertThreshold, minEvents — same source as server.getErrorBudgetConfig()); 404 when unconfigured; read-only, no audit event.",
+    okDescription: "JSON error budget config (five numeric knobs).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

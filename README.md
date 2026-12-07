@@ -3464,7 +3464,11 @@ createRelayServer({
   revises the five knobs (`fastWindowMs`, `slowWindowMs`,
   `budgetErrorRate`, `alertThreshold`, `minEvents`) at runtime, no
   restart; `server.getErrorBudgetConfig()` returns the live values
-  (`undefined` when the monitor was never configured). A revision
+  (`undefined` when the monitor was never configured). The live config
+  is also operator-readable via `GET /error-budget` (WR-528) — the same
+  five knobs `server.getErrorBudgetConfig()` returns (404 when the error
+  budget is unconfigured; five knobs only, no callback or alert content;
+  read-only, no audit event). A revision
   takes effect on the next `recordOutcome`: tightening the slow
   window prunes older samples on the next record, but widening a
   window never resurrects samples already pruned, and an open alert

@@ -11518,6 +11518,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/slow-start" ||
     // WR-527: live delivery-deadline config.
     pathname === "/delivery-deadline" ||
+    // WR-528: live error-budget config.
+    pathname === "/error-budget" ||
     // WR-517: live per-endpoint failover config snapshot.
     pathname === "/failover" ||
     // WR-518: live outbound proxy health snapshot.
@@ -15077,6 +15079,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isAdaptiveMaxDelay = pathname === "/adaptive-max-delay";
     const isSlowStart = pathname === "/slow-start";
     const isDeliveryDeadline = pathname === "/delivery-deadline";
+    const isErrorBudget = pathname === "/error-budget";
     const isFailover = pathname === "/failover";
     const isProxyHealth = pathname === "/proxy-health";
     const isPhaseTimeouts = pathname === "/phase-timeouts";
@@ -16006,6 +16009,29 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getDeliveryDeadlineConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "delivery deadline is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isErrorBudget) {
+      // WR-528: live error-budget config — the same five-knob
+      // `{ fastWindowMs, slowWindowMs, budgetErrorRate, alertThreshold,
+      // minEvents }` shape `server.getErrorBudgetConfig()` returns, so
+      // the operator can confirm the live burn-rate knobs at a given
+      // moment without grepping the startup config or waiting for a
+      // `reviseErrorBudget` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed); when the error budget itself is unconfigured the
+      // endpoint 404s without leaking anything. The getter is only
+      // mounted once the error budget is configured (startup, or the
+      // WR-443 `reviseErrorBudget` enable), so an absent getter is
+      // the unconfigured signal. Read-only, no audit event. The config
+      // snapshot carries the five knobs only — pure numbers, no secret
+      // material, no callback or alert content.
+      const config = server.getErrorBudgetConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "error budget is not configured" });
         return;
       }
       respondJson(res, 200, config);
