@@ -56,6 +56,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/ordered", ["GET"]],
   ["/adaptive-backoff", ["GET"]],
   ["/adaptive-concurrency", ["GET"]],
+  ["/adaptive-timeout", ["GET"]],
   ["/failover", ["GET"]],
   ["/proxy-health", ["GET"]],
   ["/phase-timeouts", ["GET"]],

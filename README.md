@@ -14878,7 +14878,11 @@ config at runtime (`baseTimeoutMs` / `marginRatio` / `minTimeoutMs` /
 `maxTimeoutMs` / `minSamples` / `maxSamplesPerEndpoint`, partial — omitted
 fields keep their live values); `server.getAdaptiveTimeoutConfig()`
 returns the live config (the getter is only mounted when the feature was
-configured, or when it is enabled at runtime — see below). A revision affects only the next dispatch — the cap is
+configured, or when it is enabled at runtime — see below). The live config is also operator-readable via
+`GET /adaptive-timeout` (WR-524) — the same six knobs
+`server.getAdaptiveTimeoutConfig()` returns (404 when adaptive
+timeout is unconfigured; knobs only, no secret material, no
+per-endpoint sample statistics; read-only, no audit event). A revision affects only the next dispatch — the cap is
 recomputed per dispatch — while an in-flight attempt keeps the cap
 stamped on it at dispatch. Since WR-354 the sample window is revisable
 too: narrowing `maxSamplesPerEndpoint` evicts the oldest samples from the

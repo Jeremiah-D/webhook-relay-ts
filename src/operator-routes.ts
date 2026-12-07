@@ -530,6 +530,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON adaptive concurrency config (seven numeric knobs).",
   },
   {
+    path: "/adaptive-timeout",
+    pattern: exact("/adaptive-timeout"),
+    methods: ["GET"],
+    summary: "Live adaptive timeout config",
+    description:
+      "WR-524: the live adaptive timeout config (the six numeric knobs — baseTimeoutMs, marginRatio, minTimeoutMs, maxTimeoutMs, minSamples, maxSamplesPerEndpoint — same source as server.getAdaptiveTimeoutConfig()); 404 when unconfigured; read-only, no audit event.",
+    okDescription: "JSON adaptive timeout config (six numeric knobs).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

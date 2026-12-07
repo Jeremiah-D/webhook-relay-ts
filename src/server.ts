@@ -11510,6 +11510,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/adaptive-backoff" ||
     // WR-523: live adaptive concurrency config.
     pathname === "/adaptive-concurrency" ||
+    // WR-524: live adaptive timeout config.
+    pathname === "/adaptive-timeout" ||
     // WR-517: live per-endpoint failover config snapshot.
     pathname === "/failover" ||
     // WR-518: live outbound proxy health snapshot.
@@ -15065,6 +15067,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isOrdered = pathname === "/ordered";
     const isAdaptiveBackoff = pathname === "/adaptive-backoff";
     const isAdaptiveConcurrency = pathname === "/adaptive-concurrency";
+    const isAdaptiveTimeout = pathname === "/adaptive-timeout";
     const isFailover = pathname === "/failover";
     const isProxyHealth = pathname === "/proxy-health";
     const isPhaseTimeouts = pathname === "/phase-timeouts";
@@ -15900,6 +15903,30 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getAdaptiveConcurrencyConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "adaptive concurrency is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isAdaptiveTimeout) {
+      // WR-524: live adaptive timeout config — the same six-knob
+      // `{ baseTimeoutMs, marginRatio, minTimeoutMs, maxTimeoutMs,
+      // minSamples, maxSamplesPerEndpoint }` shape
+      // `server.getAdaptiveTimeoutConfig()` returns, so the operator
+      // can confirm the live timeout bounds and sample window without
+      // grepping the startup config or waiting for a
+      // `reviseAdaptiveTimeout` echo. Same operator-token guard as
+      // the other operator endpoints (404 when no operatorToken — fail
+      // closed); when adaptive timeout itself is unconfigured the
+      // endpoint 404s without leaking anything. The getter is only
+      // mounted once adaptive timeout is configured (startup, or
+      // the WR-452 `reviseAdaptiveTimeout` enable), so an absent
+      // getter is the unconfigured signal. Read-only, no audit event.
+      // The config snapshot carries the six numeric knobs only — no
+      // secret material, no per-endpoint sample statistics.
+      const config = server.getAdaptiveTimeoutConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "adaptive timeout is not configured" });
         return;
       }
       respondJson(res, 200, config);
