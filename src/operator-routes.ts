@@ -521,6 +521,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON adaptive backoff config (four numeric knobs).",
   },
   {
+    path: "/adaptive-concurrency",
+    pattern: exact("/adaptive-concurrency"),
+    methods: ["GET"],
+    summary: "Live adaptive concurrency config",
+    description:
+      "WR-523: the live adaptive concurrency config (the seven numeric knobs — minLimit, maxLimit, initialLimit, increaseStep, decreaseFactor, failureRateThreshold, windowSize — same source as server.getAdaptiveConcurrencyConfig()); 404 when unconfigured; read-only, no audit event.",
+    okDescription: "JSON adaptive concurrency config (seven numeric knobs).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

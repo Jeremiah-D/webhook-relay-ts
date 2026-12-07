@@ -220,7 +220,11 @@ reliability primitives that matter for any signed-payload pipeline.
   heat the controller; answering rejections (including non-retryable 4xx)
   cool it; `getAdaptiveConcurrencyStats()` exposes each endpoint's
   current limit, and `relay_adaptive_concurrency_limit{endpoint}` exports
-  it to Prometheus. When the feature was never configured, the same
+  it to Prometheus. The live config is also operator-readable via
+  `GET /adaptive-concurrency` (WR-523) — the same seven knobs
+  `server.getAdaptiveConcurrencyConfig()` returns (404 when adaptive
+  concurrency is unconfigured; knobs only, no secret material, no
+  per-endpoint stats; read-only, no audit event). When the feature was never configured, the same
   `reviseAdaptiveConcurrency` call enables it live instead (WR-459):
   the seven knobs default to `minLimit` 1 / `maxLimit` the live fixed
   cap / `initialLimit` the max limit / `increaseStep` 1 /

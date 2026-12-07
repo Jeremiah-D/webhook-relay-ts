@@ -11508,6 +11508,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/ordered" ||
     // WR-522: live adaptive backoff config.
     pathname === "/adaptive-backoff" ||
+    // WR-523: live adaptive concurrency config.
+    pathname === "/adaptive-concurrency" ||
     // WR-517: live per-endpoint failover config snapshot.
     pathname === "/failover" ||
     // WR-518: live outbound proxy health snapshot.
@@ -15062,6 +15064,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isEscalationStats = pathname === "/escalation/stats";
     const isOrdered = pathname === "/ordered";
     const isAdaptiveBackoff = pathname === "/adaptive-backoff";
+    const isAdaptiveConcurrency = pathname === "/adaptive-concurrency";
     const isFailover = pathname === "/failover";
     const isProxyHealth = pathname === "/proxy-health";
     const isPhaseTimeouts = pathname === "/phase-timeouts";
@@ -15873,6 +15876,30 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getAdaptiveBackoffConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "adaptive backoff is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isAdaptiveConcurrency) {
+      // WR-523: live adaptive concurrency config — the same seven-knob
+      // `{ minLimit, maxLimit, initialLimit, increaseStep,
+      // decreaseFactor, failureRateThreshold, windowSize }` shape
+      // `server.getAdaptiveConcurrencyConfig()` returns, so the operator
+      // can confirm the live AIMD bounds and failure-rate threshold
+      // without grepping the startup config or waiting for a
+      // `reviseAdaptiveConcurrency` echo. Same operator-token guard as
+      // the other operator endpoints (404 when no operatorToken — fail
+      // closed); when adaptive concurrency itself is unconfigured the
+      // endpoint 404s without leaking anything. The getter is only
+      // mounted once adaptive concurrency is configured (startup, or
+      // the WR-459 `reviseAdaptiveConcurrency` enable), so an absent
+      // getter is the unconfigured signal. Read-only, no audit event.
+      // The config snapshot carries the seven numeric knobs only — no
+      // secret material, no per-endpoint stats.
+      const config = server.getAdaptiveConcurrencyConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "adaptive concurrency is not configured" });
         return;
       }
       respondJson(res, 200, config);
