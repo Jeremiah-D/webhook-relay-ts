@@ -70,6 +70,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/slo-risk-config", ["GET"]],
   ["/endpoint-health-config", ["GET"]],
   ["/otlp-config", ["GET"]],
+  ["/endpoint-auto-disable-config", ["GET"]],
   ["/failover", ["GET"]],
   ["/proxy-health", ["GET"]],
   ["/phase-timeouts", ["GET"]],

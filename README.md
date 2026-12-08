@@ -3119,7 +3119,10 @@ curl -X POST http://127.0.0.1:PORT/endpoints/enable \
   stays unconfigured. The enable is audited as
   `endpoint_auto_disable_revised` with `previous: null`. Enabling
   also unlocks `reviseEndpointAutoDisableCallbacks` (WR-369). No
-  persistence: a restart returns to unconfigured.
+  persistence: a restart returns to unconfigured. Operator read-back
+  (WR-538): `GET /endpoint-auto-disable-config` returns those two
+  knobs verbatim (404 when auto-disable was never configured);
+  read-only, no audit event, and no per-endpoint disable rows.
 - **Off by default** — without the option the tracker is never
   constructed: zero behavior change, zero hot-path cost.
 

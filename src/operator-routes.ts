@@ -656,6 +656,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON OTLP export config (two numeric knobs plus service name).",
   },
   {
+    path: "/endpoint-auto-disable-config",
+    pattern: exact("/endpoint-auto-disable-config"),
+    methods: ["GET"],
+    summary: "Live endpoint auto-disable config",
+    description:
+      "WR-538: the live endpoint auto-disable config (the two knobs — failureThreshold, windowMs — same source as server.getEndpointAutoDisableConfig()); 404 when unconfigured; read-only, no audit event; no per-endpoint disable rows.",
+    okDescription: "JSON endpoint auto-disable config (two numeric knobs).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

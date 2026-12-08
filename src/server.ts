@@ -9412,6 +9412,13 @@ export interface RelayServer extends Server {
    */
   reviseEndpointAutoDisable?: (patch: EndpointAutoDisableRevision) => EndpointAutoDisableRevision;
   /**
+   * WR-538: live endpoint auto-disable config — the two knobs
+   * (`failureThreshold` / `windowMs`). Only set when auto-disable was
+   * configured; `undefined` otherwise. WR-461 mounts it from the
+   * enable path when the gate is enabled at runtime.
+   */
+  getEndpointAutoDisableConfig?: () => EndpointAutoDisableRevision | undefined;
+  /**
    * WR-370: live-redirect the endpoint dependency-block/unblock
    * observers at runtime — no restart. Replaces the operator callbacks
    * the server forwards each transition to, after the transition
@@ -11500,6 +11507,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/endpoint-health-config" ||
     // WR-537: live OTLP event export config (the three knobs).
     pathname === "/otlp-config" ||
+    // WR-538: live endpoint auto-disable config (the two knobs).
+    pathname === "/endpoint-auto-disable-config" ||
     pathname === "/quorum" ||
     pathname === "/quorum/stats" ||
     // WR-508: live inbound GeoIP policy snapshot.
@@ -15092,6 +15101,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isEndpointHealthConfig = pathname === "/endpoint-health-config";
     // WR-537: live OTLP event export config.
     const isOtlpConfig = pathname === "/otlp-config";
+    // WR-538: live endpoint auto-disable config.
+    const isEndpointAutoDisableConfig = pathname === "/endpoint-auto-disable-config";
     const isQuorum = pathname === "/quorum";
     const isQuorumStats = pathname === "/quorum/stats";
     const isGeoIp = pathname === "/geoip";
@@ -15794,6 +15805,30 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getOtlpConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "otlp export is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isEndpointAutoDisableConfig) {
+      // WR-538: live endpoint auto-disable config — the same two-knob
+      // `{ failureThreshold, windowMs }` shape
+      // `server.getEndpointAutoDisableConfig()` returns, so the
+      // operator can confirm the live disable gate at a given moment
+      // without grepping the startup config or waiting for a
+      // `reviseEndpointAutoDisable` echo. Same operator-token guard as
+      // the other operator endpoints (404 when no operatorToken — fail
+      // closed); when auto-disable itself is unconfigured the endpoint
+      // 404s without leaking anything. The getter is only mounted once
+      // auto-disable is configured (startup `endpointAutoDisable`, or
+      // the WR-461 `reviseEndpointAutoDisable` enable), so an absent
+      // getter is the unconfigured signal. Read-only, no audit event.
+      // The config snapshot carries the two knobs only — pure numbers,
+      // no per-endpoint disable rows (those stay on
+      // `getEndpointDisableStats`, a separate item).
+      const config = server.getEndpointAutoDisableConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "endpoint auto-disable is not configured" });
         return;
       }
       respondJson(res, 200, config);
@@ -26007,8 +26042,14 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const prev = queue.getEndpointAutoDisableConfig();
     if (prev === undefined) {
       // WR-461: enable — the queue installs a fresh tracker with an
-      // empty streak table. Audit the enable with `previous: null`.
+      // empty streak table. WR-538: mount the getter at the same
+      // time, so the new config is readable via
+      // `getEndpointAutoDisableConfig` and `GET
+      // /endpoint-auto-disable-config` from the moment of the enable.
+      // Audit the enable with `previous: null`.
       const next = queue.reviseEndpointAutoDisable(patch);
+      server.getEndpointAutoDisableConfig = (): EndpointAutoDisableRevision =>
+        queue.getEndpointAutoDisableConfig()!;
       opts.auditLog.append({
         event: "endpoint_auto_disable_revised",
         previous: null,
@@ -26027,6 +26068,14 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     });
     return next;
   };
+
+  // WR-538: live endpoint auto-disable config. Only set when
+  // auto-disable was configured — WR-461 mounts it from the enable
+  // path when the gate is enabled at runtime.
+  if (queue.getEndpointAutoDisableConfig() !== undefined) {
+    server.getEndpointAutoDisableConfig = (): EndpointAutoDisableRevision =>
+      queue.getEndpointAutoDisableConfig()!;
+  }
 
   // WR-370: live endpoint dependency-block/unblock callback replacement.
   // Only the server-side operator-callback cells move — the queue's own
