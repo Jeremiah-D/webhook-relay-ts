@@ -11485,6 +11485,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/audit/verify" ||
     pathname === "/latency" ||
     pathname === "/slo-risk" ||
+    // WR-535: live SLO-breach prediction config (the five knobs).
+    pathname === "/slo-risk-config" ||
     pathname === "/endpoint-health" ||
     pathname === "/quorum" ||
     pathname === "/quorum/stats" ||
@@ -15072,6 +15074,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-127: one-shot per-endpoint maintenance windows.
     const isMaintenanceWindows = pathname === "/maintenance/windows";
     const isSloRisk = pathname === "/slo-risk";
+    const isSloRiskConfig = pathname === "/slo-risk-config";
     // WR-179: outbound endpoint health snapshot.
     const isEndpointHealth = pathname === "/endpoint-health";
     const isQuorum = pathname === "/quorum";
@@ -15695,6 +15698,30 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // (fail-closed without operatorToken).
       const params = new URL(req.url ?? "/slo-risk", "http://internal").searchParams;
       respondJson(res, 200, queue.getSloRiskStats(params.get("tenant") ?? undefined));
+      return;
+    }
+    if (isSloRiskConfig) {
+      // WR-535: live SLO-breach prediction config — the same
+      // five-knob `{ warnRatio, ewmaAlpha, minSamples, clearRatio,
+      // trendHorizon }` shape `server.getSloRiskConfig()` returns, so
+      // the operator can confirm the live prediction thresholds at a
+      // given moment without grepping the startup config or waiting
+      // for a `reviseSloRisk` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed); when SLO risk itself is unconfigured the endpoint
+      // 404s without leaking anything. The getter is only mounted
+      // once SLO risk is configured (startup `sloRisk`, or the WR-473
+      // `reviseSloRisk` enable), so an absent getter is the
+      // unconfigured signal. Read-only, no audit event. The config
+      // snapshot carries the five knobs only — pure numbers, no
+      // per-endpoint risk rows (those stay on `GET /slo-risk`, a
+      // separate item).
+      const config = server.getSloRiskConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "slo risk is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
       return;
     }
     if (isEndpointHealth) {

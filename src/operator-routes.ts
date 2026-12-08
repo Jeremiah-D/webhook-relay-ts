@@ -629,6 +629,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON replay egress config (one numeric knob).",
   },
   {
+    path: "/slo-risk-config",
+    pattern: exact("/slo-risk-config"),
+    methods: ["GET"],
+    summary: "Live SLO risk config",
+    description:
+      "WR-535: the live SLO-breach prediction config (the five knobs — warnRatio, ewmaAlpha, minSamples, clearRatio, trendHorizon — same source as server.getSloRiskConfig()); 404 when unconfigured; read-only, no audit event.",
+    okDescription: "JSON SLO risk config (five numeric knobs).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

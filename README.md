@@ -701,6 +701,11 @@ reliability primitives that matter for any signed-payload pipeline.
   relay stays unconfigured, because a predictor with no observation
   channel would never fire. A restart restores the unconfigured
   construction state.
+- **Operator read-back (WR-535)** — `GET /slo-risk-config` returns the
+  live five knobs (`warnRatio`, `ewmaAlpha`, `minSamples`, `clearRatio`,
+  `trendHorizon`) verbatim (404 when the predictor was never
+  configured); read-only, no audit event, and no per-endpoint risk
+  rows are exposed — those stay on `GET /slo-risk`.
 - **Live callback revision (WR-407)** — `server.reviseSloRiskCallback(cb)`
   swaps the SLO-risk observer at runtime, no restart (`null` clears
   back to audit-only: risk is still predicted and audited as
