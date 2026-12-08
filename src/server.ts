@@ -604,7 +604,7 @@ import {
   type ProxyHealthRevision,
   type ProxyHealthStats,
 } from "./proxy-health.ts";
-import type { OtlpExporterOptions, OtlpRevision } from "./otlp.ts";
+import type { OtlpExportConfig, OtlpExporterOptions, OtlpRevision } from "./otlp.ts";
 import {
   assertValidBrotliCompressConfig,
   maybeCompressBrotliOutbound,
@@ -9516,6 +9516,14 @@ export interface RelayServer extends Server {
    */
   reviseOtlp?: (patch: OtlpRevision) => OtlpRevision;
   /**
+   * WR-537: live OTLP export config. Only set when OTLP export was
+   * configured — WR-465 mounts it from the enable path when export
+   * is enabled at runtime. Returns the three knobs (`sampleRate` /
+   * `maxBuffered` / `serviceName`); the collector endpoint is never
+   * exposed here.
+   */
+  getOtlpConfig?: () => OtlpExportConfig | undefined;
+  /**
    * WR-396: live-redirect the quorum fan-out observers at runtime —
    * no restart. Replaces the operator callbacks the server forwards
    * each fan-out event to, after the event itself is audited as
@@ -11490,6 +11498,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/endpoint-health" ||
     // WR-536: live outbound endpoint health scoring config (the eight knobs).
     pathname === "/endpoint-health-config" ||
+    // WR-537: live OTLP event export config (the three knobs).
+    pathname === "/otlp-config" ||
     pathname === "/quorum" ||
     pathname === "/quorum/stats" ||
     // WR-508: live inbound GeoIP policy snapshot.
@@ -15080,6 +15090,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-179: outbound endpoint health snapshot.
     const isEndpointHealth = pathname === "/endpoint-health";
     const isEndpointHealthConfig = pathname === "/endpoint-health-config";
+    // WR-537: live OTLP event export config.
+    const isOtlpConfig = pathname === "/otlp-config";
     const isQuorum = pathname === "/quorum";
     const isQuorumStats = pathname === "/quorum/stats";
     const isGeoIp = pathname === "/geoip";
@@ -15758,6 +15770,30 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getEndpointHealthConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "endpoint health is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isOtlpConfig) {
+      // WR-537: live OTLP event export config — the same three-knob
+      // `{ sampleRate, maxBuffered, serviceName }` shape
+      // `server.getOtlpConfig()` returns, so the operator can confirm
+      // the live export parameters at a given moment without grepping
+      // the startup config or waiting for a `reviseOtlp` echo. Same
+      // operator-token guard as the other operator endpoints (404
+      // when no operatorToken — fail closed); when OTLP export itself
+      // is unconfigured the endpoint 404s without leaking anything.
+      // The getter is only mounted once OTLP export is configured
+      // (startup `otlp`, or the WR-465 `reviseOtlp` enable), so an
+      // absent getter is the unconfigured signal. Read-only, no audit
+      // event. The config snapshot carries the three knobs only — two
+      // numbers plus the service name; the collector endpoint and any
+      // auth header are never part of the config type and never appear
+      // here.
+      const config = server.getOtlpConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "otlp export is not configured" });
         return;
       }
       respondJson(res, 200, config);
@@ -26186,9 +26222,13 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     if (prev === undefined) {
       // WR-465: enable — the queue builds the fresh exporter (an empty
       // or illegal patch still throws RangeError there, leaving the
-      // server unconfigured). Audit the enable with `previous: null`
+      // server unconfigured). WR-537: mount the getter at the same
+      // time, so the new config is readable via `getOtlpConfig` and
+      // `GET /otlp-config` from the moment of the enable. Audit the
+      // enable with `previous: null`
       // and the resolved three values as `current`, never the endpoint.
       const next = queue.reviseOtlp(patch);
+      server.getOtlpConfig = (): OtlpExportConfig => queue.getOtlpConfig()!;
       const current = queue.getOtlpConfig()!;
       opts.auditLog.append({
         event: "otlp_export_revised",
@@ -26217,6 +26257,13 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     });
     return next;
   };
+
+  // WR-414: live OTLP export config. Only set when OTLP export was
+  // configured — WR-465 mounts it from the enable path when export is
+  // enabled at runtime.
+  if (queue.getOtlpConfig() !== undefined) {
+    server.getOtlpConfig = (): OtlpExportConfig => queue.getOtlpConfig()!;
+  }
 
   // WR-396: live quorum fan-out observer replacement. Only the
   // server-side operator-callback cells move — the queue's own

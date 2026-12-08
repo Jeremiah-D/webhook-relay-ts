@@ -647,6 +647,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON endpoint health config (eight numeric knobs).",
   },
   {
+    path: "/otlp-config",
+    pattern: exact("/otlp-config"),
+    methods: ["GET"],
+    summary: "Live OTLP export config",
+    description:
+      "WR-537: the live OTLP event export config (the three knobs — sampleRate, maxBuffered, serviceName — same source as server.getOtlpConfig()); 404 when unconfigured; read-only, no audit event; the collector endpoint is never exposed.",
+    okDescription: "JSON OTLP export config (two numeric knobs plus service name).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

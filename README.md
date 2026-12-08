@@ -7003,7 +7003,10 @@ const server = createRelayServer({
   down to the new cap on the next enqueue), and the new `serviceName`
   from the next payload build. Server revisions are audited as
   `otlp_export_revised` with `previous` / `current` (the three values
-  only, never the endpoint).
+  only, never the endpoint). Operator read-back (WR-537):
+  `GET /otlp-config` returns those three knobs verbatim (404 when OTLP
+  export was never configured); read-only, no audit event, and the
+  collector endpoint is never exposed.
 - **Live enable (WR-465)** — a relay started *without* OTLP export can
   enable it at runtime: `server.reviseOtlp({ endpoint, sampleRate?,
   maxBuffered?, serviceName? })` (or `queue.reviseOtlp(...)`) builds a
