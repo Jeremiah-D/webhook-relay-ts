@@ -14482,7 +14482,11 @@ const queue = new RetryQueue({
   No persistence: a restart returns to unconfigured. Replays already
   decided (suppressed or replayed) are never revisited — only later
   replay decisions see the new tuning. `getReplayIdempotencyConfig()`
-  reads the live values (`undefined` when unconfigured).
+  reads the live values (`undefined` when unconfigured). The live
+  two are also operator-readable via `GET /replay-idempotency`
+  (WR-533) — the same two knobs `server.getReplayIdempotencyConfig()`
+  returns (404 when replay idempotency is not configured; two knobs
+  only, no delivered records; read-only, no audit event).
 - **Observability** — `getReplayIdempotencyStats()` exposes each
   tenant's indexed pair count and oldest record (activity-gated; absent
   rows never delivered anything).

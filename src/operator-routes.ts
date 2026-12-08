@@ -611,6 +611,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON auto-replay schedule config (three numeric knobs).",
   },
   {
+    path: "/replay-idempotency",
+    pattern: exact("/replay-idempotency"),
+    methods: ["GET"],
+    summary: "Live replay idempotency guard config",
+    description:
+      "WR-533: the live dead-letter replay idempotency guard config (the two knobs — windowMs, maxEntries — same source as server.getReplayIdempotencyConfig()); 404 when unconfigured; read-only, no audit event.",
+    okDescription: "JSON replay idempotency config (two numeric knobs).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

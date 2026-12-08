@@ -11528,6 +11528,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/stale-pause" ||
     // WR-532: live dead-letter auto-replay schedule config.
     pathname === "/auto-replay-schedule" ||
+    // WR-533: live dead-letter replay idempotency guard config.
+    pathname === "/replay-idempotency" ||
     // WR-517: live per-endpoint failover config snapshot.
     pathname === "/failover" ||
     // WR-518: live outbound proxy health snapshot.
@@ -15092,6 +15094,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isWeightTuning = pathname === "/weight-tuning";
     const isStalePause = pathname === "/stale-pause";
     const isAutoReplaySchedule = pathname === "/auto-replay-schedule";
+    const isReplayIdempotency = pathname === "/replay-idempotency";
     const isFailover = pathname === "/failover";
     const isProxyHealth = pathname === "/proxy-health";
     const isPhaseTimeouts = pathname === "/phase-timeouts";
@@ -16140,6 +16143,31 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getAutoReplayScheduleConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "dead-letter auto-replay schedule is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isReplayIdempotency) {
+      // WR-533: live dead-letter replay idempotency guard config — the
+      // same two-knob `{ windowMs, maxEntries }` shape
+      // `server.getReplayIdempotencyConfig()` returns, so the operator can
+      // confirm the live suppression window and index cap at a given
+      // moment without grepping the startup config or waiting for a
+      // `reviseReplayIdempotency` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed); when replay idempotency itself is unconfigured the
+      // endpoint 404s without leaking anything. The getter is only
+      // mounted once replay idempotency is configured (startup
+      // `retry.replayIdempotency`, or the WR-460
+      // `reviseReplayIdempotency` enable), so an absent getter is the
+      // unconfigured signal. Read-only, no audit event. The config
+      // snapshot carries the two knobs only — pure numbers, no secret
+      // material, no delivered records (those stay behind the guard
+      // index, a separate item).
+      const config = server.getReplayIdempotencyConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "replay idempotency is not configured" });
         return;
       }
       respondJson(res, 200, config);
