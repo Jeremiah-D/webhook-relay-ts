@@ -607,7 +607,10 @@ reliability primitives that matter for any signed-payload pipeline.
   and sloRisk only through `reviseSloRisk` — neither is installed by
   the enable. A real enable is audited once as `latency_enabled` with
   `previous: null`. A restart restores the unconfigured state
-  (live-only).
+  (live-only). Operator read-back (WR-540): `GET /latency-config`
+  returns those two knobs verbatim (404 when latency tracking was never
+  configured or not yet enabled); read-only, no audit event, and no
+  per-endpoint latency rows.
 - `src/changepoint.ts` — online changepoint detection for per-endpoint
   accepted→delivered latency (`LatencyChangepointDetector` /
   `LatencyChangepointMonitor`). A Page-Hinkley test watches the latency

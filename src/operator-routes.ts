@@ -674,6 +674,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON batch merge config (two numeric knobs).",
   },
   {
+    path: "/latency-config",
+    pattern: exact("/latency-config"),
+    methods: ["GET"],
+    summary: "Live latency SLO config",
+    description:
+      "WR-540: the live latency SLO config (the two knobs — sloMs, maxSamplesPerEndpoint — same source as server.getLatencyConfig()); 404 when latency tracking is not configured; read-only, no audit event; no per-endpoint latency rows.",
+    okDescription: "JSON latency SLO config (two numeric knobs).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

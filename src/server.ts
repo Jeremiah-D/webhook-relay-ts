@@ -10776,7 +10776,8 @@ export interface RelayServer extends Server {
    * WR-474: live latency SLO config — `sloMs` and
    * `maxSamplesPerEndpoint`. Only set when latency tracking was
    * configured, or once `enableLatency` has mounted it at runtime;
-   * `undefined` otherwise.
+   * `undefined` otherwise. WR-540: the operator read-back
+   * `GET /latency-config` returns this same two-knob shape verbatim.
    */
   getLatencyConfig?: () => { sloMs: number; maxSamplesPerEndpoint: number } | undefined;
   /**
@@ -11512,6 +11513,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/endpoint-auto-disable-config" ||
     // WR-539: live batch merge config (the two knobs).
     pathname === "/batch-config" ||
+    // WR-540: live latency SLO config (the two knobs).
+    pathname === "/latency-config" ||
     pathname === "/quorum" ||
     pathname === "/quorum/stats" ||
     // WR-508: live inbound GeoIP policy snapshot.
@@ -15108,6 +15111,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isEndpointAutoDisableConfig = pathname === "/endpoint-auto-disable-config";
     // WR-539: live batch merge config.
     const isBatchConfig = pathname === "/batch-config";
+    // WR-540: live latency SLO config.
+    const isLatencyConfig = pathname === "/latency-config";
     const isQuorum = pathname === "/quorum";
     const isQuorumStats = pathname === "/quorum/stats";
     const isGeoIp = pathname === "/geoip";
@@ -15858,6 +15863,31 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getBatchConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "batching is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isLatencyConfig) {
+      // WR-540: live latency SLO config — the same two-knob
+      // `{ sloMs, maxSamplesPerEndpoint }` shape
+      // `server.getLatencyConfig()` returns, so the operator can confirm
+      // the live SLO budget and sample window at a given moment without
+      // grepping the startup config or waiting for an
+      // `enableLatency` echo. Same operator-token guard as the other
+      // operator endpoints (404 when no operatorToken — fail closed);
+      // when latency tracking itself is unconfigured the endpoint 404s
+      // without leaking anything. The getter is only mounted once
+      // tracking is configured (startup `latency`, or the WR-474
+      // `enableLatency` enable), so an absent getter is the unconfigured
+      // signal. Read-only, no audit event. The config snapshot carries
+      // the two knobs only — pure numbers, no per-endpoint latency rows
+      // (those stay on `getLatencyStats` / `GET /latency`, a separate
+      // item). A latency-phases revision (WR-360) never moves this
+      // read-back: it mutates only the separate phase-tracker options.
+      const config = server.getLatencyConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "latency tracking is not configured" });
         return;
       }
       respondJson(res, 200, config);
