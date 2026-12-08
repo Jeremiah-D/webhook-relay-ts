@@ -11524,6 +11524,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/probe" ||
     // WR-530: live adaptive weight-tuning config.
     pathname === "/weight-tuning" ||
+    // WR-531: live stale-endpoint auto-pause config.
+    pathname === "/stale-pause" ||
     // WR-517: live per-endpoint failover config snapshot.
     pathname === "/failover" ||
     // WR-518: live outbound proxy health snapshot.
@@ -15086,6 +15088,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isErrorBudget = pathname === "/error-budget";
     const isProbe = pathname === "/probe";
     const isWeightTuning = pathname === "/weight-tuning";
+    const isStalePause = pathname === "/stale-pause";
     const isFailover = pathname === "/failover";
     const isProxyHealth = pathname === "/proxy-health";
     const isPhaseTimeouts = pathname === "/phase-timeouts";
@@ -16086,6 +16089,30 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getWeightTuningConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "weight tuning is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isStalePause) {
+      // WR-531: live stale-endpoint auto-pause config — the same
+      // two-knob `{ staleAfterDays, sweepIntervalMs }` shape
+      // `server.getStalePauseConfig()` returns, so the operator can
+      // confirm the live pause threshold and sweep cadence at a given
+      // moment without grepping the startup config or waiting for a
+      // `reviseStalePause` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed); when stale pause itself is unconfigured the endpoint
+      // 404s without leaking anything. The getter is only mounted
+      // once stale pause is configured (startup `stalePause`, or the
+      // WR-445 `reviseStalePause` enable), so an absent getter is the
+      // unconfigured signal. Read-only, no audit event. The config
+      // snapshot carries the two knobs only — pure numbers, no secret
+      // material, no per-endpoint activity table (that table stays
+      // behind `getStalePauseStats`, a separate item).
+      const config = server.getStalePauseConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "stale pause is not configured" });
         return;
       }
       respondJson(res, 200, config);

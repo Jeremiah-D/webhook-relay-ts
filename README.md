@@ -3648,7 +3648,11 @@ queue.getStalePauseStats();  // per-endpoint idleDays / pending / paused / autoP
 **Live revision (WR-378)** — both knobs are revisable at runtime, no
 restart: `queue.reviseStalePause({ staleAfterDays: 90 })` /
 `server.reviseStalePause(patch)` (and `getStalePauseConfig()` for the
-live values). A tightened threshold pauses endpoints already past it on
+live values). The live two are also operator-readable via
+`GET /stale-pause` (WR-531) — the same two knobs
+`server.getStalePauseConfig()` returns (404 when stale pause is not
+configured; two knobs only, no per-endpoint activity table; read-only,
+no audit event). A tightened threshold pauses endpoints already past it on
 the next sweep; a widened one leaves them unpaused. Revising
 `sweepIntervalMs` while the sweeper is running clears the pending timer
 and re-arms immediately at the new interval. An already-paused endpoint

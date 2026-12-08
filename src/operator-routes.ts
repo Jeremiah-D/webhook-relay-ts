@@ -593,6 +593,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON weight tuning config (six numeric knobs).",
   },
   {
+    path: "/stale-pause",
+    pattern: exact("/stale-pause"),
+    methods: ["GET"],
+    summary: "Live stale pause config",
+    description:
+      "WR-531: the live stale-endpoint auto-pause config (the two knobs — staleAfterDays, sweepIntervalMs — same source as server.getStalePauseConfig()); 404 when unconfigured; read-only, no audit event.",
+    okDescription: "JSON stale pause config (two numeric knobs).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],
