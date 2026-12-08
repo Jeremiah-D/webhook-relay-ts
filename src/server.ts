@@ -11526,6 +11526,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/weight-tuning" ||
     // WR-531: live stale-endpoint auto-pause config.
     pathname === "/stale-pause" ||
+    // WR-532: live dead-letter auto-replay schedule config.
+    pathname === "/auto-replay-schedule" ||
     // WR-517: live per-endpoint failover config snapshot.
     pathname === "/failover" ||
     // WR-518: live outbound proxy health snapshot.
@@ -15089,6 +15091,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isProbe = pathname === "/probe";
     const isWeightTuning = pathname === "/weight-tuning";
     const isStalePause = pathname === "/stale-pause";
+    const isAutoReplaySchedule = pathname === "/auto-replay-schedule";
     const isFailover = pathname === "/failover";
     const isProxyHealth = pathname === "/proxy-health";
     const isPhaseTimeouts = pathname === "/phase-timeouts";
@@ -16113,6 +16116,30 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getStalePauseConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "stale pause is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isAutoReplaySchedule) {
+      // WR-532: live dead-letter auto-replay schedule config — the same
+      // three-knob `{ intervalMs, maxRounds, maxIntervalMs }` shape
+      // `server.getAutoReplayScheduleConfig()` returns, so the operator can
+      // confirm the live replay cadence at a given moment without grepping
+      // the startup config or waiting for a `reviseAutoReplaySchedule`
+      // echo. Same operator-token guard as the other operator endpoints
+      // (404 when no operatorToken — fail closed); when auto-replay
+      // itself is unconfigured the endpoint 404s without leaking
+      // anything. The getter is only mounted once auto-replay is
+      // configured (startup `autoReplay`, or the WR-447
+      // `reviseAutoReplaySchedule` enable), so an absent getter is the
+      // unconfigured signal. Read-only, no audit event. The config
+      // snapshot carries the three knobs only — pure numbers, no secret
+      // material, no round/run statistics (those stay behind
+      // `GET /dead-letter/auto-replay/status`, a separate item).
+      const config = server.getAutoReplayScheduleConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "dead-letter auto-replay schedule is not configured" });
         return;
       }
       respondJson(res, 200, config);

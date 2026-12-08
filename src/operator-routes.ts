@@ -602,6 +602,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON stale pause config (two numeric knobs).",
   },
   {
+    path: "/auto-replay-schedule",
+    pattern: exact("/auto-replay-schedule"),
+    methods: ["GET"],
+    summary: "Live auto-replay schedule config",
+    description:
+      "WR-532: the live dead-letter auto-replay schedule config (the three knobs — intervalMs, maxRounds, maxIntervalMs — same source as server.getAutoReplayScheduleConfig()); 404 when unconfigured; read-only, no audit event.",
+    okDescription: "JSON auto-replay schedule config (three numeric knobs).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

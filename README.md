@@ -14329,7 +14329,11 @@ poison-only) dead letter stops being polled aggressively.
 (`intervalMs` / `maxRounds` / `maxIntervalMs`) is revisable at runtime
 without a restart — `relay.reviseAutoReplaySchedule({ intervalMs: 10_000 })`
 (or `queue.reviseAutoReplaySchedule(patch)` on a raw queue) — and
-`relay.getAutoReplayScheduleConfig()` reads the live values. A running
+`relay.getAutoReplayScheduleConfig()` reads the live values. The live
+three are also operator-readable via `GET /auto-replay-schedule`
+(WR-532) — the same three knobs `server.getAutoReplayScheduleConfig()`
+returns (404 when auto-replay is not configured; three knobs only, no
+round/run statistics; read-only, no audit event). A running
 scheduler re-arms its pending timer on the new cadence, so the next
 round waits on the revised values (and `nextRunAt` updates); only the
 next round's wait is affected — a round already in flight finishes
