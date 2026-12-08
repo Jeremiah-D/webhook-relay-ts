@@ -1401,7 +1401,11 @@ reliability primitives that matter for any signed-payload pipeline.
   Live revision (WR-355): `server.reviseProbe(patch)` revises the cadence
   (`intervalMs` / `timeoutMs` / `method`, partial — omitted fields keep
   their live values); `server.getProbeConfig()` returns the live config
-  (the getter is only mounted when probing was configured). A running
+  (the getter is only mounted when probing was configured). The live config
+  is also operator-readable via `GET /probe` (WR-529) — the same three
+  knobs `server.getProbeConfig()` returns (404 when downstream probing is
+  unconfigured; three knobs only, no probe-target list; read-only, no
+  audit event). A running
   prober re-arms its pending timers at the new interval (no extra round,
   probe counts untouched); `method` / `timeoutMs` changes take effect
   from the next round, and an in-flight round settles on its original

@@ -575,6 +575,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON error budget config (five numeric knobs).",
   },
   {
+    path: "/probe",
+    pattern: exact("/probe"),
+    methods: ["GET"],
+    summary: "Live downstream probe config",
+    description:
+      "WR-529: the live downstream probe config (the three cadence knobs — intervalMs, timeoutMs, method — same source as server.getProbeConfig()); 404 when unconfigured; read-only, no audit event.",
+    okDescription: "JSON downstream probe config (three cadence knobs).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

@@ -11520,6 +11520,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/delivery-deadline" ||
     // WR-528: live error-budget config.
     pathname === "/error-budget" ||
+    // WR-529: live downstream probe config.
+    pathname === "/probe" ||
     // WR-517: live per-endpoint failover config snapshot.
     pathname === "/failover" ||
     // WR-518: live outbound proxy health snapshot.
@@ -15080,6 +15082,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isSlowStart = pathname === "/slow-start";
     const isDeliveryDeadline = pathname === "/delivery-deadline";
     const isErrorBudget = pathname === "/error-budget";
+    const isProbe = pathname === "/probe";
     const isFailover = pathname === "/failover";
     const isProxyHealth = pathname === "/proxy-health";
     const isPhaseTimeouts = pathname === "/phase-timeouts";
@@ -16032,6 +16035,30 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getErrorBudgetConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "error budget is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isProbe) {
+      // WR-529: live downstream probe config — the same three-knob
+      // `{ intervalMs, timeoutMs, method }` shape
+      // `server.getProbeConfig()` returns, so the operator can confirm
+      // the live probe cadence at a given moment without grepping the
+      // startup config or waiting for a `reviseProbe` echo. Same
+      // operator-token guard as the other operator endpoints (404 when
+      // no operatorToken — fail closed); when downstream probing itself
+      // is unconfigured the endpoint 404s without leaking anything.
+      // The getter is only mounted once probing is configured
+      // (startup, or the WR-466 `reviseProbeEndpoints` enable), so an
+      // absent getter is the unconfigured signal. Read-only, no audit
+      // event. The config snapshot carries the three knobs only — pure
+      // numbers plus the method name, no secret material, no
+      // probe-target list (that list stays behind `getProbeEndpoints`,
+      // a separate item).
+      const config = server.getProbeConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "downstream probing is not configured" });
         return;
       }
       respondJson(res, 200, config);
