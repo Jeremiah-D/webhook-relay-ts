@@ -620,6 +620,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON replay idempotency config (two numeric knobs).",
   },
   {
+    path: "/replay-egress",
+    pattern: exact("/replay-egress"),
+    methods: ["GET"],
+    summary: "Live replay egress config",
+    description:
+      "WR-534: the live dead-letter replay egress rate config (the single knob — replaysPerSecond — same source as server.getReplayEgressConfig()); 404 when unconfigured; read-only, no audit event.",
+    okDescription: "JSON replay egress config (one numeric knob).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

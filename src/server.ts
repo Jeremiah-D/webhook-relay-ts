@@ -11530,6 +11530,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/auto-replay-schedule" ||
     // WR-533: live dead-letter replay idempotency guard config.
     pathname === "/replay-idempotency" ||
+    // WR-534: live dead-letter replay egress rate config.
+    pathname === "/replay-egress" ||
     // WR-517: live per-endpoint failover config snapshot.
     pathname === "/failover" ||
     // WR-518: live outbound proxy health snapshot.
@@ -15095,6 +15097,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isStalePause = pathname === "/stale-pause";
     const isAutoReplaySchedule = pathname === "/auto-replay-schedule";
     const isReplayIdempotency = pathname === "/replay-idempotency";
+    const isReplayEgress = pathname === "/replay-egress";
     const isFailover = pathname === "/failover";
     const isProxyHealth = pathname === "/proxy-health";
     const isPhaseTimeouts = pathname === "/phase-timeouts";
@@ -16168,6 +16171,30 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getReplayIdempotencyConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "replay idempotency is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isReplayEgress) {
+      // WR-534: live dead-letter replay egress rate config — the same
+      // single-knob `{ replaysPerSecond }` shape
+      // `server.getReplayEgressConfig()` returns, so the operator can
+      // confirm the live re-queue admission rate at a given moment
+      // without grepping the startup config or waiting for a
+      // `reviseReplayEgress` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed); when replay egress itself is unconfigured the
+      // endpoint 404s without leaking anything. The getter is only
+      // mounted once replay egress is configured (startup
+      // `replayEgress`, or the WR-446 `reviseReplayEgress` enable), so
+      // an absent getter is the unconfigured signal. Read-only, no
+      // audit event. The config snapshot carries the single knob only
+      // — one number, no per-endpoint token-bucket remainders (those
+      // stay inside the gate, a separate item).
+      const config = server.getReplayEgressConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "replay egress is not configured" });
         return;
       }
       respondJson(res, 200, config);

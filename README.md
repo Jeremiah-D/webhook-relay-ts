@@ -14658,7 +14658,12 @@ fresh gate is installed, the getter is mounted at the same time, and
 the enable audits `replay_egress_revised` with `previous: null`.
 Replays admitted before the enable stay admitted; the gate only
 governs replays after it. The enable is live-only — a restart returns
-to unconfigured. This revises the
+to unconfigured.
+
+**Operator read-back (WR-534).** `GET /replay-egress` returns the live
+`{ replaysPerSecond }` verbatim (404 when the gate was never
+configured); read-only, no audit event, and no per-endpoint
+token-bucket remainders are exposed. This revises the
 re-queue admission rate only — the WR-31 auto-replay round cadence is
 WR-344, a separate control on the same replay path.
 
