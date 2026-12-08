@@ -13785,6 +13785,16 @@ omitted knobs take the construction defaults (`maxAttempts` 3, `backoffMs`
 receipt target / secret / knobs — the failure observer stays with
 WR-398.
 
+WR-541: the live config is readable at any time via the operator route
+`GET /completion-callback-config` — the same eleven-field snapshot
+`server.getCompletionCallbackConfig()` returns (`url`, `selfOrigins?`,
+`signingSecretSet` / `keyIdSet` / `idempotencySecretSet`, `keyPrefix`,
+`maxAttempts`, `backoffMs`, `timeoutMs`, `version`, `lastChanged`); 404
+when completion callbacks are not configured. Read-only, no audit
+event; the signing and idempotency values are never exposed, only
+presence flags, so a key rotation shows up as a `version` bump, never
+as key material.
+
 ### Dead-letter storm escalation
 
 Completion callbacks (above) are *per-delivery* receipts to the *caller's*

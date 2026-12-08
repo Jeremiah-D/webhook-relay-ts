@@ -31,7 +31,7 @@ import {
   selectSignatureAlgorithmVerifier,
   type SignatureAlgorithmRule,
 } from "./signature-alg.ts";
-import { RetryQueue, errorBudgetBurnAuditEvent, type AssertionFailureInfo, type AttemptFailedInfo, type BatchInfo, type BurnRateAlertInfo, type CanaryRolloutEndpointTuning, type CanaryRolloutEvent, type CanaryRolloutRevision, type CircuitStateChangeCallback, type DeadLetterEscalationCallbacksRevision, type DeadLetterEscalationStatsRow, type DeliveryDeadlineConfig, type DeliveryDeadlineExceededInfo, type DeliveryDeadlineRevision, type DeliveryReceiptCallbacksRevision, type DeliveryEvent, type DeliveryEventType, type DeliveryPriority, type DownstreamResponse, type DownstreamResponseSummary, type EndpointAutoDisableRevision, type EndpointPauseCallbacksRevision, type EndpointPauseInfo, type ErrorBudgetConfig, type ErrorBudgetRevision, type EscalationConfig, type EscalationRevision, type FailoverEndpointConfig, type FailoverRevision, type FailoverSwitchEvent, type FailureClass, type LatencyTrackerOptions, type QuorumCallbacksRevision, type QuorumFanoutConfig, type QuorumRetention, type QuorumRetentionRevision, type QuorumRevision, type ReplayCallbacksRevision, type ReplayForcedInfo, type ReplayIdempotencyConfig, type ReplayIdempotencyRevision, type ReplaySkippedInfo, type ResponseAssertionRule, type ResponseAssertionsRevision, type RetryItem, type RetryBudgetDepletedInfo, type ScheduledFiredEvent, type Sender, type SenderCallOptions, type SemanticFailureInfo, type ShadowCallbacksRevision, type MaintenanceWindowTransition, type SloMissInfo, type SloRiskConfig, type SloRiskInfo, type SloRiskRevision, type StarvationGuardAuditEvent, type TenantBudgetAuditEvent, type UrgentDowngradedEvent, type WeightTuningConfig, type WeightTuningRevision, type WeightsRetunedInfo } from "./retry.ts";
+import { RetryQueue, errorBudgetBurnAuditEvent, type AssertionFailureInfo, type AttemptFailedInfo, type BatchInfo, type BurnRateAlertInfo, type CanaryRolloutEndpointTuning, type CanaryRolloutEvent, type CanaryRolloutRevision, type CircuitStateChangeCallback, type CompletionCallbackConfigSnapshot, type DeadLetterEscalationCallbacksRevision, type DeadLetterEscalationStatsRow, type DeliveryDeadlineConfig, type DeliveryDeadlineExceededInfo, type DeliveryDeadlineRevision, type DeliveryReceiptCallbacksRevision, type DeliveryEvent, type DeliveryEventType, type DeliveryPriority, type DownstreamResponse, type DownstreamResponseSummary, type EndpointAutoDisableRevision, type EndpointPauseCallbacksRevision, type EndpointPauseInfo, type ErrorBudgetConfig, type ErrorBudgetRevision, type EscalationConfig, type EscalationRevision, type FailoverEndpointConfig, type FailoverRevision, type FailoverSwitchEvent, type FailureClass, type LatencyTrackerOptions, type QuorumCallbacksRevision, type QuorumFanoutConfig, type QuorumRetention, type QuorumRetentionRevision, type QuorumRevision, type ReplayCallbacksRevision, type ReplayForcedInfo, type ReplayIdempotencyConfig, type ReplayIdempotencyRevision, type ReplaySkippedInfo, type ResponseAssertionRule, type ResponseAssertionsRevision, type RetryItem, type RetryBudgetDepletedInfo, type ScheduledFiredEvent, type Sender, type SenderCallOptions, type SemanticFailureInfo, type ShadowCallbacksRevision, type MaintenanceWindowTransition, type SloMissInfo, type SloRiskConfig, type SloRiskInfo, type SloRiskRevision, type StarvationGuardAuditEvent, type TenantBudgetAuditEvent, type UrgentDowngradedEvent, type WeightTuningConfig, type WeightTuningRevision, type WeightsRetunedInfo } from "./retry.ts";
 import { parseDeliverAtHeader, DELIVER_AT_HEADER } from "./retry.ts";
 import type { ShadowDeliveredInfo, ShadowFailedInfo, ShadowTargetConfig, ShadowTargetsConfig } from "./retry.ts";
 import type {
@@ -9499,6 +9499,20 @@ export interface RelayServer extends Server {
    */
   reviseCompletionCallback?: (patch: CompletionCallbackRevision) => void;
   /**
+   * WR-541: live completion-callback config — the same eleven-field
+   * snapshot `RetryQueue.getCompletionCallbackConfig()` returns (`url`,
+   * `selfOrigins?`, `signingSecretSet` / `keyIdSet` /
+   * `idempotencySecretSet`, `keyPrefix`, `maxAttempts`, `backoffMs`,
+   * `timeoutMs`, `version`, `lastChanged`). Only set when completion
+   * callbacks were configured, or once `reviseCompletionCallback` has
+   * mounted it from the WR-478 enable path at runtime; `undefined`
+   * otherwise. WR-541: the operator read-back
+   * `GET /completion-callback-config` returns this same snapshot
+   * verbatim. Read-only; secret values are never exposed, only
+   * presence flags.
+   */
+  getCompletionCallbackConfig?: () => CompletionCallbackConfigSnapshot | undefined;
+  /**
    * WR-414: live-revise the OTLP event-export parameters at runtime —
    * no restart. `sampleRate` / `maxBuffered` / `serviceName` move;
    * the collector endpoint is fixed at construction and cannot be
@@ -11515,6 +11529,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/batch-config" ||
     // WR-540: live latency SLO config (the two knobs).
     pathname === "/latency-config" ||
+    // WR-541: live completion-callback config (the eleven-field snapshot).
+    pathname === "/completion-callback-config" ||
     pathname === "/quorum" ||
     pathname === "/quorum/stats" ||
     // WR-508: live inbound GeoIP policy snapshot.
@@ -15113,6 +15129,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isBatchConfig = pathname === "/batch-config";
     // WR-540: live latency SLO config.
     const isLatencyConfig = pathname === "/latency-config";
+    // WR-541: live completion-callback config.
+    const isCompletionCallbackConfig = pathname === "/completion-callback-config";
     const isQuorum = pathname === "/quorum";
     const isQuorumStats = pathname === "/quorum/stats";
     const isGeoIp = pathname === "/geoip";
@@ -15888,6 +15906,32 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getLatencyConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "latency tracking is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isCompletionCallbackConfig) {
+      // WR-541: live completion-callback config — the same eleven-field
+      // snapshot `{ url, selfOrigins?, signingSecretSet, keyIdSet,
+      // idempotencySecretSet, keyPrefix, maxAttempts, backoffMs,
+      // timeoutMs, version, lastChanged }`
+      // `server.getCompletionCallbackConfig()` returns, so the operator
+      // can confirm the live receipt target and knobs at a given moment
+      // without grepping the startup config or waiting for a
+      // `reviseCompletionCallback` echo. Same operator-token guard as
+      // the other operator endpoints (404 when no operatorToken — fail
+      // closed); when completion callbacks themselves are unconfigured
+      // the endpoint 404s without leaking anything. The getter is only
+      // mounted once callbacks are configured (startup
+      // `completionCallback`, or the WR-478 `reviseCompletionCallback`
+      // enable), so an absent getter is the unconfigured signal.
+      // Read-only, no audit event. The snapshot carries presence flags
+      // for the three key-bearing fields only — the signing and
+      // idempotency values are never exposed.
+      const config = server.getCompletionCallbackConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "completion callback is not configured" });
         return;
       }
       respondJson(res, 200, config);
@@ -26257,6 +26301,15 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     });
   };
 
+  // WR-541: live completion-callback config. Only set when
+  // `completionCallback` was configured — `reviseCompletionCallback`
+  // mounts it from the WR-478 enable path when the feature is enabled
+  // at runtime.
+  if (queue.getCompletionCallbackConfig() !== undefined) {
+    server.getCompletionCallbackConfig = (): CompletionCallbackConfigSnapshot =>
+      queue.getCompletionCallbackConfig()!;
+  }
+
   // WR-412: live completion-callback target-config revision. The
   // queue owns the config and validates the whole patch first (an
   // illegal value throws `RangeError` and the live config is left
@@ -26289,6 +26342,10 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // enable with `previous: null`.
       queue.reviseCompletionCallback(patch);
       installCompletionCallbackSelfCheck();
+      // WR-541: the enable mounts the read-back getter, so the operator
+      // can confirm the freshly enabled config without another revision.
+      server.getCompletionCallbackConfig = (): CompletionCallbackConfigSnapshot =>
+        queue.getCompletionCallbackConfig()!;
       const next = queue.getCompletionCallbackConfig()!;
       opts.auditLog.append({
         event: "completion_callback_revised",

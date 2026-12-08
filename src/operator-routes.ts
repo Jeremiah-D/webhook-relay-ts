@@ -683,6 +683,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON latency SLO config (two numeric knobs).",
   },
   {
+    path: "/completion-callback-config",
+    pattern: exact("/completion-callback-config"),
+    methods: ["GET"],
+    summary: "Live completion callback config",
+    description:
+      "WR-541: the live completion-callback config (the eleven-field snapshot — url, selfOrigins?, signingSecretSet, keyIdSet, idempotencySecretSet, keyPrefix, maxAttempts, backoffMs, timeoutMs, version, lastChanged — same source as server.getCompletionCallbackConfig()); 404 when completion callbacks are not configured; read-only, no audit event; secret values are never exposed, only presence flags.",
+    okDescription: "JSON completion callback config (eleven-field snapshot).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],
