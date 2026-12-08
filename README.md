@@ -752,7 +752,11 @@ reliability primitives that matter for any signed-payload pipeline.
   `latencyWeight` / `circuitOpenPenalty` / `degradeThreshold` /
   `recoverThreshold`, partial — omitted fields keep their live values);
   `server.getEndpointHealthConfig()` returns the live config (the
-  getter is only mounted when `endpointHealth` was configured). The
+  getter is only mounted when `endpointHealth` was configured). Operator
+  read-back (WR-536): `GET /endpoint-health-config` returns those eight
+  knobs verbatim (404 when endpoint health was never configured);
+  read-only, no audit event, and no per-endpoint health rows are
+  exposed — those stay on `GET /endpoint-health`. The
   revision fans out to every live per-tenant tracker and to the
   queue-level options (tenants born later start from the revised
   values); the new knobs govern the next score evaluation —

@@ -638,6 +638,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON SLO risk config (five numeric knobs).",
   },
   {
+    path: "/endpoint-health-config",
+    pattern: exact("/endpoint-health-config"),
+    methods: ["GET"],
+    summary: "Live endpoint health config",
+    description:
+      "WR-536: the live outbound endpoint health scoring config (the eight knobs — ewmaAlpha, maxLatencySamples, sloMs, successWeight, latencyWeight, circuitOpenPenalty, degradeThreshold, recoverThreshold — same source as server.getEndpointHealthConfig()); 404 when unconfigured; read-only, no audit event.",
+    okDescription: "JSON endpoint health config (eight numeric knobs).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

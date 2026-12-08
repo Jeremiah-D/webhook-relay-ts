@@ -11488,6 +11488,8 @@ function isOperatorPath(pathname: string): boolean {
     // WR-535: live SLO-breach prediction config (the five knobs).
     pathname === "/slo-risk-config" ||
     pathname === "/endpoint-health" ||
+    // WR-536: live outbound endpoint health scoring config (the eight knobs).
+    pathname === "/endpoint-health-config" ||
     pathname === "/quorum" ||
     pathname === "/quorum/stats" ||
     // WR-508: live inbound GeoIP policy snapshot.
@@ -15077,6 +15079,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isSloRiskConfig = pathname === "/slo-risk-config";
     // WR-179: outbound endpoint health snapshot.
     const isEndpointHealth = pathname === "/endpoint-health";
+    const isEndpointHealthConfig = pathname === "/endpoint-health-config";
     const isQuorum = pathname === "/quorum";
     const isQuorumStats = pathname === "/quorum/stats";
     const isGeoIp = pathname === "/geoip";
@@ -15732,6 +15735,32 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // (fail-closed without operatorToken).
       const params = new URL(req.url ?? "/endpoint-health", "http://internal").searchParams;
       respondJson(res, 200, queue.getEndpointHealthStats(params.get("tenant") ?? undefined));
+      return;
+    }
+    if (isEndpointHealthConfig) {
+      // WR-536: live outbound endpoint health scoring config — the same
+      // eight-knob `{ ewmaAlpha, maxLatencySamples, sloMs,
+      // successWeight, latencyWeight, circuitOpenPenalty,
+      // degradeThreshold, recoverThreshold }` shape
+      // `server.getEndpointHealthConfig()` returns, so the operator can
+      // confirm the live scoring thresholds at a given moment without
+      // grepping the startup config or waiting for a
+      // `reviseEndpointHealth` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed); when endpoint health itself is unconfigured the
+      // endpoint 404s without leaking anything. The getter is only
+      // mounted once endpoint health is configured (startup
+      // `endpointHealth`, or the WR-448 `reviseEndpointHealth`
+      // enable), so an absent getter is the unconfigured signal.
+      // Read-only, no audit event. The config snapshot carries the
+      // eight knobs only — pure numbers, no per-endpoint health rows
+      // (those stay on `GET /endpoint-health`, a separate item).
+      const config = server.getEndpointHealthConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "endpoint health is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
       return;
     }
     if (isQuorum) {
