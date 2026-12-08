@@ -5043,7 +5043,11 @@ and replay positions): `queue.reviseWeightTuning(patch)` /
 inputs (`ewmaAlpha`, `maxStepRatio`, `hysteresisPoints`,
 `minWeightFloor`, `retuneEpsilon`, `retuneIntervalMs`); omitted fields
 keep their live values, and `queue.getWeightTuningConfig()` /
-`relay.getWeightTuningConfig()` read the live six. A revision only
+`relay.getWeightTuningConfig()` read the live six. The live six are also
+operator-readable via `GET /weight-tuning` (WR-530) — the same six knobs
+`server.getWeightTuningConfig()` returns (404 when weight tuning is not
+configured; six knobs only, no live weights table; read-only, no audit
+event). A revision only
 affects the next retune round — the EWMA-smoothed scores, baselines,
 and score references are untouched (no recompute, no re-baseline), and
 a manual weight change still re-baselines the tuner afterwards. A

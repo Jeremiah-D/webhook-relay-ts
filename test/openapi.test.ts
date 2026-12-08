@@ -62,6 +62,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/delivery-deadline", ["GET"]],
   ["/error-budget", ["GET"]],
   ["/probe", ["GET"]],
+  ["/weight-tuning", ["GET"]],
   ["/failover", ["GET"]],
   ["/proxy-health", ["GET"]],
   ["/phase-timeouts", ["GET"]],

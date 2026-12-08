@@ -584,6 +584,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON downstream probe config (three cadence knobs).",
   },
   {
+    path: "/weight-tuning",
+    pattern: exact("/weight-tuning"),
+    methods: ["GET"],
+    summary: "Live weight tuning config",
+    description:
+      "WR-530: the live adaptive weight-tuning config (the six knobs — ewmaAlpha, maxStepRatio, hysteresisPoints, minWeightFloor, retuneEpsilon, retuneIntervalMs — same source as server.getWeightTuningConfig()); 404 when unconfigured; read-only, no audit event.",
+    okDescription: "JSON weight tuning config (six numeric knobs).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

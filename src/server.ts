@@ -11522,6 +11522,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/error-budget" ||
     // WR-529: live downstream probe config.
     pathname === "/probe" ||
+    // WR-530: live adaptive weight-tuning config.
+    pathname === "/weight-tuning" ||
     // WR-517: live per-endpoint failover config snapshot.
     pathname === "/failover" ||
     // WR-518: live outbound proxy health snapshot.
@@ -15083,6 +15085,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDeliveryDeadline = pathname === "/delivery-deadline";
     const isErrorBudget = pathname === "/error-budget";
     const isProbe = pathname === "/probe";
+    const isWeightTuning = pathname === "/weight-tuning";
     const isFailover = pathname === "/failover";
     const isProxyHealth = pathname === "/proxy-health";
     const isPhaseTimeouts = pathname === "/phase-timeouts";
@@ -16059,6 +16062,30 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getProbeConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "downstream probing is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isWeightTuning) {
+      // WR-530: live adaptive weight-tuning config — the same six-knob
+      // `{ ewmaAlpha, maxStepRatio, hysteresisPoints, minWeightFloor,
+      // retuneEpsilon, retuneIntervalMs }` shape
+      // `server.getWeightTuningConfig()` returns, so the operator can
+      // confirm the live tuning knobs at a given moment without grepping
+      // the startup config or waiting for a `reviseWeightTuning` echo.
+      // Same operator-token guard as the other operator endpoints (404
+      // when no operatorToken — fail closed); when weight tuning itself
+      // is unconfigured the endpoint 404s without leaking anything.
+      // The getter is only mounted once weight tuning is configured
+      // (startup `retry.weightTuning`), so an absent getter is the
+      // unconfigured signal. Read-only, no audit event. The config
+      // snapshot carries the six knobs only — pure numbers, no secret
+      // material, no live weights table (that table stays behind the
+      // tuner internals, a separate item).
+      const config = server.getWeightTuningConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "weight tuning is not configured" });
         return;
       }
       respondJson(res, 200, config);
