@@ -6779,7 +6779,8 @@ export interface RelayServer extends Server {
    * WR-333: live batch-merge config, or `undefined` when batching was
    * never configured. Always set (unlike the conditionally-mounted
    * getters): callers read `undefined` instead of testing for the
-   * method.
+   * method. WR-539: the operator read-back `GET /batch-config`
+   * returns this same two-knob shape verbatim.
    */
   getBatchConfig?: () => { windowMs: number; maxBatchSize: number } | undefined;
   /**
@@ -11509,6 +11510,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/otlp-config" ||
     // WR-538: live endpoint auto-disable config (the two knobs).
     pathname === "/endpoint-auto-disable-config" ||
+    // WR-539: live batch merge config (the two knobs).
+    pathname === "/batch-config" ||
     pathname === "/quorum" ||
     pathname === "/quorum/stats" ||
     // WR-508: live inbound GeoIP policy snapshot.
@@ -15103,6 +15106,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isOtlpConfig = pathname === "/otlp-config";
     // WR-538: live endpoint auto-disable config.
     const isEndpointAutoDisableConfig = pathname === "/endpoint-auto-disable-config";
+    // WR-539: live batch merge config.
+    const isBatchConfig = pathname === "/batch-config";
     const isQuorum = pathname === "/quorum";
     const isQuorumStats = pathname === "/quorum/stats";
     const isGeoIp = pathname === "/geoip";
@@ -15829,6 +15834,30 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getEndpointAutoDisableConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "endpoint auto-disable is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isBatchConfig) {
+      // WR-539: live batch merge config — the same two-knob
+      // `{ windowMs, maxBatchSize }` shape `server.getBatchConfig()`
+      // returns, so the operator can confirm the live merge window
+      // and cap at a given moment without grepping the startup
+      // config or waiting for a `setBatchConfig` echo. Same
+      // operator-token guard as the other operator endpoints (404
+      // when no operatorToken — fail closed); when batching itself
+      // is unconfigured the endpoint 404s without leaking anything.
+      // Unlike the conditionally-mounted getters (WR-537/538),
+      // `getBatchConfig` is always set (WR-333) and signals
+      // unconfigured by returning `undefined`, so no getter needs
+      // mounting on the WR-450 enable. Read-only, no audit event.
+      // The config snapshot carries the two knobs only — pure
+      // numbers, no per-endpoint merge rows (those stay on
+      // `getBatchStats`, a separate item).
+      const config = server.getBatchConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "batching is not configured" });
         return;
       }
       respondJson(res, 200, config);

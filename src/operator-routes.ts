@@ -665,6 +665,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON endpoint auto-disable config (two numeric knobs).",
   },
   {
+    path: "/batch-config",
+    pattern: exact("/batch-config"),
+    methods: ["GET"],
+    summary: "Live batch merge config",
+    description:
+      "WR-539: the live batch merge config (the two knobs — windowMs, maxBatchSize — same source as server.getBatchConfig()); 404 when batching is not configured; read-only, no audit event; no per-endpoint merge rows.",
+    okDescription: "JSON batch merge config (two numeric knobs).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

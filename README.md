@@ -14089,7 +14089,9 @@ timer already armed runs out on the old window — while tightening
 (loosening never flushes early). An illegal patch throws `RangeError` and
 leaves the live values untouched; an empty or same-value patch is a silent
 no-op, and a real revision is audited as `batch_config_revised` with
-`previous` / `current`.
+`previous` / `current`. Operator read-back (WR-539): `GET /batch-config`
+returns those two knobs verbatim (404 when batching was never configured);
+read-only, no audit event, and no per-endpoint merge rows.
 
 WR-400: the flush observer is revisable live via
 `server.reviseBatchCallback(cb)` (and `RetryQueue.reviseBatchCallback(cb)`
