@@ -728,6 +728,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON fail2ban config (three thresholds).",
   },
   {
+    path: "/dns-cache-config",
+    pattern: exact("/dns-cache-config"),
+    methods: ["GET"],
+    summary: "Live DNS cache config",
+    description:
+      "WR-546: the live outbound DNS resolution cache knobs (the three tunables { ttlMs, refreshBackoffMs, maxHosts } — same source as server.getDnsCacheConfig()); 404 when the DNS cache is not configured; read-only, no audit event; no per-host cache rows.",
+    okDescription: "JSON DNS cache config (three tunables).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

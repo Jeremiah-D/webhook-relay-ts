@@ -12796,6 +12796,13 @@ const server = createRelayServer({
   that classifies the resolved addresses above it, and WR-211 the SRV
   discovery that reads through it.
 
+WR-546: the live config is readable at any time via the operator route
+`GET /dns-cache-config` — the same three knobs
+`server.getDnsCacheConfig()` returns; 404 when the DNS cache is not
+configured. Read-only, no audit event; the response carries the three
+knobs only, never the per-host cache rows (those stay on the stats
+surface).
+
 ## DNS resolution pinning (opt-in)
 
 TLS pinning (WR-21) catches a wrong *key*; it cannot catch a hijacked

@@ -7570,6 +7570,10 @@ export interface RelayServer extends Server {
    * Only set when `dnsCache` was configured, or once it is enabled at
    * runtime (WR-481 mounts it from the enable path); `undefined`
    * otherwise.
+   * WR-546: the operator read-back `GET /dns-cache-config` returns this
+   * same snapshot verbatim. Read-only; the response carries the three
+   * knobs only, never the per-host cache rows (those stay on the stats
+   * surface, a separate item).
    */
   getDnsCacheConfig?: () => DnsCacheConfig | undefined;
   /**
@@ -11554,6 +11558,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/sender-reputation-config" ||
     // WR-545: live fail2ban knobs (three thresholds).
     pathname === "/fail2ban-config" ||
+    // WR-546: live DNS cache knobs (three tunables).
+    pathname === "/dns-cache-config" ||
     pathname === "/quorum" ||
     pathname === "/quorum/stats" ||
     // WR-508: live inbound GeoIP policy snapshot.
@@ -15162,6 +15168,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isSenderReputationConfig = pathname === "/sender-reputation-config";
     // WR-545: live fail2ban knobs.
     const isFail2BanConfig = pathname === "/fail2ban-config";
+    // WR-546: live DNS cache knobs.
+    const isDnsCacheConfig = pathname === "/dns-cache-config";
     const isQuorum = pathname === "/quorum";
     const isQuorumStats = pathname === "/quorum/stats";
     const isGeoIp = pathname === "/geoip";
@@ -16057,6 +16065,29 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getFail2BanConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "fail2ban is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isDnsCacheConfig) {
+      // WR-546: live outbound DNS resolution cache knobs — the same
+      // three tunables `server.getDnsCacheConfig()` returns, so the
+      // operator can confirm the live TTL, refresh backoff, and host
+      // bound at a given moment without grepping the startup config
+      // or waiting for a `reviseDnsCache` echo. Same operator-token
+      // guard as the other operator endpoints (404 when no
+      // operatorToken — fail closed); when the DNS cache itself is
+      // unconfigured the endpoint 404s without leaking anything.
+      // The getter is only mounted once the cache is configured
+      // (startup `dnsCache`, or the WR-481 `reviseDnsCache` enable),
+      // so an absent getter is the unconfigured signal. Read-only, no
+      // audit event. The response carries the three knobs only — pure
+      // numbers, no per-host cache rows (those stay on the stats
+      // surface, a separate item).
+      const config = server.getDnsCacheConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "dns cache is not configured" });
         return;
       }
       respondJson(res, 200, config);
