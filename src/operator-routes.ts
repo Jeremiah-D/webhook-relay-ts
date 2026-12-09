@@ -710,6 +710,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON outbound rate limit config (refill rate and burst).",
   },
   {
+    path: "/sender-reputation-config",
+    pattern: exact("/sender-reputation-config"),
+    methods: ["GET"],
+    summary: "Live sender reputation config",
+    description:
+      "WR-544: the live inbound sender-reputation knobs (the six scoring knobs { halfLifeMs, lowThreshold, highThreshold, verifyFailurePenalty, rateLimitPenalty, schemaViolationPenalty } — same source as server.getSenderReputationConfig()); 404 when sender reputation is not configured; read-only, no audit event; no per-sender score rows.",
+    okDescription: "JSON sender reputation config (six scoring knobs).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

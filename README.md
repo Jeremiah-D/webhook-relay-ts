@@ -13546,6 +13546,12 @@ createRelayServer({
   valve; unlike WR-357 (fail2ban), it revises the scoring knobs, not the
   ban thresholds.
 
+WR-544: the live config is readable at any time via the operator route
+`GET /sender-reputation-config` — the same six knobs
+`server.getSenderReputationConfig()` returns; 404 when sender
+reputation is not configured. Read-only, no audit event; the response
+carries the six knobs only, never per-sender score rows.
+
 ## Delivery lifecycle
 
 Every accepted webhook walks the same state machine; each transition is

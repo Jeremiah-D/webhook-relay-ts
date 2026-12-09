@@ -7204,7 +7204,11 @@ export interface RelayServer extends Server {
    * WR-379: live inbound sender reputation config — the six scoring
    * knobs. Only set when `senderReputation` was configured — WR-480
    * mounts it from the enable path when scoring is enabled at
-   * runtime; `undefined` otherwise.
+   * runtime; `undefined` otherwise. WR-544: the operator read-back
+   * `GET /sender-reputation-config` returns this same snapshot
+   * verbatim. Read-only; the response carries the six knobs only,
+   * never per-sender score rows (those stay on `/metrics`, a
+   * separate item).
    */
   getSenderReputationConfig?: () => ReputationConfig | undefined;
   /**
@@ -11542,6 +11546,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/dead-letter-retention" ||
     // WR-543: live outbound rate-limit knobs (refillRps + burst).
     pathname === "/outbound-rate-limit-config" ||
+    // WR-544: live sender-reputation knobs (six scoring knobs).
+    pathname === "/sender-reputation-config" ||
     pathname === "/quorum" ||
     pathname === "/quorum/stats" ||
     // WR-508: live inbound GeoIP policy snapshot.
@@ -15146,6 +15152,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDeadLetterRetention = pathname === "/dead-letter-retention";
     // WR-543: live outbound rate-limit knobs.
     const isOutboundRateLimitConfig = pathname === "/outbound-rate-limit-config";
+    // WR-544: live sender-reputation knobs.
+    const isSenderReputationConfig = pathname === "/sender-reputation-config";
     const isQuorum = pathname === "/quorum";
     const isQuorumStats = pathname === "/quorum/stats";
     const isGeoIp = pathname === "/geoip";
@@ -15995,6 +16003,29 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getOutboundRateLimit?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "outbound rate limit is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isSenderReputationConfig) {
+      // WR-544: live inbound sender-reputation knobs — the same six
+      // knobs `server.getSenderReputationConfig()` returns, so the
+      // operator can confirm the live half-life, thresholds, and
+      // penalty weights at a given moment without grepping the startup
+      // config or waiting for a `reviseSenderReputation` echo. Same
+      // operator-token guard as the other operator endpoints (404 when
+      // no operatorToken — fail closed); when sender reputation itself
+      // is unconfigured the endpoint 404s without leaking anything.
+      // The getter is only mounted once reputation is configured
+      // (startup `senderReputation`, or the WR-480
+      // `reviseSenderReputation` enable), so an absent getter is the
+      // unconfigured signal. Read-only, no audit event. The response
+      // carries the six knobs only — pure numbers, no per-sender
+      // score rows (those stay on `/metrics`, a separate item).
+      const config = server.getSenderReputationConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "sender reputation is not configured" });
         return;
       }
       respondJson(res, 200, config);
