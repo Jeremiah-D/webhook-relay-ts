@@ -648,6 +648,10 @@ reliability primitives that matter for any signed-payload pipeline.
   tracker, p50/p95 recomputed from the survivors) or widens it (samples
   kept); tenants born later start at the new window. A real revision is
   audited as `latency_phases_revised` with `previous` / `current`.
+  Operator read-back (WR-548): `GET /latency-phases-config` returns
+  that one knob verbatim (404 when phase tracking was never
+  configured); read-only, no audit event, and no per-endpoint phase
+  distribution rows.
 - `src/slo-risk.ts` — SLO-breach prediction and early warning
   (`SloRiskPredictor`), opt-in under `retry.latency.sloRisk` (disabled by
   default, but live-enableable via `reviseSloRisk` once latency tracking

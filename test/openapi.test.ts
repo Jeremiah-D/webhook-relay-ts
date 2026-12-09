@@ -74,6 +74,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/endpoint-auto-disable-config", ["GET"]],
   ["/batch-config", ["GET"]],
   ["/latency-config", ["GET"]],
+  ["/latency-phases-config", ["GET"]],
   ["/completion-callback-config", ["GET"]],
   ["/dead-letter-retention", ["GET"]],
   ["/outbound-rate-limit-config", ["GET"]],

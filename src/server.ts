@@ -6961,7 +6961,9 @@ export interface RelayServer extends Server {
   /**
    * WR-360: live latency-phase options — the sample window bound.
    * Only set when `latencyPhases` was configured; `undefined`
-   * otherwise.
+   * otherwise. WR-548: the operator read-back
+   * `GET /latency-phases-config` returns this same single-knob shape
+   * verbatim.
    */
   getLatencyPhaseOptions?: () => LatencyPhaseOptions | undefined;
   /**
@@ -11552,6 +11554,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/batch-config" ||
     // WR-540: live latency SLO config (the two knobs).
     pathname === "/latency-config" ||
+    // WR-548: live latency phase sample window (the single knob).
+    pathname === "/latency-phases-config" ||
     // WR-541: live completion-callback config (the eleven-field snapshot).
     pathname === "/completion-callback-config" ||
     // WR-542: live dead-letter retention snapshot (TTL + sweep interval).
@@ -15164,6 +15168,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isBatchConfig = pathname === "/batch-config";
     // WR-540: live latency SLO config.
     const isLatencyConfig = pathname === "/latency-config";
+    // WR-548: live latency phase sample window.
+    const isLatencyPhasesConfig = pathname === "/latency-phases-config";
     // WR-541: live completion-callback config.
     const isCompletionCallbackConfig = pathname === "/completion-callback-config";
     // WR-542: live dead-letter retention snapshot.
@@ -15953,6 +15959,34 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getLatencyConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "latency tracking is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isLatencyPhasesConfig) {
+      // WR-548: live latency phase sample window — the same single-knob
+      // `{ maxSamplesPerEndpoint }` shape `server.getLatencyPhaseOptions()`
+      // returns, so the operator can confirm the live phase sample window
+      // at a given moment without grepping the startup config or waiting
+      // for a `reviseLatencyPhases` echo. Same operator-token guard as
+      // the other operator endpoints (404 when no operatorToken — fail
+      // closed); when phase tracking itself is unconfigured the endpoint
+      // 404s without leaking anything. The getter is only mounted once
+      // phase tracking is configured (startup `retry.latencyPhases` —
+      // there is no live enable path, enabling it needs a restart per
+      // the WR-360 `reviseLatencyPhases` error), so an absent getter is
+      // the unconfigured signal. Read-only, no audit event. The response
+      // carries the one knob only — pure number, no injected clock
+      // function (the getter itself strips `now`, retry.ts:11989-11991)
+      // and no per-endpoint phase distribution rows (those stay on
+      // `getLatencyPhaseStats` / `GET /latency-phases`, a separate item).
+      // A phases revision (WR-360) moves this read-back; a latency SLO
+      // revision never does — the two `maxSamplesPerEndpoint` values live
+      // in separate option objects.
+      const config = server.getLatencyPhaseOptions?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "latency phase tracking is not configured" });
         return;
       }
       respondJson(res, 200, config);

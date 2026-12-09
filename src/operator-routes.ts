@@ -692,6 +692,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON latency SLO config (two numeric knobs).",
   },
   {
+    path: "/latency-phases-config",
+    pattern: exact("/latency-phases-config"),
+    methods: ["GET"],
+    summary: "Live latency phases config",
+    description:
+      "WR-548: the live latency phase sample window (the single knob — maxSamplesPerEndpoint — same source as server.getLatencyPhaseOptions()); 404 when phase tracking is not configured; read-only, no audit event; no per-endpoint phase distribution rows.",
+    okDescription: "JSON latency phases config (one numeric knob).",
+  },
+  {
     path: "/completion-callback-config",
     pattern: exact("/completion-callback-config"),
     methods: ["GET"],
