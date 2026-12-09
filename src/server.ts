@@ -11564,6 +11564,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/inbound-tenant-rate-limit-config" ||
     // WR-552: live per-tenant inbound body budgets (the full record).
     pathname === "/tenant-body-limits-config" ||
+    // WR-553: live per-endpoint verifier rule table (name pairs only).
+    pathname === "/endpoint-verifiers-config" ||
     // WR-541: live completion-callback config (the eleven-field snapshot).
     pathname === "/completion-callback-config" ||
     // WR-542: live dead-letter retention snapshot (TTL + sweep interval).
@@ -15188,6 +15190,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-552: live per-tenant inbound body budgets.
     const isTenantBodyLimitsConfig =
       pathname === "/tenant-body-limits-config";
+    // WR-553: live per-endpoint verifier rule table.
+    const isEndpointVerifiersConfig =
+      pathname === "/endpoint-verifiers-config";
     // WR-541: live completion-callback config.
     const isCompletionCallbackConfig = pathname === "/completion-callback-config";
     // WR-542: live dead-letter retention snapshot.
@@ -16117,6 +16122,36 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, tenantBodyLimits);
+      return;
+    }
+    if (isEndpointVerifiersConfig) {
+      // WR-553: live per-endpoint inbound verifier rule table — the
+      // same `Array<{ pattern, verifier }>` name-pair snapshot
+      // `server.getEndpointVerifiers()` returns, so the operator
+      // can confirm which verifier guards each inbound path at a
+      // given moment without grepping the startup config or waiting
+      // for a `reviseEndpointVerifiers` echo. Same operator-token
+      // guard as the other operator endpoints (404 when no
+      // operatorToken — fail closed); when no rules are live the
+      // endpoint 404s without leaking anything. Unlike the
+      // conditionally-mounted getters, `getEndpointVerifiers` is
+      // always set (WR-442) — the unconfigured signal is the getter
+      // itself returning `undefined`. Read-only, no audit event.
+      // The response carries pattern + verifier-name pairs only
+      // (`describeEndpointVerifierRules` strips verifier objects
+      // and key material before anything leaves the process), so a
+      // Stripe HMAC key or an Ed25519 public key can never appear
+      // here. A revision (WR-442) moves this read-back immediately;
+      // revising to `null` clears the table back to the global
+      // verifier, and the read-back follows with a 404.
+      const endpointVerifiers = server.getEndpointVerifiers?.();
+      if (endpointVerifiers === undefined) {
+        respondJson(res, 404, {
+          error: "endpoint verifiers are not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, endpointVerifiers);
       return;
     }
     if (isCompletionCallbackConfig) {

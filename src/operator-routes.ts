@@ -737,6 +737,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON tenant body limits config (full record).",
   },
   {
+    path: "/endpoint-verifiers-config",
+    pattern: exact("/endpoint-verifiers-config"),
+    methods: ["GET"],
+    summary: "Live endpoint verifiers config",
+    description:
+      "WR-553: the live per-endpoint inbound verifier rule table (the full array of { pattern, verifier } name pairs in first-match-wins order — same source as server.getEndpointVerifiers()); 404 when endpoint verifiers are not configured; read-only, no audit event; verifier objects and key material are never exposed, only pattern + verifier names.",
+    okDescription: "JSON endpoint verifiers config (rule table).",
+  },
+  {
     path: "/completion-callback-config",
     pattern: exact("/completion-callback-config"),
     methods: ["GET"],

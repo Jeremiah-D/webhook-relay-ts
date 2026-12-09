@@ -55,7 +55,10 @@ reliability primitives that matter for any signed-payload pipeline.
   `relay.getEndpointVerifiers()` reads a snapshot of `{ pattern,
   verifier }` name pairs; a same-rules revision is a silent no-op and
   a real revision is audited as `endpoint_verifiers_revised` with only
-  pattern + verifier names, never key material.
+  pattern + verifier names, never key material. The live table is
+  readable without a revision via the operator route
+  `GET /endpoint-verifiers-config` (WR-553), which answers the rule
+  table verbatim and 404s while no rules are live.
 - `src/secret-rotation.ts` — inbound HMAC secret dual-version
   zero-downtime rotation (`RotatingEndpointSecret`, WR-67): one endpoint
   carries `currentSecret` + `previousSecret` in parallel while the
