@@ -11570,6 +11570,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/tls-pins-config" ||
     // WR-557: live per-tenant egress residency allowlist.
     pathname === "/egress-residency-config" ||
+    // WR-558: live per-endpoint CloudEvents envelope config.
+    pathname === "/cloud-events-config" ||
     // WR-552: live per-tenant inbound body budgets (the full record).
     pathname === "/tenant-body-limits-config" ||
     // WR-553: live per-endpoint verifier rule table (name pairs only).
@@ -15203,6 +15205,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isTlsPinsConfig = pathname === "/tls-pins-config";
     // WR-557: live per-tenant egress residency allowlist.
     const isEgressResidencyConfig = pathname === "/egress-residency-config";
+    // WR-558: live per-endpoint CloudEvents envelope config.
+    const isCloudEventsConfig = pathname === "/cloud-events-config";
     // WR-552: live per-tenant inbound body budgets.
     const isTenantBodyLimitsConfig =
       pathname === "/tenant-body-limits-config";
@@ -16235,6 +16239,56 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { tenant, countries });
+      return;
+    }
+    if (isCloudEventsConfig) {
+      // WR-558: live per-endpoint CloudEvents envelope config — the
+      // same six data fields `server.getCloudEvents(endpoint)`
+      // returns, so the operator can confirm the live envelope a
+      // WR-440 revision just installed without waiting for a
+      // `reviseCloudEvents` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed); a missing `endpoint` query parameter 400s, and an
+      // endpoint without a CloudEvents entry — or a relay whose
+      // envelopes were never configured — 404s without leaking
+      // anything. The getter is always mounted and returns
+      // `undefined` for both cases, so an absent entry is the
+      // unconfigured signal; the 404 text is the family idiom (no
+      // not-configured Error text exists on reviseCloudEvents — a
+      // new endpoint opts in directly). The response carries the six
+      // data fields only, built exactly like the `cloud_events_revised`
+      // audit snapshot: the `nowMs` / `randomId` test hooks live only
+      // at construction and never reach the wire. A revision (WR-440)
+      // or a clear (`null`) moves this read-back immediately.
+      // Read-only, no audit event.
+      const params = new URL(
+        req.url ?? "/cloud-events-config",
+        "http://internal"
+      ).searchParams;
+      const endpoint = params.get("endpoint");
+      if (endpoint === null || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint query parameter is required" });
+        return;
+      }
+      const config = server.getCloudEvents?.(endpoint);
+      if (config === undefined) {
+        respondJson(res, 404, {
+          error: "cloud events are not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, {
+        source: config.source,
+        type: config.type,
+        ...(config.subject !== undefined ? { subject: config.subject } : {}),
+        ...(config.idPrefix !== undefined ? { idPrefix: config.idPrefix } : {}),
+        ...(config.datacontenttype !== undefined
+          ? { datacontenttype: config.datacontenttype }
+          : {}),
+        ...(config.extensions !== undefined
+          ? { extensions: { ...config.extensions } }
+          : {}),
+      });
       return;
     }
     if (isTenantBodyLimitsConfig) {

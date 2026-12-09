@@ -6764,7 +6764,11 @@ deletion only), and the `nowMs` / `randomId` test hooks cannot be revised.
 An illegal patch throws `RangeError` and the live record is untouched, an
 empty patch is an `Error`, a same-value revision is a silent no-op, and a
 real revision is audited as `cloud_events_revised` with `endpoint` plus
-`previous` / `current` (the six data fields only — never the hooks).
+`previous` / `current` (the six data fields only — never the hooks). The
+live envelope for an endpoint is readable without a revision via the
+operator route `GET /cloud-events-config?endpoint=<endpoint>` (WR-558),
+which answers the six data fields — 400 when the `endpoint` query
+parameter is missing, 404 when the endpoint has no CloudEvents config.
 
 ## Outbound static credentials (opt-in)
 

@@ -771,6 +771,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/cloud-events-config",
+    pattern: exact("/cloud-events-config"),
+    methods: ["GET"],
+    summary: "Live per-endpoint CloudEvents envelope config",
+    description:
+      "WR-558: the live CloudEvents envelope config for one endpoint (the six data fields { source, type, subject?, idPrefix?, datacontenttype?, extensions? } server.getCloudEvents(endpoint) returns — never the nowMs / randomId test hooks); 400 when the endpoint query parameter is missing, 404 when the endpoint has no CloudEvents config; read-only, no audit event; revisions still go through the programmatic reviseCloudEvents.",
+    okDescription: "JSON per-endpoint CloudEvents envelope config (six data fields).",
+    queryParams: [
+      {
+        name: "endpoint",
+        type: "string",
+        description: "Logical endpoint URL whose CloudEvents envelope config to read.",
+      },
+    ],
+  },
+  {
     path: "/tenant-body-limits-config",
     pattern: exact("/tenant-body-limits-config"),
     methods: ["GET"],
