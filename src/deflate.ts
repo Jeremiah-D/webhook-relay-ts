@@ -200,23 +200,38 @@ export function compressMessage(payload: Buffer, windowBits = 15): Promise<Buffe
     }
     const deflate = createDeflateRaw({ windowBits });
     const chunks: Buffer[] = [];
-    deflate.on("error", (err) => {
+    // Settle-once guard (same shape as gunzipCapped in gzip.ts): a zlib
+    // error may arrive via the 'error' event or via a write/flush
+    // callback, and whichever fires first must win — a callback that
+    // carries an error must never fall through to resolve.
+    let settled = false;
+    const fail = (err: Error): void => {
+      if (settled) return;
+      settled = true;
       deflate.destroy();
       reject(err);
-    });
+    };
+    const succeed = (buf: Buffer): void => {
+      if (settled) return;
+      settled = true;
+      deflate.destroy();
+      resolve(buf);
+    };
+    deflate.on("error", fail);
     // The write callback fires once the payload reached the native
     // layer; only then is the flush guaranteed to cover all of it.
-    deflate.write(payload, () => {
-      deflate.flush(zlibConstants.Z_SYNC_FLUSH, () => {
+    deflate.write(payload, (err) => {
+      if (err) return fail(err);
+      deflate.flush(zlibConstants.Z_SYNC_FLUSH, (err) => {
+        if (err) return fail(err);
         let chunk: Buffer | null;
         // Drain synchronously: at flush completion every output byte is
         // already in the readable buffer, so read() cannot miss any.
         while ((chunk = deflate.read()) !== null) chunks.push(chunk);
-        deflate.destroy();
         const full = Buffer.concat(chunks);
         // The sync flush always ends the stream with the empty stored
         // block 00 00 ff ff; strip it per RFC 7692 §7.2.1.
-        resolve(full.subarray(0, full.length - DEFLATE_TRAILER.length));
+        succeed(full.subarray(0, full.length - DEFLATE_TRAILER.length));
       });
     });
   });
@@ -267,15 +282,44 @@ export function decompressMessage(
     const inflate = createInflateRaw();
     const chunks: Buffer[] = [];
     let inflatedBytes = 0;
-    inflate.on("error", (err) => {
+    // Settle-once guard (same shape as gunzipCapped in gzip.ts). A zlib
+    // data error may arrive via the 'error' event or via a write/flush
+    // callback, and the delivery order varies under load: CI run
+    // 48344951322 resolved a corrupt frame because the flush callback
+    // ignored its error argument and fell through to resolve. Every
+    // callback error rejects here, and whichever settles first wins.
+    let settled = false;
+    const fail = (err: Error): void => {
+      if (settled) return;
+      settled = true;
       inflate.destroy();
       reject(new Error(`websocket: permessage-deflate decompression failed: ${err.message}`));
-    });
+    };
+    const failBomb = (): void => {
+      if (settled) return;
+      settled = true;
+      inflate.destroy();
+      reject(
+        new WsInflateBombError(
+          `websocket: permessage-deflate output exceeds maxInflatedBytes ${maxInflatedBytes}`
+        )
+      );
+    };
+    const succeed = (): void => {
+      if (settled) return;
+      settled = true;
+      inflate.destroy();
+      resolve(Buffer.concat(chunks));
+    };
+    inflate.on("error", fail);
     // write() (not end()): ending the stream would Z_FINISH the inflate
     // and reject the unterminated sync-flushed stream with Z_BUF_ERROR.
-    inflate.write(payload, () => {
-      inflate.write(DEFLATE_TRAILER, () => {
-        inflate.flush(zlibConstants.Z_SYNC_FLUSH, () => {
+    inflate.write(payload, (err) => {
+      if (err) return fail(err);
+      inflate.write(DEFLATE_TRAILER, (err) => {
+        if (err) return fail(err);
+        inflate.flush(zlibConstants.Z_SYNC_FLUSH, (err) => {
+          if (err) return fail(err);
           let chunk: Buffer | null;
           // Drain synchronously: at flush completion every output byte is
           // already in the readable buffer, so read() cannot miss any.
@@ -283,19 +327,10 @@ export function decompressMessage(
           // during accumulation, before the pieces are concatenated.
           while ((chunk = inflate.read()) !== null) {
             inflatedBytes += chunk.length;
-            if (inflatedBytes > maxInflatedBytes) {
-              inflate.destroy();
-              reject(
-                new WsInflateBombError(
-                  `websocket: permessage-deflate output exceeds maxInflatedBytes ${maxInflatedBytes}`
-                )
-              );
-              return;
-            }
+            if (inflatedBytes > maxInflatedBytes) return failBomb();
             chunks.push(chunk);
           }
-          inflate.destroy();
-          resolve(Buffer.concat(chunks));
+          succeed();
         });
       });
     });
