@@ -719,6 +719,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON sender reputation config (six scoring knobs).",
   },
   {
+    path: "/fail2ban-config",
+    pattern: exact("/fail2ban-config"),
+    methods: ["GET"],
+    summary: "Live fail2ban config",
+    description:
+      "WR-545: the live inbound auth-failure IP-banning knobs (the three thresholds { maxConsecutiveFailures, banDurationMs, maxEntries } — same source as server.getFail2BanConfig()); 404 when fail2ban is not configured; read-only, no audit event; no active ban rows.",
+    okDescription: "JSON fail2ban config (three thresholds).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

@@ -5958,6 +5958,12 @@ createRelayServer({
   byte-identical to the legacy one, and `GET /metrics` renders no new
   series.
 
+WR-545: the live config is readable at any time via the operator route
+`GET /fail2ban-config` — the same three knobs
+`server.getFail2BanConfig()` returns; 404 when fail2ban is not
+configured. Read-only, no audit event; the response carries the three
+knobs only, never the active ban rows (those stay on `GET /bans`).
+
 ## Inbound signature algorithm negotiation (opt-in)
 
 Upstreams name the algorithm they signed with in the `x-signature-alg`

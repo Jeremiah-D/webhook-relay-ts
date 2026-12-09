@@ -7269,6 +7269,10 @@ export interface RelayServer extends Server {
    * WR-357: live fail2ban config — the three thresholds. Only set
    * when `fail2ban` was configured; `undefined` otherwise. WR-457
    * mounts it from the enable path when fail2ban is enabled at runtime.
+   * WR-545: the operator read-back `GET /fail2ban-config` returns this
+   * same snapshot verbatim. Read-only; the response carries the three
+   * knobs only, never the active ban rows (those stay on `GET /bans`,
+   * a separate item).
    */
   getFail2BanConfig?: () => Fail2BanConfig | undefined;
   /**
@@ -11548,6 +11552,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/outbound-rate-limit-config" ||
     // WR-544: live sender-reputation knobs (six scoring knobs).
     pathname === "/sender-reputation-config" ||
+    // WR-545: live fail2ban knobs (three thresholds).
+    pathname === "/fail2ban-config" ||
     pathname === "/quorum" ||
     pathname === "/quorum/stats" ||
     // WR-508: live inbound GeoIP policy snapshot.
@@ -15154,6 +15160,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isOutboundRateLimitConfig = pathname === "/outbound-rate-limit-config";
     // WR-544: live sender-reputation knobs.
     const isSenderReputationConfig = pathname === "/sender-reputation-config";
+    // WR-545: live fail2ban knobs.
+    const isFail2BanConfig = pathname === "/fail2ban-config";
     const isQuorum = pathname === "/quorum";
     const isQuorumStats = pathname === "/quorum/stats";
     const isGeoIp = pathname === "/geoip";
@@ -16026,6 +16034,29 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getSenderReputationConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "sender reputation is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isFail2BanConfig) {
+      // WR-545: live inbound auth-failure IP-banning knobs — the same
+      // three thresholds `server.getFail2BanConfig()` returns, so the
+      // operator can confirm the live consecutive-failure threshold,
+      // ban duration, and tracked-IP bound at a given moment without
+      // grepping the startup config or waiting for a `reviseFail2Ban`
+      // echo. Same operator-token guard as the other operator endpoints
+      // (404 when no operatorToken — fail closed); when fail2ban itself
+      // is unconfigured the endpoint 404s without leaking anything.
+      // The getter is only mounted once fail2ban is configured
+      // (startup `fail2ban`, or the WR-457 `reviseFail2Ban` enable), so
+      // an absent getter is the unconfigured signal. Read-only, no
+      // audit event. The response carries the three knobs only — pure
+      // numbers, no active ban rows (those stay on `GET /bans`, a
+      // separate item).
+      const config = server.getFail2BanConfig?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "fail2ban is not configured" });
         return;
       }
       respondJson(res, 200, config);
