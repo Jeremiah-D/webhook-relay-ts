@@ -11564,6 +11564,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/inbound-tenant-rate-limit-config" ||
     // WR-554: live per-tenant outbound rate limit (the three knobs).
     pathname === "/tenant-rate-limit-config" ||
+    // WR-555: live fleet-wide circuit-breaker defaults (the six fields).
+    pathname === "/circuit-breaker-config" ||
     // WR-552: live per-tenant inbound body budgets (the full record).
     pathname === "/tenant-body-limits-config" ||
     // WR-553: live per-endpoint verifier rule table (name pairs only).
@@ -15191,6 +15193,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       pathname === "/inbound-tenant-rate-limit-config";
     // WR-554: live per-tenant outbound rate limit.
     const isTenantRateLimitConfig = pathname === "/tenant-rate-limit-config";
+    // WR-555: live fleet-wide circuit-breaker defaults.
+    const isCircuitBreakerConfig = pathname === "/circuit-breaker-config";
     // WR-552: live per-tenant inbound body budgets.
     const isTenantBodyLimitsConfig =
       pathname === "/tenant-body-limits-config";
@@ -16126,6 +16130,49 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       }
       const { burst, refillPerSecond, mode } = snapshot;
       respondJson(res, 200, { burst, refillPerSecond, mode });
+      return;
+    }
+    if (isCircuitBreakerConfig) {
+      // WR-555: live fleet-wide circuit-breaker defaults — the same
+      // six-field `{ failureThreshold, cooldownMs, tripMode,
+      // errorRateWindowSize, errorRateThreshold, errorRateMinSamples }`
+      // shape `server.getCircuitBreakerDefaults()` returns, so the
+      // operator can confirm the live global safety valve at a given
+      // moment without grepping the startup config or waiting for a
+      // `reviseCircuitBreakerDefaults` echo. Same operator-token guard
+      // as the other operator endpoints (404 when no operatorToken —
+      // fail closed); when the breaker itself is unconfigured the
+      // endpoint 404s without leaking anything. The getter is only
+      // mounted once the breaker is configured (startup
+      // `circuitBreaker`) or enabled live (WR-455), so an absent
+      // getter is the unconfigured signal. Read-only, no audit event.
+      // The response carries the six defaults only — no per-endpoint
+      // breaker state rows (those stay on getCircuitStats, a separate
+      // item). A revision (WR-363) or a live enable (WR-455) moves
+      // this read-back immediately.
+      const snapshot = server.getCircuitBreakerDefaults?.();
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "circuit breaker is not configured",
+        });
+        return;
+      }
+      const {
+        failureThreshold,
+        cooldownMs,
+        tripMode,
+        errorRateWindowSize,
+        errorRateThreshold,
+        errorRateMinSamples,
+      } = snapshot;
+      respondJson(res, 200, {
+        failureThreshold,
+        cooldownMs,
+        tripMode,
+        errorRateWindowSize,
+        errorRateThreshold,
+        errorRateMinSamples,
+      });
       return;
     }
     if (isTenantBodyLimitsConfig) {

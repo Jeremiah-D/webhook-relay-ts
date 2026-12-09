@@ -1340,7 +1340,10 @@ reliability primitives that matter for any signed-payload pipeline.
   `circuit_breaker_defaults_revised` with the `previous` / `current`
   six-field sets; `getCircuitBreakerDefaults()` reports the live
   defaults (only set when the breaker was configured at construction,
-  or after a live enable). WR-455 lets the same call enable the breaker
+  or after a live enable). The live defaults are readable without
+  a revision via the operator route `GET /circuit-breaker-config`
+  (WR-555), which answers the six fields — no per-endpoint breaker
+  state rows — and 404s while the breaker is unconfigured. WR-455 lets the same call enable the breaker
   on a relay that started without one: the patch resolves over the
   built-in defaults (5 / 30000ms / consecutive-failures / 20 / 0.5 / 10),
   the enable is audited with `previous: null`, and the getter is mounted

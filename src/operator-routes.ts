@@ -737,6 +737,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON tenant rate limit config (three knobs).",
   },
   {
+    path: "/circuit-breaker-config",
+    pattern: exact("/circuit-breaker-config"),
+    methods: ["GET"],
+    summary: "Live circuit breaker config",
+    description:
+      "WR-555: the live fleet-wide circuit-breaker defaults (the six fields — failureThreshold, cooldownMs, tripMode, errorRateWindowSize, errorRateThreshold, errorRateMinSamples — same source as server.getCircuitBreakerDefaults()); 404 when the circuit breaker is not configured; read-only, no audit event; no per-endpoint breaker state rows.",
+    okDescription: "JSON circuit breaker config (six fields).",
+  },
+  {
     path: "/tenant-body-limits-config",
     pattern: exact("/tenant-body-limits-config"),
     methods: ["GET"],
