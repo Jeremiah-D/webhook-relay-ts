@@ -11562,6 +11562,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/hedge-delay-config" ||
     // WR-551: live per-tenant inbound rate limit (the single knob).
     pathname === "/inbound-tenant-rate-limit-config" ||
+    // WR-552: live per-tenant inbound body budgets (the full record).
+    pathname === "/tenant-body-limits-config" ||
     // WR-541: live completion-callback config (the eleven-field snapshot).
     pathname === "/completion-callback-config" ||
     // WR-542: live dead-letter retention snapshot (TTL + sweep interval).
@@ -15183,6 +15185,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-551: live per-tenant inbound rate limit.
     const isInboundTenantRateLimitConfig =
       pathname === "/inbound-tenant-rate-limit-config";
+    // WR-552: live per-tenant inbound body budgets.
+    const isTenantBodyLimitsConfig =
+      pathname === "/tenant-body-limits-config";
     // WR-541: live completion-callback config.
     const isCompletionCallbackConfig = pathname === "/completion-callback-config";
     // WR-542: live dead-letter retention snapshot.
@@ -16084,6 +16089,34 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { perTenantPerSecond });
+      return;
+    }
+    if (isTenantBodyLimitsConfig) {
+      // WR-552: live per-tenant inbound body budgets — the same
+      // full-record `Record<string, number>` shape
+      // `server.getTenantBodyLimits()` returns, so the operator
+      // can confirm the live per-tenant budgets at a given
+      // moment without grepping the startup config or waiting for a
+      // `reviseTenantBodyLimits` echo. Same operator-token guard
+      // as the other operator endpoints (404 when no operatorToken —
+      // fail closed); when per-tenant body limits themselves are
+      // unconfigured the endpoint 404s without leaking anything. The
+      // getter is only mounted once the budgets are configured
+      // (startup `tenantBodyLimits`), so an absent getter is the
+      // unconfigured signal. Read-only, no audit event. The response
+      // carries the full record only — tenant ids and their byte
+      // budgets, no per-request body bytes (those are never
+      // retained anywhere). A revision (WR-361) moves this read-back
+      // immediately; revising a tenant to `null` drops it from the
+      // record, and the read-back follows the deletion.
+      const tenantBodyLimits = server.getTenantBodyLimits?.();
+      if (tenantBodyLimits === undefined) {
+        respondJson(res, 404, {
+          error: "per-tenant body limits are not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, tenantBodyLimits);
       return;
     }
     if (isCompletionCallbackConfig) {

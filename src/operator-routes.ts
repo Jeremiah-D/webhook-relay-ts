@@ -728,6 +728,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON inbound tenant rate limit config (one numeric knob).",
   },
   {
+    path: "/tenant-body-limits-config",
+    pattern: exact("/tenant-body-limits-config"),
+    methods: ["GET"],
+    summary: "Live tenant body limits config",
+    description:
+      "WR-552: the live per-tenant inbound body budgets (the full record — tenant id → max body bytes — same source as server.getTenantBodyLimits()); 404 when per-tenant body limits are not configured; read-only, no audit event; no per-request body byte rows.",
+    okDescription: "JSON tenant body limits config (full record).",
+  },
+  {
     path: "/completion-callback-config",
     pattern: exact("/completion-callback-config"),
     methods: ["GET"],

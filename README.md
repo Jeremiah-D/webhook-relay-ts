@@ -5620,7 +5620,10 @@ const server = createRelayServer({
   untouched; an empty or same-value patch is a silent no-op. A real
   revision is audited as `tenant_body_limits_revised` with `previous` /
   `current` (full-record snapshots); `getTenantBodyLimits()` returns a
-  copy of the live record.
+  copy of the live record. The live record is readable without a
+  revision via the operator route `GET /tenant-body-limits-config`
+  (WR-552), which answers the full record verbatim and 404s while the
+  budgets are unconfigured.
 
 ## Inbound JSON depth limit
 
