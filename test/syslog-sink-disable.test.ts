@@ -463,8 +463,10 @@ describe("syslog sink live disable (WR-510)", () => {
 
       server.enableSyslogSink!(sinkOpts(good.port));
       await waitFor(
-        () => good.frames.some((f) => parsedMsg(f).id === "inflight-1"),
-        "event redelivered to the good collector after re-enable"
+        () =>
+          good.frames.some((f) => parsedMsg(f).id === "inflight-1") &&
+          good.frames.some((f) => parseFrame(f).msgid === "syslog_sink_disabled"),
+        "event and the disable event itself redelivered to the good collector after re-enable"
       );
       assert.equal(
         good.frames.filter((f) => parsedMsg(f).id === "inflight-1").length,
