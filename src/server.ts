@@ -11566,6 +11566,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/tenant-rate-limit-config" ||
     // WR-555: live fleet-wide circuit-breaker defaults (the six fields).
     pathname === "/circuit-breaker-config" ||
+    // WR-559: live fleet-wide half-open probe defaults (the two fields).
+    pathname === "/circuit-breaker-probe-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
     pathname === "/tls-pins-config" ||
     // WR-557: live per-tenant egress residency allowlist.
@@ -15201,6 +15203,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isTenantRateLimitConfig = pathname === "/tenant-rate-limit-config";
     // WR-555: live fleet-wide circuit-breaker defaults.
     const isCircuitBreakerConfig = pathname === "/circuit-breaker-config";
+    // WR-559: live fleet-wide half-open probe defaults.
+    const isCircuitBreakerProbeConfig =
+      pathname === "/circuit-breaker-probe-config";
     // WR-556: live outbound TLS pin whitelist.
     const isTlsPinsConfig = pathname === "/tls-pins-config";
     // WR-557: live per-tenant egress residency allowlist.
@@ -16185,6 +16190,35 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         errorRateThreshold,
         errorRateMinSamples,
       });
+      return;
+    }
+    if (isCircuitBreakerProbeConfig) {
+      // WR-559: live fleet-wide half-open probe defaults — the same
+      // two-field `{ halfOpenMaxInFlight, halfOpenRetryMs }` shape
+      // `server.getCircuitBreakerProbeDefaults()` returns, so the
+      // operator can confirm the live probe pacing at a given moment
+      // without grepping the startup config or waiting for a
+      // `reviseCircuitProbeDefaults` echo. Same operator-token guard
+      // as the other operator endpoints (404 when no operatorToken —
+      // fail closed); when the breaker itself is unconfigured the
+      // endpoint 404s without leaking anything. The getter is only
+      // mounted once the breaker is configured (startup
+      // `circuitBreaker`) or enabled live (WR-455, mounted from the
+      // same enable path by WR-559), so an absent getter is the
+      // unconfigured signal. Read-only, no audit event. The response
+      // carries the two defaults only — no per-endpoint probe state
+      // rows (those stay on getCircuitProbes, a separate item). A
+      // revision (WR-364) or a live enable (WR-455) moves this
+      // read-back immediately.
+      const snapshot = server.getCircuitBreakerProbeDefaults?.();
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "circuit breaker is not configured",
+        });
+        return;
+      }
+      const { halfOpenMaxInFlight, halfOpenRetryMs } = snapshot;
+      respondJson(res, 200, { halfOpenMaxInFlight, halfOpenRetryMs });
       return;
     }
     if (isTlsPinsConfig) {
@@ -28866,6 +28900,13 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const next = queue.reviseCircuitBreakerDefaults(patch);
       server.getCircuitBreakerDefaults = (): ResolvedCircuitThresholds | undefined =>
         queue.getCircuitBreakerDefaults();
+      // WR-559: the enable also installs the probe defaults (built-in
+      // 1 probe in flight / 1000ms retry, resolved from the same
+      // installed options), so mount the probe getter here too —
+      // otherwise the probe read-back would 404 on a live-enabled
+      // breaker even though the queue already resolves the knobs.
+      server.getCircuitBreakerProbeDefaults = (): ResolvedCircuitProbe | undefined =>
+        queue.getCircuitBreakerProbeDefaults();
       opts.auditLog.append({
         event: "circuit_breaker_defaults_revised",
         previous: null,
@@ -28926,7 +28967,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   };
 
   // WR-364: live fleet-wide half-open probe defaults reads. Only set
-  // when `retry.circuitBreaker` was configured.
+  // when `retry.circuitBreaker` was configured — WR-455/WR-559 mounts
+  // it from the enable path when the breaker is enabled at runtime.
   if (queue.circuitBreakerConfigured()) {
     server.getCircuitBreakerProbeDefaults = (): ResolvedCircuitProbe | undefined =>
       queue.getCircuitBreakerProbeDefaults();

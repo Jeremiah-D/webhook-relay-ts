@@ -746,6 +746,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON circuit breaker config (six fields).",
   },
   {
+    path: "/circuit-breaker-probe-config",
+    pattern: exact("/circuit-breaker-probe-config"),
+    methods: ["GET"],
+    summary: "Live circuit breaker probe config",
+    description:
+      "WR-559: the live fleet-wide half-open probe defaults (the two fields — halfOpenMaxInFlight, halfOpenRetryMs — same source as server.getCircuitBreakerProbeDefaults()); 404 when the circuit breaker is not configured; read-only, no audit event; no per-endpoint probe state rows.",
+    okDescription: "JSON circuit breaker probe config (two fields).",
+  },
+  {
     path: "/tls-pins-config",
     pattern: exact("/tls-pins-config"),
     methods: ["GET"],

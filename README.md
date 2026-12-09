@@ -1363,7 +1363,12 @@ reliability primitives that matter for any signed-payload pipeline.
   revision is a silent no-op) and audits
   `circuit_breaker_probe_defaults_revised` with the `previous` /
   `current` two-field sets; `getCircuitBreakerProbeDefaults()` reports
-  the live defaults (only set when the breaker was configured). A
+  the live defaults (only set when the breaker was configured at
+  construction, or after a live enable). The live defaults are readable
+  without a revision via the operator route
+  `GET /circuit-breaker-probe-config` (WR-559), which answers the two
+  fields — no per-endpoint probe state rows — and 404s while the breaker
+  is unconfigured. A
   revision retunes every already-built tenant breaker in place and
   tenants born later start from the new defaults; per-endpoint probe
   overrides (WR-331) keep winning and are fully unaffected, in-flight
