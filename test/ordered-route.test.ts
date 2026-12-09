@@ -157,7 +157,6 @@ describe("WR-521 GET /ordered operator route", () => {
       stats: OrderedEndpointStats[];
     };
     assert.deepEqual(body.config, server.getOrderedConfig!());
-    assert.deepEqual(body.stats, server.getOrderedStats!());
     assert.deepEqual(body.config, {
       endpoints: { [FORWARD]: { maxHeadOfLineHoldMs: HOLD_MS } },
     });
@@ -166,7 +165,21 @@ describe("WR-521 GET /ordered operator route", () => {
     assert.equal(row.endpoint, FORWARD);
     assert.ok(row.queued >= 1);
     assert.ok(typeof row.headId === "string" && row.headId.length > 0);
-    assert.equal(row.headBlockedCount, server.getOrderedStats!()[0].headBlockedCount);
+    // headBlockedCount is a live cumulative total: every held-follower
+    // dispatch bumps it, so a later getter read may legitimately be
+    // higher than the route's snapshot (CI run 48353321680 rerun read
+    // 0 in the response and 1 a moment later). The route and the getter
+    // must agree exactly on every stable field, and the counter must be
+    // monotone — never exact-equal across two reads.
+    const fresh = server.getOrderedStats!();
+    assert.equal(fresh.length, 1);
+    const { headBlockedCount, ...routeRow } = row;
+    const { headBlockedCount: freshBlocked, ...freshRow } = fresh[0];
+    assert.deepEqual(routeRow, freshRow);
+    assert.ok(
+      freshBlocked >= headBlockedCount,
+      `headBlockedCount went backwards: fresh ${freshBlocked} < route ${headBlockedCount}`
+    );
     // The config snapshot carries bounds only — no signing material,
     // no relay signing key, no secret wording anywhere in the body.
     assert.ok(!res.text.includes(relaySecret), "response carries no relay signing key");
@@ -262,9 +275,12 @@ describe("WR-521 GET /ordered operator route", () => {
       };
       assert.equal(body.stats.length, 1);
       assert.ok(body.stats[0].headBlockedCount > 0);
-      assert.equal(
-        body.stats[0].headBlockedCount,
-        failing.server.getOrderedStats!()[0].headBlockedCount
+      // Same live-counter rule as the round-trip test above: a fresh
+      // read may be higher than the route's snapshot, never lower.
+      assert.ok(
+        failing.server.getOrderedStats!()[0].headBlockedCount >=
+          body.stats[0].headBlockedCount,
+        "headBlockedCount went backwards across two reads"
       );
     } finally {
       failing.releaseHead();
