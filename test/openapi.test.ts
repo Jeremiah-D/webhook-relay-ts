@@ -74,6 +74,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/batch-config", ["GET"]],
   ["/latency-config", ["GET"]],
   ["/completion-callback-config", ["GET"]],
+  ["/dead-letter-retention", ["GET"]],
   ["/failover", ["GET"]],
   ["/proxy-health", ["GET"]],
   ["/phase-timeouts", ["GET"]],

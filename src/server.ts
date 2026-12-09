@@ -10420,7 +10420,10 @@ export interface RelayServer extends Server {
    * global number or a per-endpoint record — and the sweep interval).
    * Set only when `deadLetterRetention` was configured — WR-449
    * mounts it from the enable path when the feature is enabled at
-   * runtime.
+   * runtime. WR-542: the operator read-back
+   * `GET /dead-letter-retention` returns this same snapshot verbatim.
+   * Read-only; the snapshot carries the TTL and interval only, never
+   * per-entry dead-letter rows.
    */
   getDeadLetterRetention?: () => DeadLetterRetentionSnapshot;
   /**
@@ -11531,6 +11534,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/latency-config" ||
     // WR-541: live completion-callback config (the eleven-field snapshot).
     pathname === "/completion-callback-config" ||
+    // WR-542: live dead-letter retention snapshot (TTL + sweep interval).
+    pathname === "/dead-letter-retention" ||
     pathname === "/quorum" ||
     pathname === "/quorum/stats" ||
     // WR-508: live inbound GeoIP policy snapshot.
@@ -15131,6 +15136,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isLatencyConfig = pathname === "/latency-config";
     // WR-541: live completion-callback config.
     const isCompletionCallbackConfig = pathname === "/completion-callback-config";
+    // WR-542: live dead-letter retention snapshot.
+    const isDeadLetterRetention = pathname === "/dead-letter-retention";
     const isQuorum = pathname === "/quorum";
     const isQuorumStats = pathname === "/quorum/stats";
     const isGeoIp = pathname === "/geoip";
@@ -15932,6 +15939,30 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getCompletionCallbackConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "completion callback is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isDeadLetterRetention) {
+      // WR-542: live dead-letter retention snapshot — the same
+      // `{ retentionMs?, sweepIntervalMs }` shape
+      // `server.getDeadLetterRetention()` returns, so the operator can
+      // confirm the live TTL and sweep interval at a given moment
+      // without grepping the startup config or waiting for a
+      // `setDeadLetterRetention` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed); when dead-letter retention itself is unconfigured the
+      // endpoint 404s without leaking anything. The getter is only
+      // mounted once retention is configured (startup
+      // `deadLetterRetention`, or the WR-449 `setDeadLetterRetention`
+      // enable), so an absent getter is the unconfigured signal.
+      // Read-only, no audit event. The snapshot carries the TTL and
+      // interval only — pure numbers, no per-entry dead-letter rows
+      // (those stay on the dead-letter list, a separate item).
+      const config = server.getDeadLetterRetention?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "dead-letter retention is not configured" });
         return;
       }
       respondJson(res, 200, config);

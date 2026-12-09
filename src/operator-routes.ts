@@ -692,6 +692,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON completion callback config (eleven-field snapshot).",
   },
   {
+    path: "/dead-letter-retention",
+    pattern: exact("/dead-letter-retention"),
+    methods: ["GET"],
+    summary: "Live dead-letter retention config",
+    description:
+      "WR-542: the live dead-letter retention snapshot (retentionMs — a global number or a per-endpoint record — and sweepIntervalMs — same source as server.getDeadLetterRetention()); 404 when dead-letter retention is not configured; read-only, no audit event; no per-entry dead-letter rows.",
+    okDescription: "JSON dead-letter retention config (TTL and sweep interval).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

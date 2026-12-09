@@ -14585,6 +14585,13 @@ as `dead_letter_retention_revised` with `previous: null`, the getter is
 mounted, and the WR-397 purge-callback gate opens. A restart returns to
 unconfigured — the enable is live-only.
 
+WR-542: the live config is readable at any time via the operator route
+`GET /dead-letter-retention` — the same snapshot
+`server.getDeadLetterRetention()` returns (`retentionMs` as a global
+number or a per-endpoint record, `sweepIntervalMs`); 404 when dead-letter
+retention is not configured. Read-only, no audit event; the response
+carries the TTL and interval only, never per-entry dead-letter rows.
+
 WR-397: the purge observer is revisable live via
 `server.reviseDeadLetterPurgedCallback(cb)` (and
 `RetryQueue.reviseDeadLetterPurgedCallback(cb)` for direct queue users) —
