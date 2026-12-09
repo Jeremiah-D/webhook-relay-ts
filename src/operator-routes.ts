@@ -719,6 +719,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON hedge delay config (one numeric knob).",
   },
   {
+    path: "/inbound-tenant-rate-limit-config",
+    pattern: exact("/inbound-tenant-rate-limit-config"),
+    methods: ["GET"],
+    summary: "Live inbound tenant rate limit config",
+    description:
+      "WR-551: the live per-tenant inbound rate limit (the single knob — perTenantPerSecond — same source as server.getInboundTenantRateLimit()); 404 when inbound tenant rate limiting is not configured; read-only, no audit event; no per-tenant bucket balances.",
+    okDescription: "JSON inbound tenant rate limit config (one numeric knob).",
+  },
+  {
     path: "/completion-callback-config",
     pattern: exact("/completion-callback-config"),
     methods: ["GET"],

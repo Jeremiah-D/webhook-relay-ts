@@ -1093,7 +1093,11 @@ reliability primitives that matter for any signed-payload pipeline.
   until the first denial). Live revision (WR-332): the shared per-tenant
   budget is revisable without a restart via the in-process server
   methods `reviseInboundTenantRateLimit(perSecond)` (or `undefined` to
-  disable limiting) and `getInboundTenantRateLimit()`. Tightening clamps
+  disable limiting) and `getInboundTenantRateLimit()`. The live budget
+  is readable without a revision via the operator route
+  `GET /inbound-tenant-rate-limit-config` (WR-551), which answers
+  `{ perTenantPerSecond }` and 404s while the limit is unconfigured or
+  disabled. Tightening clamps
   every live bucket's balance to the new cap at once; widening never
   tops a bucket up. An illegal value throws `RangeError` and the live
   value is untouched; revising to the live value is a silent no-op. A

@@ -11560,6 +11560,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/max-followers-config" ||
     // WR-550: live hedge delay (the single knob).
     pathname === "/hedge-delay-config" ||
+    // WR-551: live per-tenant inbound rate limit (the single knob).
+    pathname === "/inbound-tenant-rate-limit-config" ||
     // WR-541: live completion-callback config (the eleven-field snapshot).
     pathname === "/completion-callback-config" ||
     // WR-542: live dead-letter retention snapshot (TTL + sweep interval).
@@ -15178,6 +15180,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isMaxFollowersConfig = pathname === "/max-followers-config";
     // WR-550: live hedge delay.
     const isHedgeDelayConfig = pathname === "/hedge-delay-config";
+    // WR-551: live per-tenant inbound rate limit.
+    const isInboundTenantRateLimitConfig =
+      pathname === "/inbound-tenant-rate-limit-config";
     // WR-541: live completion-callback config.
     const isCompletionCallbackConfig = pathname === "/completion-callback-config";
     // WR-542: live dead-letter retention snapshot.
@@ -16051,6 +16056,34 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { hedgeDelayMs });
+      return;
+    }
+    if (isInboundTenantRateLimitConfig) {
+      // WR-551: live per-tenant inbound rate limit — the same
+      // single-knob `{ perTenantPerSecond }` shape
+      // `server.getInboundTenantRateLimit()` returns, so the operator
+      // can confirm the live shared per-tenant budget at a given
+      // moment without grepping the startup config or waiting for a
+      // `reviseInboundTenantRateLimit` echo. Same operator-token guard
+      // as the other operator endpoints (404 when no operatorToken —
+      // fail closed); when inbound tenant rate limiting itself is
+      // unconfigured the endpoint 404s without leaking anything. The
+      // getter is only mounted once the limit is configured (startup
+      // `inboundTenantRateLimit`), so an absent getter is the
+      // unconfigured signal. Read-only, no audit event. The response
+      // carries the one knob only — a plain number, no per-tenant
+      // bucket balances (those stay on GET /health/summary
+      // inboundRateLimit, a separate item). A revision (WR-332) moves
+      // this read-back immediately; revising to `undefined` disables
+      // limiting and the read-back 404s again.
+      const perTenantPerSecond = server.getInboundTenantRateLimit?.();
+      if (perTenantPerSecond === undefined) {
+        respondJson(res, 404, {
+          error: "inbound tenant rate limiting is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, { perTenantPerSecond });
       return;
     }
     if (isCompletionCallbackConfig) {
