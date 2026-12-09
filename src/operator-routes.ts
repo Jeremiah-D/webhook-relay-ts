@@ -431,6 +431,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "`{ fanouts: [...], evicted }`.",
   },
   {
+    path: "/quorum-retention-config",
+    pattern: exact("/quorum-retention-config"),
+    methods: ["GET"],
+    summary: "Live quorum retention config",
+    description:
+      "WR-547: the live quorum fan-out retention knobs (the two tunables { retentionMs, maxFanouts } — same source as server.getQuorumRetention()); 404 when quorum fan-out is not configured; read-only, no audit event; no per-fanout rows.",
+    okDescription: "JSON quorum retention config (two tunables).",
+  },
+  {
     path: "/geoip",
     pattern: exact("/geoip"),
     methods: ["GET"],

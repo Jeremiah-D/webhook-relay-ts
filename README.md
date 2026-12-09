@@ -5174,6 +5174,11 @@ const server = createRelayServer({
   empty patch is a `RangeError`, and a same-value revision is a silent
   no-op. Revising when quorum fan-out was never configured throws
   `Error` — enabling it needs a restart.
+  WR-547: the live config is readable at any time via the operator route
+  `GET /quorum-retention-config` — the same two knobs
+  `server.getQuorumRetention()` returns; 404 when quorum fan-out is not
+  configured. Read-only, no audit event; the response carries the two
+  knobs only, never the per-fanout rows (those stay on `GET /quorum`).
   The six fan-out observers are live-revisable too (WR-396):
   `reviseQuorumCallbacks({ onQuorumDispatched?, onQuorumAcknowledged?,
   onQuorumSatisfied?, onQuorumFailed?, onQuorumTargetDeadLettered?,

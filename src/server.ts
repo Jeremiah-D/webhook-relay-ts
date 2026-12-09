@@ -9851,6 +9851,10 @@ export interface RelayServer extends Server {
   /**
    * WR-350: live quorum retention tuning. Always set; `undefined` when
    * quorum fan-out was never configured.
+   * WR-547: the operator read-back `GET /quorum-retention-config`
+   * returns this same snapshot verbatim. Read-only; the response
+   * carries the two knobs only, never the per-fanout rows (those stay
+   * on `GET /quorum`, a separate item).
    */
   getQuorumRetention?: () => QuorumRetention | undefined;
   /**
@@ -11560,6 +11564,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/fail2ban-config" ||
     // WR-546: live DNS cache knobs (three tunables).
     pathname === "/dns-cache-config" ||
+    // WR-547: live quorum retention knobs (two tunables).
+    pathname === "/quorum-retention-config" ||
     pathname === "/quorum" ||
     pathname === "/quorum/stats" ||
     // WR-508: live inbound GeoIP policy snapshot.
@@ -15170,6 +15176,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isFail2BanConfig = pathname === "/fail2ban-config";
     // WR-546: live DNS cache knobs.
     const isDnsCacheConfig = pathname === "/dns-cache-config";
+    // WR-547: live quorum retention knobs.
+    const isQuorumRetentionConfig = pathname === "/quorum-retention-config";
     const isQuorum = pathname === "/quorum";
     const isQuorumStats = pathname === "/quorum/stats";
     const isGeoIp = pathname === "/geoip";
@@ -16088,6 +16096,29 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getDnsCacheConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "dns cache is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isQuorumRetentionConfig) {
+      // WR-547: live quorum fan-out retention knobs — the same two
+      // tunables `server.getQuorumRetention()` returns, so the
+      // operator can confirm the live retention window and fan-out
+      // cap at a given moment without grepping the startup config
+      // or waiting for a `reviseQuorumRetention` echo. Same
+      // operator-token guard as the other operator endpoints (404
+      // when no operatorToken — fail closed); when quorum fan-out
+      // itself is unconfigured the endpoint 404s without leaking
+      // anything. The getter is always set and returns `undefined`
+      // when quorum was never configured (enabling it needs a
+      // restart, WR-350), so the `undefined` return is the
+      // unconfigured signal. Read-only, no audit event. The response
+      // carries the two knobs only — pure numbers, no per-fanout
+      // rows (those stay on `GET /quorum`, a separate item).
+      const config = server.getQuorumRetention?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "quorum fan-out is not configured" });
         return;
       }
       respondJson(res, 200, config);
