@@ -3441,7 +3441,10 @@ createRelayServer({
   must-restart `Error` (an empty scope would enable a wrapper that
   can never hedge). The enable is audited as `hedge_delay_revised`
   with `previous: null`, the revision chain then works as above, and
-  a restart restores the unconfigured state. Unlike WR-330 (which
+  a restart restores the unconfigured state. Operator read-back
+  (WR-550): `GET /hedge-delay-config` returns `{ hedgeDelayMs }`
+  verbatim (404 when hedging was never configured); read-only, no
+  audit event, and no per-endpoint hedge rows. Unlike WR-330 (which
   revises the outbound rate token bucket), WR-334 (the per-attempt
   timeout cap), and WR-335 (the adaptive backoff cap), this revises
   the tail-latency hedge timer.

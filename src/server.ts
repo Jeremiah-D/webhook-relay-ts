@@ -11558,6 +11558,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/latency-phases-config" ||
     // WR-549: live coalescing follower bound (the single knob).
     pathname === "/max-followers-config" ||
+    // WR-550: live hedge delay (the single knob).
+    pathname === "/hedge-delay-config" ||
     // WR-541: live completion-callback config (the eleven-field snapshot).
     pathname === "/completion-callback-config" ||
     // WR-542: live dead-letter retention snapshot (TTL + sweep interval).
@@ -15174,6 +15176,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isLatencyPhasesConfig = pathname === "/latency-phases-config";
     // WR-549: live coalescing follower bound.
     const isMaxFollowersConfig = pathname === "/max-followers-config";
+    // WR-550: live hedge delay.
+    const isHedgeDelayConfig = pathname === "/hedge-delay-config";
     // WR-541: live completion-callback config.
     const isCompletionCallbackConfig = pathname === "/completion-callback-config";
     // WR-542: live dead-letter retention snapshot.
@@ -16022,6 +16026,31 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { maxFollowers });
+      return;
+    }
+    if (isHedgeDelayConfig) {
+      // WR-550: live hedge delay — the same single-knob
+      // `{ hedgeDelayMs }` shape `server.getHedgeDelayMs()` returns, so
+      // the operator can confirm the live tail-latency hedge timer at a
+      // given moment without grepping the startup config or waiting for
+      // a `reviseHedgeDelayMs` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed); when hedging itself is unconfigured the endpoint
+      // 404s without leaking anything. The getter is always mounted
+      // (server.ts:27621), so an `undefined` read is the unconfigured
+      // signal — unlike the conditionally-mounted getters, there is no
+      // absent-getter case here. Read-only, no audit event. The
+      // response carries the one knob only — a plain number, no
+      // per-endpoint hedge rows (those stay on the
+      // `relay_hedged_total{endpoint}` counter, a separate item). A
+      // revision (WR-336) or a live enable (WR-486) moves this
+      // read-back immediately.
+      const hedgeDelayMs = server.getHedgeDelayMs?.();
+      if (hedgeDelayMs === undefined) {
+        respondJson(res, 404, { error: "hedged requests are not configured" });
+        return;
+      }
+      respondJson(res, 200, { hedgeDelayMs });
       return;
     }
     if (isCompletionCallbackConfig) {

@@ -710,6 +710,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON max followers config (one numeric knob).",
   },
   {
+    path: "/hedge-delay-config",
+    pattern: exact("/hedge-delay-config"),
+    methods: ["GET"],
+    summary: "Live hedge delay config",
+    description:
+      "WR-550: the live hedge delay (the single knob — hedgeDelayMs — same source as server.getHedgeDelayMs()); 404 when hedged requests are not configured; read-only, no audit event; no per-endpoint hedge rows.",
+    okDescription: "JSON hedge delay config (one numeric knob).",
+  },
+  {
     path: "/completion-callback-config",
     pattern: exact("/completion-callback-config"),
     methods: ["GET"],
