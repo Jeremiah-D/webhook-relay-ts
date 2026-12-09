@@ -80,6 +80,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/inbound-tenant-rate-limit-config", ["GET"]],
   ["/tenant-rate-limit-config", ["GET"]],
   ["/circuit-breaker-config", ["GET"]],
+  ["/tls-pins-config", ["GET"]],
   ["/tenant-body-limits-config", ["GET"]],
   ["/endpoint-verifiers-config", ["GET"]],
   ["/completion-callback-config", ["GET"]],

@@ -746,6 +746,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON circuit breaker config (six fields).",
   },
   {
+    path: "/tls-pins-config",
+    pattern: exact("/tls-pins-config"),
+    methods: ["GET"],
+    summary: "Live TLS pin whitelist",
+    description:
+      "WR-556: the live outbound TLS pin whitelist (the full endpoint → pin-list Record<string, string[]> from server.getTlsPins() — SPKI fingerprints, public trust anchors, no key material; 200 with {} when no pins are configured; read-only, no audit event; revisions still go through the programmatic reviseTlsPins).",
+    okDescription: "JSON TLS pin whitelist record.",
+  },
+  {
     path: "/tenant-body-limits-config",
     pattern: exact("/tenant-body-limits-config"),
     methods: ["GET"],

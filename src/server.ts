@@ -11566,6 +11566,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/tenant-rate-limit-config" ||
     // WR-555: live fleet-wide circuit-breaker defaults (the six fields).
     pathname === "/circuit-breaker-config" ||
+    // WR-556: live outbound TLS pin whitelist (the full pin table).
+    pathname === "/tls-pins-config" ||
     // WR-552: live per-tenant inbound body budgets (the full record).
     pathname === "/tenant-body-limits-config" ||
     // WR-553: live per-endpoint verifier rule table (name pairs only).
@@ -15195,6 +15197,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isTenantRateLimitConfig = pathname === "/tenant-rate-limit-config";
     // WR-555: live fleet-wide circuit-breaker defaults.
     const isCircuitBreakerConfig = pathname === "/circuit-breaker-config";
+    // WR-556: live outbound TLS pin whitelist.
+    const isTlsPinsConfig = pathname === "/tls-pins-config";
     // WR-552: live per-tenant inbound body budgets.
     const isTenantBodyLimitsConfig =
       pathname === "/tenant-body-limits-config";
@@ -16173,6 +16177,23 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         errorRateThreshold,
         errorRateMinSamples,
       });
+      return;
+    }
+    if (isTlsPinsConfig) {
+      // WR-556: live outbound TLS pin whitelist — the same
+      // `Record<string, string[]>` `server.getTlsPins()` returns, so the
+      // operator can confirm the live per-endpoint SPKI fingerprints at
+      // a given moment without grepping the startup config or waiting
+      // for a `reviseTlsPins` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed). Unlike the other config-snapshot routes this one never
+      // 404s on unconfigured pins: the getter is always mounted and
+      // returns {} when `tlsPins` was never configured (WR-519
+      // precedent). Pins are public trust anchors, safe to record, and
+      // the getter already returns a defensive copy, so mutating the
+      // response never moves the live map. Read-only, no audit event;
+      // revisions still go through the programmatic reviseTlsPins.
+      respondJson(res, 200, server.getTlsPins?.() ?? {});
       return;
     }
     if (isTenantBodyLimitsConfig) {

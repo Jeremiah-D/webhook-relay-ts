@@ -1537,7 +1537,10 @@ reliability primitives that matter for any signed-payload pipeline.
   had none creates the binding. Only the whitelist changes: the
   pin-validation semantics are unchanged, there is no persistence (a
   restart returns to the construction `tlsPins`), and
-  `server.getTlsPins()` returns a copy of the live whitelist.
+  `server.getTlsPins()` returns a copy of the live whitelist. The live
+  whitelist is readable without a revision via the operator route
+  `GET /tls-pins-config` (WR-556), which answers the full endpoint →
+  pin-list record — `{}` when no pins are live.
 - `src/mtls.ts` — outbound mTLS client certificates: a per-endpoint client
   identity (`tlsClientCerts: { "<exact targetUrl | *.hostname | path-prefix URL>":
   { cert, key, passphrase? } }`, WR-198 target resolution with priority
