@@ -11556,6 +11556,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/latency-config" ||
     // WR-548: live latency phase sample window (the single knob).
     pathname === "/latency-phases-config" ||
+    // WR-549: live coalescing follower bound (the single knob).
+    pathname === "/max-followers-config" ||
     // WR-541: live completion-callback config (the eleven-field snapshot).
     pathname === "/completion-callback-config" ||
     // WR-542: live dead-letter retention snapshot (TTL + sweep interval).
@@ -15170,6 +15172,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isLatencyConfig = pathname === "/latency-config";
     // WR-548: live latency phase sample window.
     const isLatencyPhasesConfig = pathname === "/latency-phases-config";
+    // WR-549: live coalescing follower bound.
+    const isMaxFollowersConfig = pathname === "/max-followers-config";
     // WR-541: live completion-callback config.
     const isCompletionCallbackConfig = pathname === "/completion-callback-config";
     // WR-542: live dead-letter retention snapshot.
@@ -15990,6 +15994,34 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, config);
+      return;
+    }
+    if (isMaxFollowersConfig) {
+      // WR-549: live coalescing follower bound — the same single-knob
+      // `{ maxFollowers }` shape `server.getMaxFollowers()` returns, so
+      // the operator can confirm the live merge fan-in cap at a given
+      // moment without grepping the startup config or waiting for a
+      // `reviseMaxFollowers` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed); when coalescing itself is unconfigured the endpoint
+      // 404s without leaking anything. The getter is only mounted once
+      // coalescing is configured (startup `retry.coalesce`, or the
+      // WR-475 `reviseMaxFollowers` enable), so an absent getter is
+      // the unconfigured signal. Read-only, no audit event. The
+      // response carries the one knob only — a plain number, no
+      // per-key merge rows (those stay on `queue.getCoalesceStats()`,
+      // a separate item). The unbounded construction default is
+      // `Infinity` (coalesce.ts:126); JSON has no Infinity, so on the
+      // wire it reads as `null` (JSON.stringify turns Infinity into
+      // null) — a 200 with null can only mean unbounded here, since
+      // an unconfigured relay 404s. A revision (WR-348) or a live
+      // enable (WR-475) moves this read-back immediately.
+      const maxFollowers = server.getMaxFollowers?.();
+      if (maxFollowers === undefined) {
+        respondJson(res, 404, { error: "request coalescing is not configured" });
+        return;
+      }
+      respondJson(res, 200, { maxFollowers });
       return;
     }
     if (isCompletionCallbackConfig) {

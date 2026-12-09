@@ -12564,7 +12564,10 @@ const queue = new RetryQueue({
   bound is installed, the getter is mounted, and the enable is audited
   as `max_followers_revised` with `previous: null` — deliveries
   already underway are never retroactively merged, and a restart
-  restores the unconfigured state. The one bound is shared by all
+  restores the unconfigured state. Operator read-back (WR-549):
+  `GET /max-followers-config` returns `{ maxFollowers }` verbatim
+  (404 when coalescing was never configured); read-only, no audit
+  event, and no per-key merge rows. The one bound is shared by all
   endpoints and tenants, and by the main path and the shadow mirrors.
   This is the merge fan-in cap; WR-91 is the merging mechanism itself.
 - **Combinations** — coalescing wraps the fully composed sender, so the

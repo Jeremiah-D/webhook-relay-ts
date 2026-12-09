@@ -701,6 +701,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON latency phases config (one numeric knob).",
   },
   {
+    path: "/max-followers-config",
+    pattern: exact("/max-followers-config"),
+    methods: ["GET"],
+    summary: "Live max followers config",
+    description:
+      "WR-549: the live coalescing follower bound (the single knob — maxFollowers — same source as server.getMaxFollowers()); 404 when request coalescing is not configured; read-only, no audit event; no per-key merge rows.",
+    okDescription: "JSON max followers config (one numeric knob).",
+  },
+  {
     path: "/completion-callback-config",
     pattern: exact("/completion-callback-config"),
     methods: ["GET"],
