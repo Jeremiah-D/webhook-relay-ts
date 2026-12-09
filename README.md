@@ -4351,7 +4351,11 @@ const queue = new RetryQueue({
   in-process server methods `reviseTenantRateLimit(patch)`,
   `reviseTenantRateLimitEndpoint(endpoint, patch)`,
   `removeTenantRateLimitEndpoint(endpoint)`, and the
-  `getTenantRateLimit()` snapshot. A patch is partial (omitted fields
+  `getTenantRateLimit()` snapshot. The live knobs are readable without
+  a revision via the operator route `GET /tenant-rate-limit-config`
+  (WR-554), which answers `{ burst, refillPerSecond, mode }` — no
+  per-endpoint override rows — and 404s while the limit is
+  unconfigured. A patch is partial (omitted fields
   keep their live values) and validated before it is applied — an
   illegal value or an empty patch throws `RangeError` and the live
   values are untouched; revising to the live values is a silent no-op.

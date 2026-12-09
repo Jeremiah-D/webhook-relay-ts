@@ -11562,6 +11562,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/hedge-delay-config" ||
     // WR-551: live per-tenant inbound rate limit (the single knob).
     pathname === "/inbound-tenant-rate-limit-config" ||
+    // WR-554: live per-tenant outbound rate limit (the three knobs).
+    pathname === "/tenant-rate-limit-config" ||
     // WR-552: live per-tenant inbound body budgets (the full record).
     pathname === "/tenant-body-limits-config" ||
     // WR-553: live per-endpoint verifier rule table (name pairs only).
@@ -15187,6 +15189,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-551: live per-tenant inbound rate limit.
     const isInboundTenantRateLimitConfig =
       pathname === "/inbound-tenant-rate-limit-config";
+    // WR-554: live per-tenant outbound rate limit.
+    const isTenantRateLimitConfig = pathname === "/tenant-rate-limit-config";
     // WR-552: live per-tenant inbound body budgets.
     const isTenantBodyLimitsConfig =
       pathname === "/tenant-body-limits-config";
@@ -16094,6 +16098,34 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { perTenantPerSecond });
+      return;
+    }
+    if (isTenantRateLimitConfig) {
+      // WR-554: live per-tenant outbound rate limit — the same
+      // three-knob `{ burst, refillPerSecond, mode }` shape
+      // `server.getTenantRateLimit()` returns, so the operator
+      // can confirm the live tenant-level defaults at a given
+      // moment without grepping the startup config or waiting for a
+      // `reviseTenantRateLimit` echo. Same operator-token guard
+      // as the other operator endpoints (404 when no operatorToken —
+      // fail closed); when tenant rate limiting itself is
+      // unconfigured the endpoint 404s without leaking anything. The
+      // getter is only mounted once the limit is configured (startup
+      // `tenantRateLimit`) or enabled live (WR-463), so an absent
+      // getter is the unconfigured signal. Read-only, no audit event.
+      // The response carries the three knobs only — no per-endpoint
+      // override rows (those stay on reviseTenantRateLimitEndpoint, a
+      // separate item). A revision (WR-329) or a live enable (WR-463)
+      // moves this read-back immediately.
+      const snapshot = server.getTenantRateLimit?.();
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "tenant rate limit is not configured",
+        });
+        return;
+      }
+      const { burst, refillPerSecond, mode } = snapshot;
+      respondJson(res, 200, { burst, refillPerSecond, mode });
       return;
     }
     if (isTenantBodyLimitsConfig) {

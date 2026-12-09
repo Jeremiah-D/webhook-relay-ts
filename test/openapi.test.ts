@@ -78,6 +78,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/max-followers-config", ["GET"]],
   ["/hedge-delay-config", ["GET"]],
   ["/inbound-tenant-rate-limit-config", ["GET"]],
+  ["/tenant-rate-limit-config", ["GET"]],
   ["/tenant-body-limits-config", ["GET"]],
   ["/endpoint-verifiers-config", ["GET"]],
   ["/completion-callback-config", ["GET"]],

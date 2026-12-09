@@ -728,6 +728,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON inbound tenant rate limit config (one numeric knob).",
   },
   {
+    path: "/tenant-rate-limit-config",
+    pattern: exact("/tenant-rate-limit-config"),
+    methods: ["GET"],
+    summary: "Live tenant rate limit config",
+    description:
+      "WR-554: the live per-tenant outbound rate limit (the three knobs — burst, refillPerSecond, mode — same source as server.getTenantRateLimit()); 404 when tenant rate limiting is not configured; read-only, no audit event; no per-endpoint override rows.",
+    okDescription: "JSON tenant rate limit config (three knobs).",
+  },
+  {
     path: "/tenant-body-limits-config",
     pattern: exact("/tenant-body-limits-config"),
     methods: ["GET"],
