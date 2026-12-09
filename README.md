@@ -13063,6 +13063,10 @@ const server = createRelayServer({
   successfully once the operator relaxes the tenant's list — via
   `server.reviseEgressResidency(tenant, [...])` (WR-376, or `null` to
   clear the tenant back to unlimited), or a config change plus restart.
+  The live list for a tenant is readable without a revision via the
+  operator route `GET /egress-residency-config?tenant=<tenant>` (WR-557),
+  which answers `{ tenant, countries }` — 404 when the gate is not
+  configured or the tenant is unlimited.
   The gate-level `sender.egressResidencyGate.reviseAllowedCountries(...)`
   performs the same revision silently and stays usable by library users;
   operators should use the server method so the change is audited.

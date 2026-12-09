@@ -755,6 +755,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON TLS pin whitelist record.",
   },
   {
+    path: "/egress-residency-config",
+    pattern: exact("/egress-residency-config"),
+    methods: ["GET"],
+    summary: "Live per-tenant egress residency allowlist",
+    description:
+      "WR-557: the live egress data-residency allowlist for one tenant (the string[] server.getEgressResidency(tenant) returns); 400 when the tenant query parameter is missing, 404 when the gate is not configured or the tenant is unlimited; read-only, no audit event; revisions still go through the programmatic reviseEgressResidency.",
+    okDescription: "JSON per-tenant egress residency allowlist.",
+    queryParams: [
+      {
+        name: "tenant",
+        type: "string",
+        description: "Tenant whose egress residency allowlist to read.",
+      },
+    ],
+  },
+  {
     path: "/tenant-body-limits-config",
     pattern: exact("/tenant-body-limits-config"),
     methods: ["GET"],

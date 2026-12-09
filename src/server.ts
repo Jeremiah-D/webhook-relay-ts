@@ -11568,6 +11568,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/circuit-breaker-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
     pathname === "/tls-pins-config" ||
+    // WR-557: live per-tenant egress residency allowlist.
+    pathname === "/egress-residency-config" ||
     // WR-552: live per-tenant inbound body budgets (the full record).
     pathname === "/tenant-body-limits-config" ||
     // WR-553: live per-endpoint verifier rule table (name pairs only).
@@ -15199,6 +15201,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isCircuitBreakerConfig = pathname === "/circuit-breaker-config";
     // WR-556: live outbound TLS pin whitelist.
     const isTlsPinsConfig = pathname === "/tls-pins-config";
+    // WR-557: live per-tenant egress residency allowlist.
+    const isEgressResidencyConfig = pathname === "/egress-residency-config";
     // WR-552: live per-tenant inbound body budgets.
     const isTenantBodyLimitsConfig =
       pathname === "/tenant-body-limits-config";
@@ -16194,6 +16198,43 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // response never moves the live map. Read-only, no audit event;
       // revisions still go through the programmatic reviseTlsPins.
       respondJson(res, 200, server.getTlsPins?.() ?? {});
+      return;
+    }
+    if (isEgressResidencyConfig) {
+      // WR-557: live per-tenant egress data-residency allowlist — the
+      // same string[] `server.getEgressResidency(tenant)` returns, so
+      // the operator can confirm the live country list a WR-376
+      // revision just installed without waiting for a
+      // `reviseEgressResidency` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed); a missing `tenant` query parameter 400s, and a tenant
+      // without a residency entry (unlimited) — or a relay whose gate
+      // was never configured — 404s without leaking anything. The
+      // getter is always mounted and returns `undefined` for both
+      // cases, so an absent list is the unconfigured/unlimited
+      // signal; the 404 text is the bare phrase from the
+      // reviseEgressResidency must-restart Error (WR-541 precedent).
+      // The response carries the tenant echo plus the live list only
+      // — no per-tenant delivery rows (those stay on the delivery
+      // path). A revision (WR-376) or a clear (`null`) moves this
+      // read-back immediately. Read-only, no audit event.
+      const params = new URL(
+        req.url ?? "/egress-residency-config",
+        "http://internal"
+      ).searchParams;
+      const tenant = params.get("tenant");
+      if (tenant === null || tenant.length === 0) {
+        respondJson(res, 400, { error: "tenant query parameter is required" });
+        return;
+      }
+      const countries = server.getEgressResidency?.(tenant);
+      if (countries === undefined) {
+        respondJson(res, 404, {
+          error: "egress residency gate is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, { tenant, countries });
       return;
     }
     if (isTenantBodyLimitsConfig) {
