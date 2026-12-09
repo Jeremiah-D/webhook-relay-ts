@@ -6855,7 +6855,11 @@ export interface RelayServer extends Server {
    * `refillRps` / `burst` pair shared by all endpoints. Only set
    * when `outboundRateLimit` was configured — or once it has been
    * enabled live via `reviseOutboundRateLimit` (WR-462); `undefined`
-   * otherwise.
+   * otherwise. WR-543: the operator read-back
+   * `GET /outbound-rate-limit-config` returns this same pair verbatim.
+   * Read-only; the response carries the two knobs only, never
+   * per-endpoint bucket balances (those stay on
+   * `getOutboundRateLimitStats()`, a separate item).
    */
   getOutboundRateLimit?: () => { refillRps: number; burst: number } | undefined;
   /**
@@ -11536,6 +11540,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/completion-callback-config" ||
     // WR-542: live dead-letter retention snapshot (TTL + sweep interval).
     pathname === "/dead-letter-retention" ||
+    // WR-543: live outbound rate-limit knobs (refillRps + burst).
+    pathname === "/outbound-rate-limit-config" ||
     pathname === "/quorum" ||
     pathname === "/quorum/stats" ||
     // WR-508: live inbound GeoIP policy snapshot.
@@ -15138,6 +15144,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isCompletionCallbackConfig = pathname === "/completion-callback-config";
     // WR-542: live dead-letter retention snapshot.
     const isDeadLetterRetention = pathname === "/dead-letter-retention";
+    // WR-543: live outbound rate-limit knobs.
+    const isOutboundRateLimitConfig = pathname === "/outbound-rate-limit-config";
     const isQuorum = pathname === "/quorum";
     const isQuorumStats = pathname === "/quorum/stats";
     const isGeoIp = pathname === "/geoip";
@@ -15963,6 +15971,30 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const config = server.getDeadLetterRetention?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "dead-letter retention is not configured" });
+        return;
+      }
+      respondJson(res, 200, config);
+      return;
+    }
+    if (isOutboundRateLimitConfig) {
+      // WR-543: live per-endpoint outbound rate-limit knobs — the same
+      // `{ refillRps, burst }` pair `server.getOutboundRateLimit()`
+      // returns, so the operator can confirm the live refill rate and
+      // burst at a given moment without grepping the startup config or
+      // waiting for a `reviseOutboundRateLimit` echo. Same
+      // operator-token guard as the other operator endpoints (404 when
+      // no operatorToken — fail closed); when the outbound rate limit
+      // itself is unconfigured the endpoint 404s without leaking
+      // anything. The getter is only mounted once the limit is
+      // configured (startup `retry.outboundRateLimit`, or the WR-462
+      // `reviseOutboundRateLimit` enable), so an absent getter is the
+      // unconfigured signal. Read-only, no audit event. The response
+      // carries the two knobs only — pure numbers, no per-endpoint
+      // bucket balances (those stay on `getOutboundRateLimitStats()`,
+      // a separate item).
+      const config = server.getOutboundRateLimit?.();
+      if (config === undefined) {
+        respondJson(res, 404, { error: "outbound rate limit is not configured" });
         return;
       }
       respondJson(res, 200, config);

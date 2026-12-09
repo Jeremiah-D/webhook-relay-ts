@@ -701,6 +701,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON dead-letter retention config (TTL and sweep interval).",
   },
   {
+    path: "/outbound-rate-limit-config",
+    pattern: exact("/outbound-rate-limit-config"),
+    methods: ["GET"],
+    summary: "Live outbound rate limit config",
+    description:
+      "WR-543: the live per-endpoint outbound rate-limit knobs (the { refillRps, burst } pair shared by all endpoints — same source as server.getOutboundRateLimit()); 404 when the outbound rate limit is not configured; read-only, no audit event; no per-endpoint bucket balances.",
+    okDescription: "JSON outbound rate limit config (refill rate and burst).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

@@ -4444,6 +4444,12 @@ const queue = new RetryQueue({
   outbound rate, and WR-330 revises this *endpoint-shared* outbound
   rate — three different gates.
 
+WR-543: the live config is readable at any time via the operator route
+`GET /outbound-rate-limit-config` — the same `{ refillRps, burst }`
+pair `server.getOutboundRateLimit()` returns; 404 when the outbound
+rate limit is not configured. Read-only, no audit event; the response
+carries the two knobs only, never per-endpoint bucket balances.
+
 ## Delivery receipts
 
 Metrics and the audit log answer "how is the relay doing"; a delivery
