@@ -780,6 +780,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/endpoint-retry-budget-config",
+    pattern: exact("/endpoint-retry-budget-config"),
+    methods: ["GET"],
+    summary: "Live endpoint retry budget config",
+    description:
+      "WR-562: the live per-endpoint retry-budget snapshot (the EndpointRetryBudgetSnapshot server.getEndpointRetryBudget(endpoint) returns — endpoint, retriesPerMinute, overridden); 400 when the endpoint query parameter is missing, an endpoint without an override reads back the global rate with overridden false; 404 when the retry budget is not configured; read-only, no audit event; revisions still go through the programmatic reviseEndpointRetryBudget.",
+    okDescription: "JSON endpoint retry budget snapshot (three fields).",
+    queryParams: [
+      {
+        name: "endpoint",
+        type: "string",
+        description: "Target URL of the endpoint whose retry budget to read.",
+      },
+    ],
+  },
+  {
     path: "/tls-pins-config",
     pattern: exact("/tls-pins-config"),
     methods: ["GET"],

@@ -11572,6 +11572,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/outbound-signing-config" ||
     // WR-561: live per-tenant retry-budget snapshot (the five fields).
     pathname === "/tenant-retry-budget-config" ||
+    // WR-562: live per-endpoint retry-budget snapshot (the three fields).
+    pathname === "/endpoint-retry-budget-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
     pathname === "/tls-pins-config" ||
     // WR-557: live per-tenant egress residency allowlist.
@@ -15215,6 +15217,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-561: live per-tenant retry-budget snapshot.
     const isTenantRetryBudgetConfig =
       pathname === "/tenant-retry-budget-config";
+    // WR-562: live per-endpoint retry-budget snapshot.
+    const isEndpointRetryBudgetConfig =
+      pathname === "/endpoint-retry-budget-config";
     // WR-556: live outbound TLS pin whitelist.
     const isTlsPinsConfig = pathname === "/tls-pins-config";
     // WR-557: live per-tenant egress residency allowlist.
@@ -16303,6 +16308,48 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       if (snapshot === undefined) {
         respondJson(res, 404, {
           error: "tenant retry budget is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, snapshot);
+      return;
+    }
+    if (isEndpointRetryBudgetConfig) {
+      // WR-562: live per-endpoint retry-budget snapshot — the same
+      // `EndpointRetryBudgetSnapshot`
+      // `server.getEndpointRetryBudget(endpoint)` returns, so the
+      // operator can confirm the live effective rate for one endpoint
+      // at a given moment without grepping the startup config or
+      // waiting for a `reviseEndpointRetryBudget` echo. Same
+      // operator-token guard as the other operator endpoints (404
+      // when no operatorToken — fail closed); a missing or empty
+      // `endpoint` query parameter 400s (the WR-558 shape — the
+      // getter needs a target URL to look up), and an endpoint
+      // without an override reads back the global rate with
+      // `overridden: false` — only a relay whose retry budget was
+      // never configured 404s, without leaking anything. The getter
+      // is only mounted once the budget is configured (startup
+      // `retryBudget`), so an absent getter is the unconfigured
+      // signal; the 404 text is the bare phrase from the
+      // reviseEndpointRetryBudget "must restart" Error (WR-541
+      // precedent — revise has no live enable path, unlike the
+      // WR-454 tenant budget). The response is the snapshot verbatim.
+      // Read-only, no audit event. A revision (WR-327) or a removal
+      // moves this read-back immediately; no per-endpoint delivery
+      // rows are reported here.
+      const params = new URL(
+        req.url ?? "/endpoint-retry-budget-config",
+        "http://internal"
+      ).searchParams;
+      const endpoint = params.get("endpoint");
+      if (endpoint === null || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint query parameter is required" });
+        return;
+      }
+      const snapshot = server.getEndpointRetryBudget?.(endpoint);
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "retry budget is not configured",
         });
         return;
       }

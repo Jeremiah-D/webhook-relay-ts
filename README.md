@@ -391,7 +391,11 @@ reliability primitives that matter for any signed-payload pipeline.
   `endpoint_retry_budget_revised` with `endpoint` / `previous` (the
   first one is `undefined` — the endpoint had no override) / `current`,
   removals audit `endpoint_retry_budget_removed` with `endpoint` /
-  `previous`. Tightening clamps at once, widening never tops a bucket
+  `previous`. The live snapshot is readable without a revision via the
+  operator route `GET /endpoint-retry-budget-config?endpoint=<targetUrl>`
+  (WR-562), which answers the same three fields — an endpoint without an
+  override reads back the global rate with `overridden: false` — and 404s
+  while the budget is unconfigured. Tightening clamps at once, widening never tops a bucket
   up; parked retries re-arm at the new refill horizon; an endpoint park
   never consumes a tenant or global token. The three dimensions stay
   distinct: WR-314 moves the global bucket, WR-326 moves the default
