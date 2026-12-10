@@ -1404,7 +1404,11 @@ reliability primitives that matter for any signed-payload pipeline.
   values and audits `circuit_probe_revised` with `endpoint`,
   `previous` (the constructor defaults on a first set) and `current`;
   `getEndpointCircuitProbe(endpoint, tenant?)` reports the live probe
-  knobs plus whether the endpoint carries a probe override,
+  knobs plus whether the endpoint carries a probe override — the live
+  knobs are readable without a revision via the operator route
+  `GET /endpoint-circuit-probe-config?endpoint=...` (WR-568), which
+  answers the two probe fields plus `overridden` — no per-endpoint
+  probe live state rows — and 404s while the breaker is unconfigured;
   `getCircuitProbes(tenant?)` lists every endpoint the tenant's
   breaker knows about, and `removeEndpointCircuitProbe(endpoint,
   tenant?)` drops only the probe override (audited as
