@@ -11568,6 +11568,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/circuit-breaker-config" ||
     // WR-559: live fleet-wide half-open probe defaults (the two fields).
     pathname === "/circuit-breaker-probe-config" ||
+    // WR-570: live per-endpoint bulkhead snapshot (options + overridden).
+    pathname === "/endpoint-bulkhead-config" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-568: live per-endpoint half-open probe knobs (probe + overridden).
@@ -15245,6 +15247,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       pathname === "/endpoint-retry-policy-config";
     // WR-566: live per-endpoint delivery-quota snapshot.
     const isEndpointQuotaConfig = pathname === "/endpoint-quota-config";
+    // WR-570: live per-endpoint bulkhead snapshot.
+    const isEndpointBulkheadConfig =
+      pathname === "/endpoint-bulkhead-config";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -16535,6 +16540,55 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       if (snapshot === undefined) {
         respondJson(res, 404, {
           error: "endpoint quotas are not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, snapshot);
+      return;
+    }
+    if (isEndpointBulkheadConfig) {
+      // WR-570: live per-endpoint bulkhead snapshot — the same
+      // `{ options, overridden }`
+      // `server.getEndpointBulkhead(endpoint, tenant?)` returns, so the
+      // operator can confirm the live isolation slot/queue/timeout
+      // limits for one endpoint at a given moment without grepping the
+      // startup config or waiting for a `reviseEndpointBulkhead` echo.
+      // Same operator-token guard as the other operator endpoints (404
+      // when no operatorToken — fail closed); a missing or empty
+      // `endpoint` query parameter 400s (the WR-558 shape — the getter
+      // needs a target URL to look up), and an endpoint without an
+      // override reads back the constructor defaults with `overridden:
+      // false` — only a relay whose bulkhead was never configured 404s,
+      // without leaking anything. The optional `tenant` query parameter
+      // scopes the read to that tenant's bulkhead instance (omitted
+      // reads the default tenant, along the getter signature). The
+      // getter is only mounted once the bulkhead is configured (startup
+      // `retry.bulkhead`), so an absent getter is the unconfigured
+      // signal; the 404 text is the bare phrase from the
+      // reviseEndpointBulkhead "must restart" Error (WR-541 precedent —
+      // revise has no live enable path). The response is the snapshot
+      // verbatim — the three option fields plus the override flag —
+      // and carries no per-endpoint bulkhead occupancy rows (in-flight /
+      // queued depth stay on `getBulkheadStats()`). Read-only, no audit
+      // event. A revision (WR-325) or a removal moves this read-back
+      // immediately.
+      const params = new URL(
+        req.url ?? "/endpoint-bulkhead-config",
+        "http://internal"
+      ).searchParams;
+      const endpoint = params.get("endpoint");
+      if (endpoint === null || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint query parameter is required" });
+        return;
+      }
+      const tenantParam = params.get("tenant");
+      const snapshot = server.getEndpointBulkhead?.(
+        endpoint,
+        tenantParam === null || tenantParam.length === 0 ? undefined : tenantParam
+      );
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "bulkhead is not configured",
         });
         return;
       }

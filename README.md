@@ -4260,6 +4260,13 @@ const queue = new RetryQueue({
   per-tenant: the default tenant and each named tenant hold
   independent bulkheads. The urgent lane bypasses the bulkhead, so a
   revision never changes urgent rates.
+- **Read-back** — the operator route `GET /endpoint-bulkhead-config`
+  (WR-570) answers the live snapshot verbatim (`options`
+  `maxConcurrent` / `maxQueue` / `queueTimeoutMs`, `overridden`), 400
+  without an `endpoint` query parameter and 404 only when the bulkhead
+  was never configured (an endpoint without an override reads back the
+  constructor defaults); the optional `tenant` query parameter scopes
+  the read to that tenant's bulkhead instance.
 - **Observability** — `getBulkheadStats()` reports one row per
   (tenant, endpoint) seen (cap, queue bound, in-flight, queued depth,
   waits, rejections); `getBulkheadRejections()` returns the audited
