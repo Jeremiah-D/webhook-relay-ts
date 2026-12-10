@@ -2851,6 +2851,12 @@ server.removeEndpointConcurrency("https://payments/hook");    // drop the overri
   reports the queue default, so the getter is always defined. All
   three methods are `tenant`-scoped (omitted means the default
   tenant).
+- **Read-back** — the operator route `GET /endpoint-concurrency-config`
+  (WR-569) answers the live snapshot verbatim (`configuredLimit`,
+  `effectiveLimit`, `inFlight`, `queued`), 400 without an `endpoint`
+  query parameter and never 404 (an endpoint without an override
+  reads back the queue default); the optional `tenant` query
+  parameter scopes the read to that tenant's limiter.
 
 ### Live revision of endpoint delivery quotas (WR-322)
 

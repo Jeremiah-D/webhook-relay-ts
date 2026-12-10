@@ -838,6 +838,27 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/endpoint-concurrency-config",
+    pattern: exact("/endpoint-concurrency-config"),
+    methods: ["GET"],
+    summary: "Live endpoint concurrency config",
+    description:
+      "WR-569: the live per-endpoint concurrency snapshot (the { configuredLimit, effectiveLimit, inFlight, queued } snapshot server.getEndpointConcurrency(endpoint, tenant?) returns — the fixed limit, the folded effective limit actually enforced, and the live in-flight / queued counts); 400 when the endpoint query parameter is missing, an endpoint without an override reads back the queue default (there is no unconfigured state — the limiter is always constructed); the tenant query parameter is optional and reads that tenant's limiter when given, the default tenant when omitted; read-only, no audit event; revisions still go through the programmatic reviseEndpointConcurrency / removeEndpointConcurrency.",
+    okDescription: "JSON per-endpoint concurrency snapshot (four fields).",
+    queryParams: [
+      {
+        name: "endpoint",
+        type: "string",
+        description: "Target URL of the endpoint whose concurrency snapshot to read.",
+      },
+      {
+        name: "tenant",
+        type: "string",
+        description: "Tenant whose limiter to read; omitted reads the default tenant.",
+      },
+    ],
+  },
+  {
     path: "/endpoint-retry-budget-config",
     pattern: exact("/endpoint-retry-budget-config"),
     methods: ["GET"],

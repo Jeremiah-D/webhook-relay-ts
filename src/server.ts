@@ -11572,6 +11572,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-568: live per-endpoint half-open probe knobs (probe + overridden).
     pathname === "/endpoint-circuit-probe-config" ||
+    // WR-569: live per-endpoint concurrency snapshot (the four fields).
+    pathname === "/endpoint-concurrency-config" ||
     // WR-560: live outbound signing config metadata (key ids only).
     pathname === "/outbound-signing-config" ||
     // WR-561: live per-tenant retry-budget snapshot (the five fields).
@@ -15249,6 +15251,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-568: live per-endpoint half-open probe knobs.
     const isEndpointCircuitProbeConfig =
       pathname === "/endpoint-circuit-probe-config";
+    // WR-569: live per-endpoint concurrency snapshot.
+    const isEndpointConcurrencyConfig =
+      pathname === "/endpoint-concurrency-config";
     // WR-556: live outbound TLS pin whitelist.
     const isTlsPinsConfig = pathname === "/tls-pins-config";
     // WR-557: live per-tenant egress residency allowlist.
@@ -16634,6 +16639,46 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         });
         return;
       }
+      respondJson(res, 200, snapshot);
+      return;
+    }
+    if (isEndpointConcurrencyConfig) {
+      // WR-569: live per-endpoint concurrency snapshot — the same
+      // `{ configuredLimit, effectiveLimit, inFlight, queued }`
+      // `server.getEndpointConcurrency(endpoint, tenant?)` returns, so
+      // the operator can confirm the live cap for one endpoint at a
+      // given moment (the fixed limit, the folded effective limit
+      // actually enforced, and how many deliveries are in flight or
+      // queued behind it) without grepping the startup config or
+      // waiting for a `reviseEndpointConcurrency` echo. Same
+      // operator-token guard as the other operator endpoints (404 when
+      // no operatorToken — fail closed); a missing or empty `endpoint`
+      // query parameter 400s (the WR-558 shape — the getter needs a
+      // target URL to look up). There is no 404 state here: the getter
+      // is always mounted and the limiter is always constructed, so an
+      // endpoint without an override reads back the queue default
+      // (WR-321 precedent — revise has no "must restart" Error). The
+      // optional `tenant` query parameter scopes the read to that
+      // tenant's limiter (omitted reads the default tenant, along the
+      // getter signature). The response is the snapshot verbatim — the
+      // four fields only — and carries no per-tenant concurrency
+      // breakdown. Read-only, no audit event. A revision (WR-321) or a
+      // removal moves this read-back immediately; the tenant-level cap
+      // stays on GET /tenant-concurrency-config (WR-565).
+      const params = new URL(
+        req.url ?? "/endpoint-concurrency-config",
+        "http://internal"
+      ).searchParams;
+      const endpoint = params.get("endpoint");
+      if (endpoint === null || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint query parameter is required" });
+        return;
+      }
+      const tenantParam = params.get("tenant");
+      const snapshot = server.getEndpointConcurrency(
+        endpoint,
+        tenantParam === null || tenantParam.length === 0 ? undefined : tenantParam
+      );
       respondJson(res, 200, snapshot);
       return;
     }
