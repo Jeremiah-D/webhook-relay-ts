@@ -796,6 +796,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/endpoint-retry-policy-config",
+    pattern: exact("/endpoint-retry-policy-config"),
+    methods: ["GET"],
+    summary: "Live endpoint retry policy config",
+    description:
+      "WR-564: the live per-endpoint retry-policy snapshot (the ResolvedEndpointRetryPolicy server.getEndpointRetryPolicy(endpoint) returns — policyName when a named policy is assigned, statusPolicy when a per-status policy is assigned); 400 when the endpoint query parameter is missing, 404 when the endpoint has no policy on either layer; read-only, no audit event; revisions still go through the programmatic reviseEndpointRetryPolicy / removeEndpointRetryPolicy.",
+    okDescription: "JSON per-endpoint retry policy snapshot (two layers).",
+    queryParams: [
+      {
+        name: "endpoint",
+        type: "string",
+        description: "Logical endpoint URL whose retry policy to read.",
+      },
+    ],
+  },
+  {
     path: "/delivery-windows-config",
     pattern: exact("/delivery-windows-config"),
     methods: ["GET"],

@@ -2805,6 +2805,10 @@ server.getRetryPolicies();                                 // every configured e
   acceptance. No `tenant` parameter: the queue's retry-policy maps
   are keyed by endpoint alone, not per tenant (unlike WR-319's
   tenant-scoped breaker).
+- **Read-back** — the operator route `GET /endpoint-retry-policy-config`
+  (WR-564) answers the live snapshot verbatim (`policyName` and/or
+  `statusPolicy`), 400 without an `endpoint` query parameter and 404
+  while the endpoint has no policy on either layer.
 
 ### Live revision of endpoint concurrency limits (WR-321)
 

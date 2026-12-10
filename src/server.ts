@@ -11576,6 +11576,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/endpoint-retry-budget-config" ||
     // WR-563: live delivery-window table (endpoint, window, timezone?, open).
     pathname === "/delivery-windows-config" ||
+    // WR-564: live per-endpoint retry-policy snapshot (policyName?, statusPolicy?).
+    pathname === "/endpoint-retry-policy-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
     pathname === "/tls-pins-config" ||
     // WR-557: live per-tenant egress residency allowlist.
@@ -15225,6 +15227,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-563: live delivery-window table.
     const isDeliveryWindowsConfig =
       pathname === "/delivery-windows-config";
+    // WR-564: live per-endpoint retry-policy snapshot.
+    const isEndpointRetryPolicyConfig =
+      pathname === "/endpoint-retry-policy-config";
     // WR-556: live outbound TLS pin whitelist.
     const isTlsPinsConfig = pathname === "/tls-pins-config";
     // WR-557: live per-tenant egress residency allowlist.
@@ -16386,6 +16391,47 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, windows);
+      return;
+    }
+    if (isEndpointRetryPolicyConfig) {
+      // WR-564: live per-endpoint retry-policy snapshot — the same
+      // `ResolvedEndpointRetryPolicy` `server.getEndpointRetryPolicy(endpoint)`
+      // returns, so the operator can confirm the live named policy and
+      // per-status policy an endpoint carries at a given moment without
+      // waiting for a `reviseEndpointRetryPolicy` echo. Same
+      // operator-token guard as the other operator endpoints (404 when
+      // no operatorToken — fail closed); a missing `endpoint` query
+      // parameter 400s, and an endpoint with no policy on either layer
+      // — or, equivalently, one whose policies were both detached —
+      // 404s without leaking anything. The getter is always mounted
+      // (WR-320: the named-policy registry is always present) and
+      // returns `undefined` exactly when neither layer is assigned, so
+      // an absent snapshot is the unconfigured signal; the 404 text is
+      // the family idiom (no not-configured Error text exists on
+      // reviseEndpointRetryPolicy — a new endpoint opts in directly).
+      // The response is the snapshot verbatim — the named layer, the
+      // status layer, or both; the named-policy registry itself is
+      // never exposed (only the single endpoint's resolved assignment),
+      // and no global retry config rows are reported here. A revision
+      // (WR-320) or a removal moves this read-back immediately.
+      // Read-only, no audit event.
+      const params = new URL(
+        req.url ?? "/endpoint-retry-policy-config",
+        "http://internal"
+      ).searchParams;
+      const endpoint = params.get("endpoint");
+      if (endpoint === null || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint query parameter is required" });
+        return;
+      }
+      const policy = server.getEndpointRetryPolicy?.(endpoint);
+      if (policy === undefined) {
+        respondJson(res, 404, {
+          error: "endpoint retry policy is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, policy);
       return;
     }
     if (isTlsPinsConfig) {
