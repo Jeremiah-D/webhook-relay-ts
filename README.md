@@ -1417,7 +1417,12 @@ reliability primitives that matter for any signed-payload pipeline.
   knobs are readable without a revision via the operator route
   `GET /endpoint-circuit-probe-config?endpoint=...` (WR-568), which
   answers the two probe fields plus `overridden` — no per-endpoint
-  probe live state rows — and 404s while the breaker is unconfigured;
+  probe live state rows — and 404s while the breaker is unconfigured. The
+  full table is readable via the operator route `GET
+  /circuit-probes-config` (WR-573), which answers one row per endpoint
+  the tenant's breaker knows about (`endpoint`, the two probe fields,
+  `overridden`; `[]` for an unseen tenant) and 404s while the breaker
+  is unconfigured;
   `getCircuitProbes(tenant?)` lists every endpoint the tenant's
   breaker knows about, and `removeEndpointCircuitProbe(endpoint,
   tenant?)` drops only the probe override (audited as

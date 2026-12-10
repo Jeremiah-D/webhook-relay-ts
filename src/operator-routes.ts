@@ -854,6 +854,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/circuit-probes-config",
+    pattern: exact("/circuit-probes-config"),
+    methods: ["GET"],
+    summary: "Live circuit probes config",
+    description:
+      "WR-573: the live half-open probe table (the Array<{ endpoint, probe, overridden }> server.getCircuitProbes(tenant?) returns — every endpoint the tenant's breaker knows about, overridden or merely observed, each with the two fields halfOpenMaxInFlight, halfOpenRetryMs plus whether the endpoint carries an override); the tenant query parameter is optional and reads that tenant's breaker instance when given, the default tenant when omitted; an unseen tenant reads back []; 404 when the circuit breaker is not configured; read-only, no audit event; revisions still go through the programmatic reviseEndpointCircuitProbe / removeEndpointCircuitProbe.",
+    okDescription: "JSON half-open probe table (endpoint rows).",
+    queryParams: [
+      {
+        name: "tenant",
+        type: "string",
+        description: "Tenant whose breaker instance to read; omitted reads the default tenant.",
+      },
+    ],
+  },
+  {
     path: "/endpoint-circuit-probe-config",
     pattern: exact("/endpoint-circuit-probe-config"),
     methods: ["GET"],

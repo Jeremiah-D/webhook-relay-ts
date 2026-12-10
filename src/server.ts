@@ -11574,6 +11574,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
     pathname === "/circuit-breakers-config" ||
+    // WR-573: live half-open probe table (endpoint rows).
+    pathname === "/circuit-probes-config" ||
     // WR-568: live per-endpoint half-open probe knobs (probe + overridden).
     pathname === "/endpoint-circuit-probe-config" ||
     // WR-569: live per-endpoint concurrency snapshot (the four fields).
@@ -15260,6 +15262,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-572: live circuit-breaker threshold table.
     const isCircuitBreakersConfig =
       pathname === "/circuit-breakers-config";
+    // WR-573: live half-open probe table.
+    const isCircuitProbesConfig =
+      pathname === "/circuit-probes-config";
     // WR-568: live per-endpoint half-open probe knobs.
     const isEndpointCircuitProbeConfig =
       pathname === "/endpoint-circuit-probe-config";
@@ -16685,6 +16690,49 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       ).searchParams;
       const tenantParam = params.get("tenant");
       const table = server.getCircuitBreakers?.(
+        tenantParam === null || tenantParam.length === 0 ? undefined : tenantParam
+      );
+      if (table === undefined) {
+        respondJson(res, 404, {
+          error: "circuit breaker is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, table);
+      return;
+    }
+    if (isCircuitProbesConfig) {
+      // WR-573: live half-open probe table — the same
+      // `Array<{ endpoint, probe, overridden }>`
+      // `server.getCircuitProbes(tenant?)` returns, so the operator
+      // can see at a glance which endpoints carry a probe override
+      // and which run on the defaults without querying one endpoint
+      // at a time or grepping the startup config. Same operator-token
+      // guard as the other operator endpoints (404 when no
+      // operatorToken — fail closed). The optional `tenant` query
+      // parameter scopes the read to that tenant's breaker instance
+      // (omitted reads the default tenant, along the getter
+      // signature); an unseen tenant reads back `[]`, never 404.
+      // The getter is only mounted once the breaker is configured
+      // (startup `circuitBreaker`), so an absent getter is the
+      // unconfigured signal; the 404 text is the bare phrase from
+      // the reviseEndpointCircuitProbe "must restart" Error (WR-541
+      // precedent — revise has no live enable path). The response is
+      // the table verbatim — one row per endpoint the breaker knows
+      // about, each with the two probe fields plus the override
+      // flag — and carries no per-endpoint probe live state
+      // (in-flight permits, parked waits). Read-only, no audit
+      // event. A revision (WR-331) or a removal moves this
+      // read-back immediately; the single-endpoint shape stays on
+      // GET /endpoint-circuit-probe-config (WR-568) and the
+      // fleet-wide defaults on GET /circuit-breaker-probe-config
+      // (WR-559).
+      const params = new URL(
+        req.url ?? "/circuit-probes-config",
+        "http://internal"
+      ).searchParams;
+      const tenantParam = params.get("tenant");
+      const table = server.getCircuitProbes?.(
         tenantParam === null || tenantParam.length === 0 ? undefined : tenantParam
       );
       if (table === undefined) {
