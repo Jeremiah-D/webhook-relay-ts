@@ -1351,7 +1351,12 @@ reliability primitives that matter for any signed-payload pipeline.
   readable without a revision via the operator route
   `GET /endpoint-circuit-breaker-config?endpoint=...` (WR-567), which
   answers the six threshold fields plus `overridden` — no per-endpoint
-  breaker state rows — and 404s while the breaker is unconfigured.
+  breaker state rows — and 404s while the breaker is unconfigured. The
+  full table is readable via the operator route `GET
+  /circuit-breakers-config` (WR-572), which answers one row per endpoint
+  the tenant's breaker knows about (`endpoint`, the six threshold
+  fields, `overridden`; `[]` for an unseen tenant) and 404s while the
+  breaker is unconfigured.
   Revising while a circuit
   is open keeps its `openedAtMs` and does not re-arm its
   already-scheduled recheck; a tightened cooldown applies from the

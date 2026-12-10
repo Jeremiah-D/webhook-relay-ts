@@ -838,6 +838,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/circuit-breakers-config",
+    pattern: exact("/circuit-breakers-config"),
+    methods: ["GET"],
+    summary: "Live circuit breakers config",
+    description:
+      "WR-572: the live circuit-breaker threshold table (the Array<{ endpoint, thresholds, overridden }> server.getCircuitBreakers(tenant?) returns — every endpoint the tenant's breaker knows about, overridden or merely observed, each with the six fields failureThreshold, cooldownMs, tripMode, errorRateWindowSize, errorRateThreshold, errorRateMinSamples plus whether the endpoint carries an override); the tenant query parameter is optional and reads that tenant's breaker instance when given, the default tenant when omitted; an unseen tenant reads back []; 404 when the circuit breaker is not configured; read-only, no audit event; revisions still go through the programmatic reviseEndpointCircuitBreaker / removeEndpointCircuitBreaker.",
+    okDescription: "JSON circuit-breaker threshold table (endpoint rows).",
+    queryParams: [
+      {
+        name: "tenant",
+        type: "string",
+        description: "Tenant whose breaker instance to read; omitted reads the default tenant.",
+      },
+    ],
+  },
+  {
     path: "/endpoint-circuit-probe-config",
     pattern: exact("/endpoint-circuit-probe-config"),
     methods: ["GET"],
