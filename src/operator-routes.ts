@@ -796,6 +796,27 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/endpoint-circuit-breaker-config",
+    pattern: exact("/endpoint-circuit-breaker-config"),
+    methods: ["GET"],
+    summary: "Live endpoint circuit breaker config",
+    description:
+      "WR-567: the live per-endpoint circuit-breaker thresholds (the { thresholds, overridden } snapshot server.getEndpointCircuitBreaker(endpoint, tenant?) returns — the six fields failureThreshold, cooldownMs, tripMode, errorRateWindowSize, errorRateThreshold, errorRateMinSamples plus whether the endpoint carries an override); 400 when the endpoint query parameter is missing, an endpoint without an override reads back the queue defaults with overridden false; the tenant query parameter is optional and reads that tenant's breaker instance when given, the default tenant when omitted; 404 when the circuit breaker is not configured; read-only, no audit event; revisions still go through the programmatic reviseEndpointCircuitBreaker / removeEndpointCircuitBreaker.",
+    okDescription: "JSON per-endpoint circuit-breaker snapshot (thresholds + overridden).",
+    queryParams: [
+      {
+        name: "endpoint",
+        type: "string",
+        description: "Target URL of the endpoint whose circuit-breaker thresholds to read.",
+      },
+      {
+        name: "tenant",
+        type: "string",
+        description: "Tenant whose breaker instance to read; omitted reads the default tenant.",
+      },
+    ],
+  },
+  {
     path: "/endpoint-retry-budget-config",
     pattern: exact("/endpoint-retry-budget-config"),
     methods: ["GET"],

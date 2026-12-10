@@ -1343,7 +1343,12 @@ reliability primitives that matter for any signed-payload pipeline.
   never-tripped ones — and `removeEndpointCircuitBreaker(endpoint,
   tenant?)` drops the override (audited as
   `circuit_breaker_removed`, `false` when there was none) so the
-  endpoint falls back to the queue defaults. Revising while a circuit
+  endpoint falls back to the queue defaults. The live thresholds are
+  readable without a revision via the operator route
+  `GET /endpoint-circuit-breaker-config?endpoint=...` (WR-567), which
+  answers the six threshold fields plus `overridden` — no per-endpoint
+  breaker state rows — and 404s while the breaker is unconfigured.
+  Revising while a circuit
   is open keeps its `openedAtMs` and does not re-arm its
   already-scheduled recheck; a tightened cooldown applies from the
   next trip. All four methods are `tenant`-scoped (omitted means the

@@ -11568,6 +11568,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/circuit-breaker-config" ||
     // WR-559: live fleet-wide half-open probe defaults (the two fields).
     pathname === "/circuit-breaker-probe-config" ||
+    // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
+    pathname === "/endpoint-circuit-breaker-config" ||
     // WR-560: live outbound signing config metadata (key ids only).
     pathname === "/outbound-signing-config" ||
     // WR-561: live per-tenant retry-budget snapshot (the five fields).
@@ -15239,6 +15241,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       pathname === "/endpoint-retry-policy-config";
     // WR-566: live per-endpoint delivery-quota snapshot.
     const isEndpointQuotaConfig = pathname === "/endpoint-quota-config";
+    // WR-567: live per-endpoint circuit-breaker thresholds.
+    const isEndpointCircuitBreakerConfig =
+      pathname === "/endpoint-circuit-breaker-config";
     // WR-556: live outbound TLS pin whitelist.
     const isTlsPinsConfig = pathname === "/tls-pins-config";
     // WR-557: live per-tenant egress residency allowlist.
@@ -16520,6 +16525,56 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       if (snapshot === undefined) {
         respondJson(res, 404, {
           error: "endpoint quotas are not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, snapshot);
+      return;
+    }
+    if (isEndpointCircuitBreakerConfig) {
+      // WR-567: live per-endpoint circuit-breaker thresholds — the
+      // same `{ thresholds, overridden }`
+      // `server.getEndpointCircuitBreaker(endpoint, tenant?)`
+      // returns, so the operator can confirm the live trip threshold,
+      // cooldown, and error-rate mode for one endpoint at a given
+      // moment without grepping the startup config or waiting for a
+      // `reviseEndpointCircuitBreaker` echo. Same operator-token guard
+      // as the other operator endpoints (404 when no operatorToken —
+      // fail closed); a missing or empty `endpoint` query parameter
+      // 400s (the WR-558 shape — the getter needs a target URL to
+      // look up), and an endpoint without an override reads back the
+      // queue defaults with `overridden: false` — only a relay whose
+      // breaker was never configured 404s, without leaking anything.
+      // The optional `tenant` query parameter scopes the read to that
+      // tenant's breaker instance (omitted reads the default tenant,
+      // along the getter signature). The getter is only mounted once
+      // the breaker is configured (startup `circuitBreaker`), so an
+      // absent getter is the unconfigured signal; the 404 text is the
+      // bare phrase from the reviseEndpointCircuitBreaker "must
+      // restart" Error (WR-541 precedent — revise has no live enable
+      // path). The response is the snapshot verbatim — the six
+      // threshold fields plus the override flag — and carries no
+      // per-endpoint breaker live state (open/half_open/closed,
+      // openedAtMs). Read-only, no audit event. A revision (WR-319)
+      // or a removal moves this read-back immediately; the fleet-wide
+      // defaults stay on GET /circuit-breaker-config (WR-555).
+      const params = new URL(
+        req.url ?? "/endpoint-circuit-breaker-config",
+        "http://internal"
+      ).searchParams;
+      const endpoint = params.get("endpoint");
+      if (endpoint === null || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint query parameter is required" });
+        return;
+      }
+      const tenantParam = params.get("tenant");
+      const snapshot = server.getEndpointCircuitBreaker?.(
+        endpoint,
+        tenantParam === null || tenantParam.length === 0 ? undefined : tenantParam
+      );
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "circuit breaker is not configured",
         });
         return;
       }
