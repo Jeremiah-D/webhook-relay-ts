@@ -11658,6 +11658,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/error-budget" ||
     // WR-529: live downstream probe config.
     pathname === "/probe" ||
+    // WR-575: live probed endpoint list.
+    pathname === "/probe-endpoints-config" ||
     // WR-530: live adaptive weight-tuning config.
     pathname === "/weight-tuning" ||
     // WR-531: live stale-endpoint auto-pause config.
@@ -15324,6 +15326,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDeliveryDeadline = pathname === "/delivery-deadline";
     const isErrorBudget = pathname === "/error-budget";
     const isProbe = pathname === "/probe";
+    const isProbeEndpointsConfig = pathname === "/probe-endpoints-config";
     const isWeightTuning = pathname === "/weight-tuning";
     const isStalePause = pathname === "/stale-pause";
     const isAutoReplaySchedule = pathname === "/auto-replay-schedule";
@@ -17601,6 +17604,35 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, config);
+      return;
+    }
+    if (isProbeEndpointsConfig) {
+      // WR-575: live probed endpoint list — the same `string[]`
+      // `server.getProbeEndpoints()` returns, in live order, so the
+      // operator can confirm which downstream targets health probing
+      // actually covers at a given moment without grepping the startup
+      // config or waiting for a `reviseProbeEndpoints` echo. Same
+      // operator-token guard as the other operator endpoints (404 when
+      // no operatorToken — fail closed); when downstream probing itself
+      // is unconfigured the endpoint 404s with the same phrase as GET
+      // /probe (WR-529) — `downstream probing is not configured` —
+      // without leaking anything. The getter is only mounted once
+      // probing is configured (startup, or the WR-466
+      // `reviseProbeEndpoints` enable), so an absent getter is the
+      // unconfigured signal. Read-only, no audit event. The response
+      // is the list verbatim — bare target URLs only, no cadence
+      // knobs (those stay on GET /probe, WR-529) and no per-endpoint
+      // probe counters (those stay on `getProbeStats()`). A revision
+      // (WR-356) or an enable (WR-466) moves this read-back
+      // immediately; a patch that would empty the list is refused by
+      // the retune guard, so the list never reads back `[]` while
+      // probing is configured.
+      const endpoints = server.getProbeEndpoints?.();
+      if (endpoints === undefined) {
+        respondJson(res, 404, { error: "downstream probing is not configured" });
+        return;
+      }
+      respondJson(res, 200, endpoints);
       return;
     }
     if (isWeightTuning) {

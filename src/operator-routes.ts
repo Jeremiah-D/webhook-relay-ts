@@ -593,6 +593,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON downstream probe config (three cadence knobs).",
   },
   {
+    path: "/probe-endpoints-config",
+    pattern: exact("/probe-endpoints-config"),
+    methods: ["GET"],
+    summary: "Live probe endpoints config",
+    description:
+      "WR-575: the live probed endpoint list (the target URLs currently being probed, in live order — same source as server.getProbeEndpoints()); 404 when downstream probing is unconfigured; read-only, no audit event.",
+    okDescription: "JSON probed endpoint list (target URLs, live order).",
+  },
+  {
     path: "/weight-tuning",
     pattern: exact("/weight-tuning"),
     methods: ["GET"],

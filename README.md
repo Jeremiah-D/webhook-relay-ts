@@ -1492,7 +1492,12 @@ reliability primitives that matter for any signed-payload pipeline.
   probe record and, when the prober is running, is armed at once at the
   live interval; a removed endpoint loses its record and its pending
   timer, and an in-flight round for it settles but its result is
-  discarded. `server.getProbeEndpoints()` returns the live list. The
+  discarded. `server.getProbeEndpoints()` returns the live list. The live list is
+  also operator-readable via `GET /probe-endpoints-config` (WR-575) —
+  the same string[] `server.getProbeEndpoints()` returns, in live order
+  (404 when downstream probing is unconfigured; target list only, no
+  cadence knobs, no per-endpoint probe counts; read-only, no audit
+  event). The
   circuit breaker keeps its own per-endpoint state, so a re-added
   endpoint starts with fresh probe stats while its breaker state follows
   the old value. An illegal patch throws `RangeError` and leaves the

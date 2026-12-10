@@ -63,6 +63,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/delivery-deadline", ["GET"]],
   ["/error-budget", ["GET"]],
   ["/probe", ["GET"]],
+  ["/probe-endpoints-config", ["GET"]],
   ["/weight-tuning", ["GET"]],
   ["/stale-pause", ["GET"]],
   ["/auto-replay-schedule", ["GET"]],
