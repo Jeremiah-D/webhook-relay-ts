@@ -996,6 +996,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON holiday calendar table (endpoint rows).",
   },
   {
+    path: "/endpoint-body-limits-config",
+    pattern: exact("/endpoint-body-limits-config"),
+    methods: ["GET"],
+    summary: "Live endpoint body limits config",
+    description:
+      "WR-578: the live per-endpoint inbound body-limit ruleset (the EndpointBodyLimitRule[] server.getEndpointBodyLimits() returns — one { pattern, maxBodyBytes } row per rule, in config order, first matching rule wins); 404 when per-endpoint body limits are not configured; an empty array reads back [] after reviseEndpointBodyLimits([]) clears every rule; no query parameters, no tenant parameter — the ruleset is keyed by path pattern alone; read-only, no audit event; revisions still go through the programmatic reviseEndpointBodyLimits.",
+    okDescription: "JSON endpoint body limit ruleset (pattern rows).",
+  },
+  {
     path: "/endpoint-quota-config",
     pattern: exact("/endpoint-quota-config"),
     methods: ["GET"],

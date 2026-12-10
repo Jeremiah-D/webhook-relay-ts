@@ -11600,6 +11600,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/endpoint-retry-policies-config" ||
     // WR-577: live holiday-calendar table (endpoint rows).
     pathname === "/holiday-calendars-config" ||
+    // WR-578: live per-endpoint body-limit ruleset (pattern rows).
+    pathname === "/endpoint-body-limits-config" ||
     // WR-566: live per-endpoint delivery-quota snapshot (limit, delayed, hasOverride).
     pathname === "/endpoint-quota-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
@@ -15265,6 +15267,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-577: live holiday-calendar table.
     const isHolidayCalendarsConfig =
       pathname === "/holiday-calendars-config";
+    // WR-578: live per-endpoint body-limit ruleset.
+    const isEndpointBodyLimitsConfig =
+      pathname === "/endpoint-body-limits-config";
     // WR-566: live per-endpoint delivery-quota snapshot.
     const isEndpointQuotaConfig = pathname === "/endpoint-quota-config";
     // WR-570: live per-endpoint bulkhead snapshot.
@@ -16588,6 +16593,36 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, calendars);
+      return;
+    }
+    if (isEndpointBodyLimitsConfig) {
+      // WR-578: live per-endpoint body-limit ruleset — the same
+      // `EndpointBodyLimitRule[]` `server.getEndpointBodyLimits()`
+      // returns, so the operator can confirm which inbound paths carry
+      // a byte budget and what each budget is at a given moment
+      // without grepping the startup config or waiting for a
+      // `reviseEndpointBodyLimits` echo. Same operator-token guard as
+      // the other operator endpoints (404 when no operatorToken —
+      // fail closed). The getter is only mounted once
+      // `endpointBodyLimits` were configured at startup, so an absent
+      // getter is the unconfigured signal; the 404 text is the bare
+      // phrase from the reviseEndpointBodyLimits "must restart" Error
+      // (WR-541 precedent — revise has no live enable path). The
+      // response is the ruleset verbatim — one { pattern,
+      // maxBodyBytes } row per rule, in config order — and carries no
+      // per-tenant body budgets (those stay on
+      // /tenant-body-limits-config). Read-only, no audit event. A
+      // revision (WR-381) moves this read-back immediately, and
+      // revising to [] reads back [] (the getter stays mounted once
+      // the ruleset was configured at startup).
+      const rules = server.getEndpointBodyLimits?.();
+      if (rules === undefined) {
+        respondJson(res, 404, {
+          error: "per-endpoint body limits are not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, rules);
       return;
     }
     if (isEndpointQuotaConfig) {

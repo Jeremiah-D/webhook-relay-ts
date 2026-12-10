@@ -5668,7 +5668,10 @@ const server = createRelayServer({
   is a silent no-op. A real revision is audited as
   `endpoint_body_limits_revised` with `previous` / `current`
   (full-ruleset snapshots); `getEndpointBodyLimits()` returns a copy of
-  the live ruleset. Revising requires the rules to have been configured
+  the live ruleset. The full ruleset reads back on
+  `GET /endpoint-body-limits-config` (WR-578) — one
+  `{ pattern, maxBodyBytes }` row per rule, in config order, 404 while
+  per-endpoint body limits are unconfigured. Revising requires the rules to have been configured
   at startup — otherwise it throws `Error` (enabling them needs a
   restart).
 
