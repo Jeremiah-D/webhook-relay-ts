@@ -764,6 +764,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON outbound signing config metadata (key ids only).",
   },
   {
+    path: "/tenant-retry-budget-config",
+    pattern: exact("/tenant-retry-budget-config"),
+    methods: ["GET"],
+    summary: "Live tenant retry budget config",
+    description:
+      "WR-561: the live per-tenant retry-budget snapshot (the TenantRetryBudgetRevision server.getTenantRetryBudget(tenant?) returns — retriesPerMinute, previous, scope, overridden); the tenant query parameter is optional and reads the default domain when omitted, a tenant without an override reads back the default rate with overridden false; 404 when the tenant retry budget is not configured; read-only, no audit event; revisions still go through the programmatic reviseTenantRetryBudget.",
+    okDescription: "JSON tenant retry budget snapshot (five fields).",
+    queryParams: [
+      {
+        name: "tenant",
+        type: "string",
+        description: "Tenant whose retry budget to read; omitted reads the default domain.",
+      },
+    ],
+  },
+  {
     path: "/tls-pins-config",
     pattern: exact("/tls-pins-config"),
     methods: ["GET"],

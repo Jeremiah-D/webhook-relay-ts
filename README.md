@@ -439,7 +439,13 @@ reliability primitives that matter for any signed-payload pipeline.
   tenant's override (recorded live, its bucket retuned in place when one
   exists); `getTenantRetryBudget(tenant?)` reads the live rate and the
   override flag without creating a bucket (only set when the budget was
-  configured, or enabled at runtime by WR-454); `removeTenantRetryBudget(tenant)` drops an override so the
+  configured, or enabled at runtime by WR-454); the live snapshot is
+  readable without a revision via the operator route
+  `GET /tenant-retry-budget-config?tenant=<tenant>` (WR-561), which
+  answers the same five fields — the default domain when the tenant
+  parameter is omitted, `overridden: false` for a tenant without an
+  override — and 404s while the budget is unconfigured.
+  `removeTenantRetryBudget(tenant)` drops an override so the
   tenant falls back to the live default (its bucket retuned in place,
   token state kept). Check order is tenant id, then rate, then apply —
   an illegal value throws `RangeError` and the live budget is untouched;

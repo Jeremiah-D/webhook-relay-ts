@@ -11570,6 +11570,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/circuit-breaker-probe-config" ||
     // WR-560: live outbound signing config metadata (key ids only).
     pathname === "/outbound-signing-config" ||
+    // WR-561: live per-tenant retry-budget snapshot (the five fields).
+    pathname === "/tenant-retry-budget-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
     pathname === "/tls-pins-config" ||
     // WR-557: live per-tenant egress residency allowlist.
@@ -15210,6 +15212,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       pathname === "/circuit-breaker-probe-config";
     // WR-560: live outbound signing config metadata.
     const isOutboundSigningConfig = pathname === "/outbound-signing-config";
+    // WR-561: live per-tenant retry-budget snapshot.
+    const isTenantRetryBudgetConfig =
+      pathname === "/tenant-retry-budget-config";
     // WR-556: live outbound TLS pin whitelist.
     const isTlsPinsConfig = pathname === "/tls-pins-config";
     // WR-557: live per-tenant egress residency allowlist.
@@ -16262,6 +16267,46 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         body.ed25519 = channel;
       }
       respondJson(res, 200, body);
+      return;
+    }
+    if (isTenantRetryBudgetConfig) {
+      // WR-561: live per-tenant retry-budget snapshot — the same
+      // TenantRetryBudgetRevision `server.getTenantRetryBudget(tenant?)`
+      // returns, so the operator can confirm the live per-minute retry
+      // allowance for one tenant (or the default domain) at a given
+      // moment without grepping the startup config or waiting for a
+      // `reviseTenantRetryBudget` echo. Same operator-token guard as
+      // the other operator endpoints (404 when no operatorToken — fail
+      // closed); a missing `tenant` query parameter reads the default
+      // domain (the getter takes an optional tenant, unlike the
+      // WR-557/558 routes that 400 on a missing parameter — an empty
+      // value counts as missing too), and a tenant without an override
+      // reads back the default rate with `overridden: false` — only a
+      // relay whose per-tenant budget was never configured 404s,
+      // without leaking anything. The getter is only mounted once the
+      // budget is configured (startup `tenantRetryBudget`) or enabled
+      // live (WR-454), so an absent getter is the unconfigured signal;
+      // the 404 text is the family idiom (reviseTenantRetryBudget has
+      // no not-configured Error text — WR-454 enables instead of
+      // throwing). The response is the snapshot verbatim — `previous`
+      // equals the live rate on a read. Read-only, no audit event. A
+      // revision (WR-326) or a removal moves this read-back
+      // immediately; no per-tenant delivery rows are reported here.
+      const params = new URL(
+        req.url ?? "/tenant-retry-budget-config",
+        "http://internal"
+      ).searchParams;
+      const tenantParam = params.get("tenant");
+      const snapshot = server.getTenantRetryBudget?.(
+        tenantParam === null || tenantParam.length === 0 ? undefined : tenantParam
+      );
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "tenant retry budget is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, snapshot);
       return;
     }
     if (isTlsPinsConfig) {
