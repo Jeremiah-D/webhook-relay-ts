@@ -292,7 +292,11 @@ reliability primitives that matter for any signed-payload pipeline.
   `getMinNormalShares()` snapshots, and
   `removeEndpointMinNormalShare(endpoint)` (audited as
   `min_normal_share_removed`, `false` with no audit when the endpoint
-  carried no override). A revision only changes the pacing from then
+  carried no override). The operator route `GET
+  /endpoint-min-normal-share-config` (WR-571) reads the live snapshot
+  back verbatim (`minNormalShare`, `overridden`), 400 without an
+  `endpoint` query parameter and never 404 (an endpoint without an
+  override reads back the queue default 0.2). A revision only changes the pacing from then
   on: deficit already earned is not recomputed, later normal dispatches
   earn at the new rate, and turns already granted run to completion;
   the setter's pump releases parked urgent turns at once once the normal

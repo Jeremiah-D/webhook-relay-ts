@@ -880,6 +880,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/endpoint-min-normal-share-config",
+    pattern: exact("/endpoint-min-normal-share-config"),
+    methods: ["GET"],
+    summary: "Live endpoint min normal share config",
+    description:
+      "WR-571: the live per-endpoint minimum normal share snapshot (the { minNormalShare, overridden } snapshot server.getEndpointMinNormalShare(endpoint) returns — the effective minimum normal share of dispatch turns in (0, 1) plus whether the endpoint carries a runtime override); 400 when the endpoint query parameter is missing, an endpoint without an override reads back the queue default 0.2 with overridden false (there is no unconfigured state — the lane scheduler is always constructed); no tenant parameter — one shared scheduler per queue, so one endpoint's share governs all tenants; read-only, no audit event; revisions still go through the programmatic reviseEndpointMinNormalShare / removeEndpointMinNormalShare.",
+    okDescription: "JSON per-endpoint min normal share snapshot (two fields).",
+    queryParams: [
+      {
+        name: "endpoint",
+        type: "string",
+        description: "Target URL of the endpoint whose minimum normal share to read.",
+      },
+    ],
+  },
+  {
     path: "/endpoint-retry-budget-config",
     pattern: exact("/endpoint-retry-budget-config"),
     methods: ["GET"],

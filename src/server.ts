@@ -11576,6 +11576,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/endpoint-circuit-probe-config" ||
     // WR-569: live per-endpoint concurrency snapshot (the four fields).
     pathname === "/endpoint-concurrency-config" ||
+    // WR-571: live per-endpoint min normal share snapshot (the two fields).
+    pathname === "/endpoint-min-normal-share-config" ||
     // WR-560: live outbound signing config metadata (key ids only).
     pathname === "/outbound-signing-config" ||
     // WR-561: live per-tenant retry-budget snapshot (the five fields).
@@ -15259,6 +15261,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-569: live per-endpoint concurrency snapshot.
     const isEndpointConcurrencyConfig =
       pathname === "/endpoint-concurrency-config";
+    // WR-571: live per-endpoint min normal share snapshot.
+    const isEndpointMinNormalShareConfig =
+      pathname === "/endpoint-min-normal-share-config";
     // WR-556: live outbound TLS pin whitelist.
     const isTlsPinsConfig = pathname === "/tls-pins-config";
     // WR-557: live per-tenant egress residency allowlist.
@@ -16733,6 +16738,43 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         endpoint,
         tenantParam === null || tenantParam.length === 0 ? undefined : tenantParam
       );
+      respondJson(res, 200, snapshot);
+      return;
+    }
+    if (isEndpointMinNormalShareConfig) {
+      // WR-571: live per-endpoint minimum normal share snapshot — the
+      // same `{ minNormalShare, overridden }`
+      // `server.getEndpointMinNormalShare(endpoint)` returns, so the
+      // operator can confirm the live starvation-guard floor for one
+      // endpoint at a given moment (the minimum share of dispatch turns
+      // the normal lane is guaranteed while it is backlogged, and
+      // whether a runtime override is in force) without grepping the
+      // startup config or waiting for a `reviseEndpointMinNormalShare`
+      // echo. Same operator-token guard as the other operator endpoints
+      // (404 when no operatorToken — fail closed); a missing or empty
+      // `endpoint` query parameter 400s (the WR-558 shape — the getter
+      // needs a target URL to look up). There is no 404 state here: the
+      // getter is always mounted and the lane scheduler is always
+      // constructed, so an endpoint without an override reads back the
+      // queue default 0.2 with `overridden: false` (WR-323 precedent —
+      // revise has no "must restart" Error). No `tenant` query
+      // parameter: the scheduler is one shared instance per queue, not
+      // sharded per tenant. The response is the snapshot verbatim — the
+      // two fields only — and carries no per-endpoint lane scheduling
+      // detail rows (turns granted, in-flight / queued depth stay on
+      // `getLaneStats()`). Read-only, no audit event. A revision
+      // (WR-323) or a removal moves this read-back immediately; the
+      // full listing stays on GET /min-normal-shares-config (WR-574).
+      const params = new URL(
+        req.url ?? "/endpoint-min-normal-share-config",
+        "http://internal"
+      ).searchParams;
+      const endpoint = params.get("endpoint");
+      if (endpoint === null || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint query parameter is required" });
+        return;
+      }
+      const snapshot = server.getEndpointMinNormalShare(endpoint);
       respondJson(res, 200, snapshot);
       return;
     }
