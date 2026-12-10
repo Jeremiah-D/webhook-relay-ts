@@ -11602,6 +11602,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/holiday-calendars-config" ||
     // WR-578: live per-endpoint body-limit ruleset (pattern rows).
     pathname === "/endpoint-body-limits-config" ||
+    // WR-579: live per-endpoint response assertion rule table (endpoint rows).
+    pathname === "/response-assertions-config" ||
     // WR-566: live per-endpoint delivery-quota snapshot (limit, delayed, hasOverride).
     pathname === "/endpoint-quota-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
@@ -15270,6 +15272,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-578: live per-endpoint body-limit ruleset.
     const isEndpointBodyLimitsConfig =
       pathname === "/endpoint-body-limits-config";
+    // WR-579: live per-endpoint response assertion rule table.
+    const isResponseAssertionsConfig =
+      pathname === "/response-assertions-config";
     // WR-566: live per-endpoint delivery-quota snapshot.
     const isEndpointQuotaConfig = pathname === "/endpoint-quota-config";
     // WR-570: live per-endpoint bulkhead snapshot.
@@ -16623,6 +16628,28 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, rules);
+      return;
+    }
+    if (isResponseAssertionsConfig) {
+      // WR-579: live per-endpoint response assertion rule table — the same
+      // `Record<string, ResponseAssertionRule>`
+      // `server.getResponseAssertions()` returns, so the operator can confirm
+      // which downstreams carry a declarative "fake success" guard and what
+      // each guard checks at a given moment without grepping the startup
+      // config or waiting for a `reviseResponseAssertions` echo. Same
+      // operator-token guard as the other operator endpoints (404 when no
+      // operatorToken — fail closed). There is no 404 state here: the
+      // getter is always mounted and returns `{}` when no rules are live
+      // (WR-574 precedent). The response is the rule table verbatim — one
+      // rule per endpoint, keyed by endpoint, each with its targetUrl,
+      // status whitelist when set, and assertion list — and carries no
+      // per-endpoint assertion-failure counts (those stay on
+      // `getDeliveryStats()` / `relay_assertion_failures_total`). The
+      // getter already returns a defensive deep copy, so mutating the
+      // response never moves the live rules. Read-only, no audit event.
+      // A revision (WR-434) moves this read-back immediately — a
+      // null-cleared endpoint's rule leaves the table at once.
+      respondJson(res, 200, server.getResponseAssertions!());
       return;
     }
     if (isEndpointQuotaConfig) {

@@ -6388,7 +6388,9 @@ queue.getDeliveryStats(); // per-endpoint rows incl. `assertionFailures`
   audited as `response_assertions_revised` with the endpoint, the action,
   the status whitelist, and the assertion path/op list only — never
   assertion values. `relay.getResponseAssertions()` returns a defensive
-  copy of the live rules.
+  copy of the live rules. The full rule table reads back on
+  `GET /response-assertions-config` (WR-579) — one rule per endpoint,
+  keyed by endpoint, `{}` when no rules are live.
 
 ## Outbound header forwarding allowlist
 

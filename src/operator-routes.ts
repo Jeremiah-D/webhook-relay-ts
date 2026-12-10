@@ -1005,6 +1005,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON endpoint body limit ruleset (pattern rows).",
   },
   {
+    path: "/response-assertions-config",
+    pattern: exact("/response-assertions-config"),
+    methods: ["GET"],
+    summary: "Live response assertions config",
+    description:
+      "WR-579: the live per-endpoint response assertion rule table (the Record<string, ResponseAssertionRule> server.getResponseAssertions() returns — one rule per endpoint, keyed by endpoint, each with its targetUrl, expectedStatuses whitelist when set, and assertions list); an empty table reads back {} (there is no unconfigured state — the getter is always mounted); no query parameters, no tenant parameter — the rules are keyed by endpoint alone; read-only, no audit event; revisions still go through the programmatic reviseResponseAssertions.",
+    okDescription: "JSON response assertion rule table (endpoint rows).",
+  },
+  {
     path: "/endpoint-quota-config",
     pattern: exact("/endpoint-quota-config"),
     methods: ["GET"],
