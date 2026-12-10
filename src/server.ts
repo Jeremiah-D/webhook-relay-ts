@@ -11574,6 +11574,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/tenant-retry-budget-config" ||
     // WR-562: live per-endpoint retry-budget snapshot (the three fields).
     pathname === "/endpoint-retry-budget-config" ||
+    // WR-563: live delivery-window table (endpoint, window, timezone?, open).
+    pathname === "/delivery-windows-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
     pathname === "/tls-pins-config" ||
     // WR-557: live per-tenant egress residency allowlist.
@@ -15220,6 +15222,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-562: live per-endpoint retry-budget snapshot.
     const isEndpointRetryBudgetConfig =
       pathname === "/endpoint-retry-budget-config";
+    // WR-563: live delivery-window table.
+    const isDeliveryWindowsConfig =
+      pathname === "/delivery-windows-config";
     // WR-556: live outbound TLS pin whitelist.
     const isTlsPinsConfig = pathname === "/tls-pins-config";
     // WR-557: live per-tenant egress residency allowlist.
@@ -16354,6 +16359,33 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, snapshot);
+      return;
+    }
+    if (isDeliveryWindowsConfig) {
+      // WR-563: live delivery-window listing — the same
+      // `DeliveryWindowListEntry[]` `server.getDeliveryWindows()`
+      // returns, so the operator can confirm the live window table
+      // (spec + open flag per endpoint) at a given moment without
+      // grepping the startup config or waiting for a
+      // `reviseDeliveryWindow` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed). The getter is only mounted once delivery windows are
+      // configured (startup `retry.deliveryWindow`), so an absent
+      // getter is the unconfigured signal; the 404 text is the bare
+      // phrase from the reviseDeliveryWindow "must restart" Error
+      // (WR-541 precedent — revise has no live enable path). The
+      // response is the table verbatim — UTC and timezone rows alike,
+      // each with its live `open` flag; no per-endpoint delivery rows
+      // are reported here. Read-only, no audit event. A revision
+      // (WR-317) or a removal moves this read-back immediately.
+      const windows = server.getDeliveryWindows?.();
+      if (windows === undefined) {
+        respondJson(res, 404, {
+          error: "delivery windows are not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, windows);
       return;
     }
     if (isTlsPinsConfig) {

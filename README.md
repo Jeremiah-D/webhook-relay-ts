@@ -518,7 +518,10 @@ reliability primitives that matter for any signed-payload pipeline.
   only when `retry.deliveryWindow` was configured) lists every
   configured endpoint with its live spec and `open` flag — including
   endpoints whose window has never parked a delivery, which
-  `getDeliveryWindowStats()` never lists. Effect timing: the delivery
+  `getDeliveryWindowStats()` never lists. The same listing is readable
+  over HTTP via the operator route `GET /delivery-windows-config`
+  (WR-563), which answers the full table verbatim and 404s while
+  delivery windows are unconfigured. Effect timing: the delivery
   gate re-reads the live window on every trigger and already-armed
   timers are never re-armed — widening never flushes a parked delivery
   early (it goes out when its old timer fires and the gate finds the

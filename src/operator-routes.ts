@@ -796,6 +796,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/delivery-windows-config",
+    pattern: exact("/delivery-windows-config"),
+    methods: ["GET"],
+    summary: "Live delivery windows config",
+    description:
+      "WR-563: the live delivery-window table (the DeliveryWindowListEntry[] server.getDeliveryWindows() returns — endpoint, window, timezone when set, open); 404 when delivery windows are not configured; read-only, no audit event; revisions still go through the programmatic reviseDeliveryWindow / reviseTzDeliveryWindow / removeDeliveryWindow.",
+    okDescription: "JSON delivery-window table (one row per configured endpoint).",
+  },
+  {
     path: "/tls-pins-config",
     pattern: exact("/tls-pins-config"),
     methods: ["GET"],
