@@ -928,6 +928,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/min-normal-shares-config",
+    pattern: exact("/min-normal-shares-config"),
+    methods: ["GET"],
+    summary: "Live min normal shares config",
+    description:
+      "WR-574: the live min-normal-share table (the Array<{ endpoint, minNormalShare, overridden }> server.getMinNormalShares() returns — every endpoint the lane scheduler has seen, revised or merely observed, in first-seen order, each with its effective minimum normal share of dispatch turns in (0, 1) plus whether the endpoint carries a runtime override); an empty table reads back [] (there is no unconfigured state — the lane scheduler is always constructed); no tenant parameter — one shared scheduler per queue, so one endpoint's share governs all tenants; read-only, no audit event; revisions still go through the programmatic reviseEndpointMinNormalShare / removeEndpointMinNormalShare.",
+    okDescription: "JSON min-normal-share table (endpoint rows).",
+  },
+  {
     path: "/endpoint-retry-budget-config",
     pattern: exact("/endpoint-retry-budget-config"),
     methods: ["GET"],

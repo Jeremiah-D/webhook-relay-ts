@@ -11582,6 +11582,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/endpoint-concurrency-config" ||
     // WR-571: live per-endpoint min normal share snapshot (the two fields).
     pathname === "/endpoint-min-normal-share-config" ||
+    // WR-574: live min normal share table (endpoint rows).
+    pathname === "/min-normal-shares-config" ||
     // WR-560: live outbound signing config metadata (key ids only).
     pathname === "/outbound-signing-config" ||
     // WR-561: live per-tenant retry-budget snapshot (the five fields).
@@ -15274,6 +15276,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-571: live per-endpoint min normal share snapshot.
     const isEndpointMinNormalShareConfig =
       pathname === "/endpoint-min-normal-share-config";
+    // WR-574: live min normal share table.
+    const isMinNormalSharesConfig =
+      pathname === "/min-normal-shares-config";
     // WR-556: live outbound TLS pin whitelist.
     const isTlsPinsConfig = pathname === "/tls-pins-config";
     // WR-557: live per-tenant egress residency allowlist.
@@ -16870,6 +16875,32 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       }
       const snapshot = server.getEndpointMinNormalShare(endpoint);
       respondJson(res, 200, snapshot);
+      return;
+    }
+    if (isMinNormalSharesConfig) {
+      // WR-574: live min normal share table — the same
+      // `Array<{ endpoint, minNormalShare, overridden }>`
+      // `server.getMinNormalShares()` returns, so the operator can see at
+      // a glance which endpoints carry a starvation-guard override and
+      // which run on the default without querying one endpoint at a time
+      // or grepping the startup config. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed). No `tenant` query parameter: the scheduler is one
+      // shared instance per queue, not sharded per tenant. There is no
+      // 404 state here: the getter is always mounted and the lane
+      // scheduler is always constructed, so an empty table reads back
+      // `[]`. The response is the table verbatim — one row per endpoint
+      // the scheduler has seen (revised or merely observed, in
+      // first-seen order), each with the effective share plus the
+      // override flag — and carries no per-endpoint lane scheduling
+      // detail rows (turns granted, in-flight / queued depth stay on
+      // `getLaneStats()`). Read-only, no audit event. A revision
+      // (WR-323) or a removal moves this read-back immediately — a
+      // removed endpoint's row stays in the table with `overridden:
+      // false` (clear never deletes scheduler state); the
+      // single-endpoint shape stays on GET
+      // /endpoint-min-normal-share-config (WR-571).
+      respondJson(res, 200, server.getMinNormalShares());
       return;
     }
     if (isTlsPinsConfig) {

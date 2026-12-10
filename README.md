@@ -296,7 +296,11 @@ reliability primitives that matter for any signed-payload pipeline.
   /endpoint-min-normal-share-config` (WR-571) reads the live snapshot
   back verbatim (`minNormalShare`, `overridden`), 400 without an
   `endpoint` query parameter and never 404 (an endpoint without an
-  override reads back the queue default 0.2). A revision only changes the pacing from then
+  override reads back the queue default 0.2). The full table is `GET
+  /min-normal-shares-config` (WR-574), one row per endpoint the
+  scheduler has seen (`endpoint`, `minNormalShare`, `overridden`),
+  `[]` when no endpoint has been seen, and a removed endpoint's row
+  stays with `overridden: false`. A revision only changes the pacing from then
   on: deficit already earned is not recomputed, later normal dispatches
   earn at the new rate, and turns already granted run to completion;
   the setter's pump releases parked urgent turns at once once the normal
