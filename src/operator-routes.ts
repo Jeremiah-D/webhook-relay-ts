@@ -780,6 +780,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/tenant-concurrency-config",
+    pattern: exact("/tenant-concurrency-config"),
+    methods: ["GET"],
+    summary: "Live tenant concurrency config",
+    description:
+      "WR-565: the live per-tenant concurrency snapshot (the TenantConcurrencySnapshot server.getTenantConcurrency(tenant) returns — tenant, maxConcurrent, previous, overridden); the tenant query parameter is optional and reads the default domain when omitted, a tenant without an override reads back the default cap with overridden false; the getter is always mounted and always returns a snapshot, so there is no unconfigured 404 state; read-only, no audit event; revisions still go through the programmatic reviseTenantConcurrency.",
+    okDescription: "JSON tenant concurrency snapshot (four fields).",
+    queryParams: [
+      {
+        name: "tenant",
+        type: "string",
+        description: "Tenant whose concurrency cap to read; omitted reads the default domain.",
+      },
+    ],
+  },
+  {
     path: "/endpoint-retry-budget-config",
     pattern: exact("/endpoint-retry-budget-config"),
     methods: ["GET"],

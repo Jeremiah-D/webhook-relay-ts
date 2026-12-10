@@ -4062,7 +4062,12 @@ queue.getTenantConcurrencyStats();
   tenant reports the construction default with `overridden: false`), and
   `server.removeTenantConcurrency(tenant)` drops the override so the
   tenant falls back to the default (audited as
-  `tenant_concurrency_removed`). Revising one tenant from an unconfigured
+  `tenant_concurrency_removed`). The operator route
+  `GET /tenant-concurrency-config` (WR-565) reads back the same snapshot
+  over HTTP — the `tenant` query parameter is optional and omitted reads
+  the default domain (an unconfigured relay reads the unbounded
+  `Infinity` default as `null`, since JSON has no Infinity) — read-only,
+  no audit event. Revising one tenant from an unconfigured
   (`Infinity`) default works like any other — that tenant becomes capped
   while the rest stay unlimited. Three independent revision dimensions:
   WR-313 revises the relay-wide global cap, WR-321 revises one

@@ -11572,6 +11572,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/outbound-signing-config" ||
     // WR-561: live per-tenant retry-budget snapshot (the five fields).
     pathname === "/tenant-retry-budget-config" ||
+    // WR-565: live per-tenant concurrency snapshot (the four fields).
+    pathname === "/tenant-concurrency-config" ||
     // WR-562: live per-endpoint retry-budget snapshot (the three fields).
     pathname === "/endpoint-retry-budget-config" ||
     // WR-563: live delivery-window table (endpoint, window, timezone?, open).
@@ -15221,6 +15223,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-561: live per-tenant retry-budget snapshot.
     const isTenantRetryBudgetConfig =
       pathname === "/tenant-retry-budget-config";
+    // WR-565: live per-tenant concurrency snapshot.
+    const isTenantConcurrencyConfig =
+      pathname === "/tenant-concurrency-config";
     // WR-562: live per-endpoint retry-budget snapshot.
     const isEndpointRetryBudgetConfig =
       pathname === "/endpoint-retry-budget-config";
@@ -16321,6 +16326,40 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         });
         return;
       }
+      respondJson(res, 200, snapshot);
+      return;
+    }
+    if (isTenantConcurrencyConfig) {
+      // WR-565: live per-tenant concurrency snapshot — the same
+      // `TenantConcurrencySnapshot` `server.getTenantConcurrency(tenant)`
+      // returns, so the operator can confirm the live per-tenant cap
+      // for one tenant (or the default domain) at a given moment
+      // without grepping the startup config or waiting for a
+      // `reviseTenantConcurrency` echo. Same operator-token guard as
+      // the other operator endpoints (404 when no operatorToken — fail
+      // closed); a missing `tenant` query parameter reads the default
+      // domain (the getter takes a tenant string, `""` is the default
+      // tenant — an empty value counts as missing too, like the
+      // WR-561 route), and a tenant without an override reads back
+      // the default cap with `overridden: false`. The getter is always
+      // mounted (server.ts:28589 — the tenant gates are always
+      // constructed) and always returns a snapshot, so there is no
+      // unconfigured 404 state. The unbounded construction default is
+      // `Infinity` (tenant-concurrency.ts:86–94); JSON has no Infinity,
+      // so on the wire it reads as `null` (the WR-549 precedent) — a
+      // 200 with null can only mean unbounded here. The response is
+      // the snapshot verbatim — `previous` equals the live cap on a
+      // read. Read-only, no audit event. A revision (WR-328) or a
+      // removal moves this read-back immediately; no per-tenant
+      // in-flight concurrency rows are reported here.
+      const params = new URL(
+        req.url ?? "/tenant-concurrency-config",
+        "http://internal"
+      ).searchParams;
+      const tenantParam = params.get("tenant");
+      const snapshot = server.getTenantConcurrency!(
+        tenantParam === null || tenantParam.length === 0 ? "" : tenantParam
+      );
       respondJson(res, 200, snapshot);
       return;
     }
