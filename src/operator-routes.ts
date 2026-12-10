@@ -755,6 +755,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON circuit breaker probe config (two fields).",
   },
   {
+    path: "/outbound-signing-config",
+    pattern: exact("/outbound-signing-config"),
+    methods: ["GET"],
+    summary: "Live outbound signing config",
+    description:
+      "WR-560: the live outbound signing config metadata — the HMAC keyId when set plus the Ed25519 channel (enabled flag and keyId when set) — same source as server.getOutboundSigning(); 404 when outbound signing is not configured; read-only, no audit event; never carries key material (no HMAC secret, no Ed25519 private key) and no per-endpoint signing rows.",
+    okDescription: "JSON outbound signing config metadata (key ids only).",
+  },
+  {
     path: "/tls-pins-config",
     pattern: exact("/tls-pins-config"),
     methods: ["GET"],

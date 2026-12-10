@@ -1184,7 +1184,11 @@ reliability primitives that matter for any signed-payload pipeline.
   algorithms and header names never change, a send already in flight
   keeps the keys its wire request was stamped with, and the revision
   takes effect on the next send; `getOutboundSigning()` returns the
-  live config. A real revision is audited as `outbound_signing_revised`
+  live config. The live config metadata is readable without a revision
+  via the operator route `GET /outbound-signing-config` (WR-560), which
+  answers the HMAC key id and the Ed25519 channel (enabled flag and key
+  id) — never key material — and 404s while signing is unconfigured.
+  A real revision is audited as `outbound_signing_revised`
   with only the key id and the changed field names — never key
   material. No persistence: a restart returns to the construction
   values.

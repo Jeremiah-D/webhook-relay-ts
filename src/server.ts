@@ -11568,6 +11568,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/circuit-breaker-config" ||
     // WR-559: live fleet-wide half-open probe defaults (the two fields).
     pathname === "/circuit-breaker-probe-config" ||
+    // WR-560: live outbound signing config metadata (key ids only).
+    pathname === "/outbound-signing-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
     pathname === "/tls-pins-config" ||
     // WR-557: live per-tenant egress residency allowlist.
@@ -15206,6 +15208,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-559: live fleet-wide half-open probe defaults.
     const isCircuitBreakerProbeConfig =
       pathname === "/circuit-breaker-probe-config";
+    // WR-560: live outbound signing config metadata.
+    const isOutboundSigningConfig = pathname === "/outbound-signing-config";
     // WR-556: live outbound TLS pin whitelist.
     const isTlsPinsConfig = pathname === "/tls-pins-config";
     // WR-557: live per-tenant egress residency allowlist.
@@ -16219,6 +16223,45 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       }
       const { halfOpenMaxInFlight, halfOpenRetryMs } = snapshot;
       respondJson(res, 200, { halfOpenMaxInFlight, halfOpenRetryMs });
+      return;
+    }
+    if (isOutboundSigningConfig) {
+      // WR-560: live outbound signing config metadata — the HMAC keyId
+      // when set plus the Ed25519 channel (enabled flag and keyId when
+      // set), the same source `server.getOutboundSigning()` returns, so
+      // the operator can confirm the live signing state at a given
+      // moment without grepping the startup config or waiting for a
+      // `reviseOutboundSigning` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed); when signing itself is unconfigured the endpoint 404s
+      // without leaking anything. The getter is always mounted and
+      // returns undefined while signing is off, so an undefined
+      // snapshot is the unconfigured signal. Read-only, no audit event.
+      // The response carries non-key metadata only: the HMAC key value
+      // and the Ed25519 private key never enter it, and unset fields
+      // are omitted. A revision (WR-430) moves this read-back
+      // immediately; per-endpoint signing rows do not exist (signing
+      // is global-only) and are never reported here.
+      const snapshot = server.getOutboundSigning?.();
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "outbound signing is not configured",
+        });
+        return;
+      }
+      const body: {
+        keyId?: string;
+        ed25519?: { enabled: boolean; keyId?: string };
+      } = {};
+      if (snapshot.keyId !== undefined) body.keyId = snapshot.keyId;
+      if (snapshot.ed25519 !== undefined) {
+        const channel: { enabled: boolean; keyId?: string } = { enabled: true };
+        if (snapshot.ed25519.keyId !== undefined) {
+          channel.keyId = snapshot.ed25519.keyId;
+        }
+        body.ed25519 = channel;
+      }
+      respondJson(res, 200, body);
       return;
     }
     if (isTlsPinsConfig) {
