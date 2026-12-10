@@ -978,6 +978,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/endpoint-retry-policies-config",
+    pattern: exact("/endpoint-retry-policies-config"),
+    methods: ["GET"],
+    summary: "Live endpoint retry policies config",
+    description:
+      "WR-576: the live endpoint retry-policy table (the Array<{ endpoint, policyName?, statusPolicy? }> server.getRetryPolicies() returns — one row per endpoint carrying a named policy, a per-status policy, or both, in endpoint order; endpoints on the global config are not listed); an empty table reads back [] (there is no unconfigured state — the getter is always mounted); no query parameters, no tenant parameter — the queue's retry-policy maps are keyed by endpoint alone; read-only, no audit event; revisions still go through the programmatic reviseEndpointRetryPolicy / removeEndpointRetryPolicy.",
+    okDescription: "JSON endpoint retry policy table (endpoint rows).",
+  },
+  {
     path: "/endpoint-quota-config",
     pattern: exact("/endpoint-quota-config"),
     methods: ["GET"],

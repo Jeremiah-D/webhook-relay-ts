@@ -2840,7 +2840,10 @@ server.getRetryPolicies();                                 // every configured e
 - **Read-back** — the operator route `GET /endpoint-retry-policy-config`
   (WR-564) answers the live snapshot verbatim (`policyName` and/or
   `statusPolicy`), 400 without an `endpoint` query parameter and 404
-  while the endpoint has no policy on either layer.
+  while the endpoint has no policy on either layer. The full table
+  reads back on `GET /endpoint-retry-policies-config` (WR-576) — one
+  row per endpoint carrying a policy on either layer, in endpoint
+  order, `[]` while no endpoint carries a policy.
 
 ### Live revision of endpoint concurrency limits (WR-321)
 

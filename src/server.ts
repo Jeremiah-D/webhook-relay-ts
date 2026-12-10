@@ -11596,6 +11596,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/delivery-windows-config" ||
     // WR-564: live per-endpoint retry-policy snapshot (policyName?, statusPolicy?).
     pathname === "/endpoint-retry-policy-config" ||
+    // WR-576: live endpoint retry-policy table (endpoint rows).
+    pathname === "/endpoint-retry-policies-config" ||
     // WR-566: live per-endpoint delivery-quota snapshot (limit, delayed, hasOverride).
     pathname === "/endpoint-quota-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
@@ -15255,6 +15257,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-564: live per-endpoint retry-policy snapshot.
     const isEndpointRetryPolicyConfig =
       pathname === "/endpoint-retry-policy-config";
+    // WR-576: live endpoint retry-policy table.
+    const isEndpointRetryPoliciesConfig =
+      pathname === "/endpoint-retry-policies-config";
     // WR-566: live per-endpoint delivery-quota snapshot.
     const isEndpointQuotaConfig = pathname === "/endpoint-quota-config";
     // WR-570: live per-endpoint bulkhead snapshot.
@@ -16518,6 +16523,32 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, policy);
+      return;
+    }
+    if (isEndpointRetryPoliciesConfig) {
+      // WR-576: live endpoint retry-policy table — the same
+      // `Array<{ endpoint, policyName?, statusPolicy? }>`
+      // `server.getRetryPolicies()` returns, so the operator can see at
+      // a glance which retry policy every endpoint carries without
+      // querying one endpoint at a time or grepping the startup
+      // config. Same operator-token guard as the other operator
+      // endpoints (404 when no operatorToken — fail closed). There is
+      // no 404 state here: the getter is always mounted and the
+      // per-endpoint assignment maps are always present, so an empty
+      // table reads back `[]`. The response is the table verbatim —
+      // one row per endpoint carrying a named policy, a per-status
+      // policy, or both, in endpoint order (the status layer is the
+      // normalized copy, multiplier default 2) — and carries no
+      // per-endpoint live retry-state rows (attempt counts, next retry
+      // timestamps stay on the delivery path) and no named-policy
+      // registry rows (the registry itself is never exposed, only the
+      // per-endpoint assignments). Read-only, no audit event. A
+      // revision (WR-320) or a removal moves this read-back
+      // immediately — a detached layer drops its row only when the
+      // endpoint has no policy left on either layer; the
+      // single-endpoint shape stays on GET
+      // /endpoint-retry-policy-config (WR-564).
+      respondJson(res, 200, server.getRetryPolicies());
       return;
     }
     if (isEndpointQuotaConfig) {
