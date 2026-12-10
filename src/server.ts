@@ -11598,6 +11598,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/endpoint-retry-policy-config" ||
     // WR-576: live endpoint retry-policy table (endpoint rows).
     pathname === "/endpoint-retry-policies-config" ||
+    // WR-577: live holiday-calendar table (endpoint rows).
+    pathname === "/holiday-calendars-config" ||
     // WR-566: live per-endpoint delivery-quota snapshot (limit, delayed, hasOverride).
     pathname === "/endpoint-quota-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
@@ -15260,6 +15262,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-576: live endpoint retry-policy table.
     const isEndpointRetryPoliciesConfig =
       pathname === "/endpoint-retry-policies-config";
+    // WR-577: live holiday-calendar table.
+    const isHolidayCalendarsConfig =
+      pathname === "/holiday-calendars-config";
     // WR-566: live per-endpoint delivery-quota snapshot.
     const isEndpointQuotaConfig = pathname === "/endpoint-quota-config";
     // WR-570: live per-endpoint bulkhead snapshot.
@@ -16549,6 +16554,40 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // single-endpoint shape stays on GET
       // /endpoint-retry-policy-config (WR-564).
       respondJson(res, 200, server.getRetryPolicies());
+      return;
+    }
+    if (isHolidayCalendarsConfig) {
+      // WR-577: live holiday-calendar listing — the same
+      // `Array<{ endpoint } & HolidayCalendarSnapshot>`
+      // `server.getHolidayCalendars()` returns, so the operator can
+      // confirm which endpoints carry a holiday calendar and what each
+      // calendar says (strategy, dates, region, explicit holidayWindow)
+      // at a given moment without grepping the startup config or
+      // waiting for a `reviseEndpointHolidays` echo. Same
+      // operator-token guard as the other operator endpoints (404 when
+      // no operatorToken — fail closed). The getter is only mounted
+      // once delivery windows are configured (startup
+      // `retry.deliveryWindow`), so an absent getter is the
+      // unconfigured signal; the 404 text is the bare phrase from the
+      // reviseEndpointHolidays "must restart" Error (WR-541 precedent
+      // — revise has no live enable path). The response is the table
+      // verbatim — one row per calendar-configured endpoint, in
+      // first-configured order (plain windows before timezone windows),
+      // including endpoints whose window has never parked a delivery —
+      // and carries no per-endpoint live window-parking state (no
+      // `open` flag, no window spec, no parked-delivery counts). The
+      // single-endpoint shape stays on the programmatic
+      // `getEndpointHolidays(endpoint)` getter (no route). Read-only,
+      // no audit event. A revision (WR-318) or a removal moves this
+      // read-back immediately.
+      const calendars = server.getHolidayCalendars?.();
+      if (calendars === undefined) {
+        respondJson(res, 404, {
+          error: "delivery windows are not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, calendars);
       return;
     }
     if (isEndpointQuotaConfig) {

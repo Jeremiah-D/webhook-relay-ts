@@ -554,6 +554,9 @@ reliability primitives that matter for any signed-payload pipeline.
   ones whose window has never parked a delivery, with the full dates
   and explicit `holidayWindow` (an absent `holidayWindow` means the
   default first-half shrink, so a snapshot round-trips losslessly).
+  The full table reads back on `GET /holiday-calendars-config`
+  (WR-577) — one row per calendar-configured endpoint, 404 while
+  delivery windows are unconfigured.
   Effect timing follows the window: widening a calendar never flushes
   an already-parked delivery early, narrowing re-parks on the next
   trigger to the new opening instant, and removing the delivery window

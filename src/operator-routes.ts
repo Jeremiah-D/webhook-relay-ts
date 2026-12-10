@@ -987,6 +987,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON endpoint retry policy table (endpoint rows).",
   },
   {
+    path: "/holiday-calendars-config",
+    pattern: exact("/holiday-calendars-config"),
+    methods: ["GET"],
+    summary: "Live holiday calendars config",
+    description:
+      "WR-577: the live holiday-calendar table (the Array<{ endpoint } & HolidayCalendarSnapshot> server.getHolidayCalendars() returns — one row per calendar-configured endpoint, in first-configured order, each with the full snapshot: region when set, strategy, sorted dates, and the explicit holidayWindow when one was configured); 404 when delivery windows are not configured; read-only, no audit event; revisions still go through the programmatic reviseEndpointHolidays / removeEndpointHolidays.",
+    okDescription: "JSON holiday calendar table (endpoint rows).",
+  },
+  {
     path: "/endpoint-quota-config",
     pattern: exact("/endpoint-quota-config"),
     methods: ["GET"],
