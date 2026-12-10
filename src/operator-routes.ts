@@ -828,6 +828,27 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/endpoint-quota-config",
+    pattern: exact("/endpoint-quota-config"),
+    methods: ["GET"],
+    summary: "Live endpoint quota config",
+    description:
+      "WR-566: the live per-endpoint delivery-quota snapshot (the EndpointQuotaSnapshot server.getEndpointQuota(endpoint, tenant?) returns — limit, delayed, hasOverride); 400 when the endpoint query parameter is missing, an endpoint without an override reads back the constructor default with hasOverride false; the tenant query parameter is optional and reads that tenant's quota instance when given, the default tenant when omitted; 404 when endpoint quotas are not configured; read-only, no audit event; revisions still go through the programmatic reviseEndpointQuota / removeEndpointQuota.",
+    okDescription: "JSON per-endpoint delivery quota snapshot (three fields).",
+    queryParams: [
+      {
+        name: "endpoint",
+        type: "string",
+        description: "Target URL of the endpoint whose delivery quota to read.",
+      },
+      {
+        name: "tenant",
+        type: "string",
+        description: "Tenant whose quota instance to read; omitted reads the default tenant.",
+      },
+    ],
+  },
+  {
     path: "/delivery-windows-config",
     pattern: exact("/delivery-windows-config"),
     methods: ["GET"],

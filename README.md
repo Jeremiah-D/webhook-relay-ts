@@ -2874,6 +2874,11 @@ server.removeEndpointQuota("https://payments/hook");      // drop the override, 
   (`msUntilToken`) divides by the endpoint's live limit, so a raised
   budget shortens the wait and a lowered one lengthens it. All three
   methods are `tenant`-scoped (omitted means the default tenant).
+- **Read-back** — the operator route `GET /endpoint-quota-config`
+  (WR-566) answers the live snapshot verbatim (`limit`, `delayed`,
+  `hasOverride`), 400 without an `endpoint` query parameter and 404
+  while endpoint quotas are not configured; the optional `tenant`
+  query parameter scopes the read to that tenant's quota instance.
 
 ## Declarative config snapshots (export / apply / rollback)
 
