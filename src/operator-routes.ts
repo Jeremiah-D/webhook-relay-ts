@@ -1028,6 +1028,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/endpoint-delivery-window-config",
+    pattern: exact("/endpoint-delivery-window-config"),
+    methods: ["GET"],
+    summary: "Live endpoint delivery window config",
+    description:
+      "WR-585: the live per-endpoint delivery-window snapshot (the DeliveryWindowSnapshot server.getEndpointDeliveryWindow(endpoint) returns — endpoint echo, the raw window spec, and the IANA timezone when it is a timezone window); 400 when the endpoint query parameter is missing, 404 when delivery windows are not configured or when the endpoint carries no window; read-only, no audit event; revisions still go through the programmatic reviseDeliveryWindow / reviseTzDeliveryWindow / removeDeliveryWindow.",
+    okDescription: "JSON per-endpoint delivery window snapshot (endpoint, window, timezone).",
+    queryParams: [
+      {
+        name: "endpoint",
+        type: "string",
+        description: "Target URL of the endpoint whose delivery window to read.",
+      },
+    ],
+  },
+  {
     path: "/endpoint-body-limits-config",
     pattern: exact("/endpoint-body-limits-config"),
     methods: ["GET"],

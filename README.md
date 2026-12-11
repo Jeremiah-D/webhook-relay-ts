@@ -529,7 +529,10 @@ reliability primitives that matter for any signed-payload pipeline.
   `getDeliveryWindowStats()` never lists. The same listing is readable
   over HTTP via the operator route `GET /delivery-windows-config`
   (WR-563), which answers the full table verbatim and 404s while
-  delivery windows are unconfigured. Effect timing: the delivery
+  delivery windows are unconfigured. The single-endpoint read-back
+  `GET /endpoint-delivery-window-config?endpoint=<url>` (WR-585)
+  answers the same snapshot for one endpoint verbatim and 404s when
+  the endpoint carries no window. Effect timing: the delivery
   gate re-reads the live window on every trigger and already-armed
   timers are never re-armed — widening never flushes a parked delivery
   early (it goes out when its old timer fires and the gate finds the

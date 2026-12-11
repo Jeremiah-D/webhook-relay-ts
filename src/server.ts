@@ -10496,6 +10496,13 @@ export interface RelayServer extends Server {
    */
   getDeliveryWindows?: () => DeliveryWindowListEntry[];
   /**
+   * WR-585: live delivery-window snapshot for one endpoint — the
+   * configured spec plus the IANA zone when it is a timezone window.
+   * `undefined` when the endpoint has no window. Set only when
+   * `retry.deliveryWindow` was configured.
+   */
+  getEndpointDeliveryWindow?: (endpoint: string) => DeliveryWindowSnapshot | undefined;
+  /**
    * WR-318: set (or replace) one endpoint's live holiday calendar at
    * runtime — no restart. The endpoint must already have a delivery
    * window (the window itself is revised via `reviseDeliveryWindow`).
@@ -11604,6 +11611,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/holiday-calendars-config" ||
     // WR-584: live per-endpoint holiday-calendar snapshot (region, strategy, dates, holidayWindow?).
     pathname === "/endpoint-holiday-calendar-config" ||
+    // WR-585: live per-endpoint delivery-window snapshot (endpoint, window, timezone?).
+    pathname === "/endpoint-delivery-window-config" ||
     // WR-578: live per-endpoint body-limit ruleset (pattern rows).
     pathname === "/endpoint-body-limits-config" ||
     // WR-579: live per-endpoint response assertion rule table (endpoint rows).
@@ -15284,6 +15293,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-584: live per-endpoint holiday-calendar snapshot.
     const isEndpointHolidayCalendarConfig =
       pathname === "/endpoint-holiday-calendar-config";
+    // WR-585: live per-endpoint delivery-window snapshot.
+    const isEndpointDeliveryWindowConfig =
+      pathname === "/endpoint-delivery-window-config";
     // WR-578: live per-endpoint body-limit ruleset.
     const isEndpointBodyLimitsConfig =
       pathname === "/endpoint-body-limits-config";
@@ -16704,6 +16716,57 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       if (snapshot === undefined) {
         respondJson(res, 404, {
           error: "holiday calendar is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, snapshot);
+      return;
+    }
+    if (isEndpointDeliveryWindowConfig) {
+      // WR-585: live per-endpoint delivery-window snapshot — the same
+      // `DeliveryWindowSnapshot`
+      // `server.getEndpointDeliveryWindow(endpoint)` returns, so the operator
+      // can confirm what one endpoint's delivery window says (the raw
+      // spec, plus the IANA zone for timezone windows) at a given
+      // moment without grepping the startup config or waiting for a
+      // `reviseDeliveryWindow` echo. Same operator-token guard as
+      // the other operator endpoints (404 when no operatorToken — fail
+      // closed); a missing or empty `endpoint` query parameter 400s
+      // (the WR-558 shape — the getter needs a target URL to look
+      // up). The getter is only mounted once delivery windows are
+      // configured (startup `retry.deliveryWindow`), so an absent
+      // getter is the unconfigured signal; the 404 text is the bare
+      // phrase from the reviseDeliveryWindow "must restart" Error
+      // (WR-541 precedent — revise has no live enable path). An
+      // endpoint that carries no window 404s with the parallel
+      // single-endpoint phrase — the getter returns `undefined` for
+      // it, which is distinct from the getter being absent. The
+      // response is the snapshot verbatim — endpoint echo, the raw
+      // window spec, and the timezone when set (an absent timezone
+      // means a UTC window) — and carries no per-endpoint live
+      // window-parking state (no `open` flag). The full table stays
+      // on GET /delivery-windows-config (WR-563). Read-only, no audit
+      // event. A revision (WR-317) or a removal moves this read-back
+      // immediately.
+      const params = new URL(
+        req.url ?? "/endpoint-delivery-window-config",
+        "http://internal"
+      ).searchParams;
+      const endpoint = params.get("endpoint");
+      if (endpoint === null || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint query parameter is required" });
+        return;
+      }
+      if (server.getEndpointDeliveryWindow === undefined) {
+        respondJson(res, 404, {
+          error: "delivery windows are not configured",
+        });
+        return;
+      }
+      const snapshot = server.getEndpointDeliveryWindow(endpoint);
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "delivery window is not configured",
         });
         return;
       }
@@ -29795,6 +29858,11 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   // `retry.deliveryWindow` was configured.
   if (opts.retry?.deliveryWindow !== undefined) {
     server.getDeliveryWindows = (): DeliveryWindowListEntry[] => queue.getDeliveryWindows();
+    // WR-585: live per-endpoint delivery-window snapshot. Same mount
+    // condition as the listing above.
+    server.getEndpointDeliveryWindow = (
+      endpoint: string
+    ): DeliveryWindowSnapshot | undefined => queue.getEndpointDeliveryWindow(endpoint);
   }
 
   // WR-318: live holiday-calendar revision / removal for one endpoint.
