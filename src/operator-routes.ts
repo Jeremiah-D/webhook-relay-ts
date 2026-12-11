@@ -1098,6 +1098,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON outbound SSRF guard allowlist table (endpoint rows).",
   },
   {
+    path: "/response-guard-config",
+    pattern: exact("/response-guard-config"),
+    methods: ["GET"],
+    summary: "Live response guard config",
+    description:
+      "WR-592: the live per-endpoint downstream response guard snapshot (the ResponseGuardConfig server.getResponseGuard(endpoint) returns — maxResponseBytes when a cap is named, verifyContentDigest when digest verification is on); 400 when the endpoint query parameter is missing, 404 when the endpoint carries no guard; read-only, no audit event; revisions still go through the programmatic reviseResponseGuard.",
+    okDescription: "JSON per-endpoint response guard snapshot (maxResponseBytes, verifyContentDigest).",
+    queryParams: [
+      {
+        name: "endpoint",
+        type: "string",
+        description: "Target URL of the endpoint whose response guard to read.",
+      },
+    ],
+  },
+  {
     path: "/endpoint-body-limits-config",
     pattern: exact("/endpoint-body-limits-config"),
     methods: ["GET"],

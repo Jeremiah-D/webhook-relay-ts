@@ -5872,8 +5872,10 @@ const server = createRelayServer({
   `Error`; a same-value revision is a silent no-op. A real revision is
   audited as `response_guard_revised` (`endpoint` plus `previous` /
   `current`); `server.getResponseGuard(endpoint)` returns a copy of the
-  live entry. This is the revision entry point only — WR-168 owns the
-  digest-verification mechanism and WR-169 the cap mechanism.
+  live entry, and the live guard reads back over HTTP as operator
+  `GET /response-guard-config?endpoint=<targetUrl>` (WR-592) — 404 when
+  the endpoint carries no guard. This is the revision entry point only
+  — WR-168 owns the digest-verification mechanism and WR-169 the cap mechanism.
 
 ## Outbound redirect following (opt-in)
 

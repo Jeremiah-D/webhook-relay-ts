@@ -11648,6 +11648,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/operator-rate-limit-stats" ||
     // WR-591: live outbound SSRF guard allowlist table (endpoint → true).
     pathname === "/outbound-ssrf-allowlist-config" ||
+    // WR-592: live per-endpoint downstream response guard snapshot (maxResponseBytes?, verifyContentDigest?).
+    pathname === "/response-guard-config" ||
     // WR-566: live per-endpoint delivery-quota snapshot (limit, delayed, hasOverride).
     pathname === "/endpoint-quota-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
@@ -15352,6 +15354,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-591: live outbound SSRF guard allowlist table.
     const isOutboundSsrfAllowlistConfig =
       pathname === "/outbound-ssrf-allowlist-config";
+    // WR-592: live per-endpoint downstream response guard snapshot.
+    const isResponseGuardConfig = pathname === "/response-guard-config";
     // WR-566: live per-endpoint delivery-quota snapshot.
     const isEndpointQuotaConfig = pathname === "/endpoint-quota-config";
     // WR-570: live per-endpoint bulkhead snapshot.
@@ -17152,6 +17156,46 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // moves this read-back immediately — a removed endpoint leaves
       // the table at once.
       respondJson(res, 200, server.getOutboundSsrfAllowlist!());
+      return;
+    }
+    if (isResponseGuardConfig) {
+      // WR-592: live per-endpoint downstream response guard snapshot — the same
+      // `ResponseGuardConfig` `server.getResponseGuard(endpoint)` returns, so the
+      // operator can confirm the body cap and digest-verification switch one
+      // endpoint carries at a given moment without grepping the startup config
+      // or waiting for a `reviseResponseGuard` echo. Same operator-token guard
+      // as the other operator endpoints (404 when no operatorToken — fail
+      // closed); a missing or empty `endpoint` query parameter 400s (the
+      // WR-558 shape — the getter needs a target URL to look up), and an
+      // endpoint that carries no guard 404s without leaking anything. The
+      // getter is always mounted (WR-380: the live record is seeded from
+      // startup `responseGuard` and defaults to `{}`), so an absent entry is
+      // the unconfigured signal; the 404 text is the parallel
+      // single-endpoint phrase (no revise Error carries one — revise has
+      // no live enable path). The response is the snapshot verbatim — the
+      // named cap when set, the digest switch when on — and carries no
+      // per-endpoint live failure counts (those stay on the
+      // `integrity_mismatch` / `response_too_large` audit events and the
+      // delivery metrics). Read-only, no audit event. A revision (WR-380)
+      // moves this read-back immediately — a null-cleared endpoint's guard
+      // leaves the read-back at once.
+      const params = new URL(
+        req.url ?? "/response-guard-config",
+        "http://internal"
+      ).searchParams;
+      const endpoint = params.get("endpoint");
+      if (endpoint === null || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint query parameter is required" });
+        return;
+      }
+      const snapshot = server.getResponseGuard?.(endpoint);
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "response guard is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, snapshot);
       return;
     }
     if (isEndpointQuotaConfig) {
