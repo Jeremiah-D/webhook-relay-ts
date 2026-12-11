@@ -1062,6 +1062,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON global rate limit stats snapshot (messagesPerSec, maxBurst, delayedTotal, queuedDepth, availableTokens).",
   },
   {
+    path: "/global-concurrency-stats",
+    pattern: exact("/global-concurrency-stats"),
+    methods: ["GET"],
+    summary: "Live global concurrency stats",
+    description:
+      "WR-588: the live relay-level global concurrency-gate stats (the GlobalConcurrencyStats server.getGlobalConcurrencyStats() returns — the configured maxConcurrent cap, the live inFlight count, the FIFO queuedDepth, and the cumulative waitsTotal); no query parameters — the gate is relay-wide, not per-endpoint; the gate is always constructed (WR-313), so there is no unconfigured state and no 404; read-only, no audit event; revisions still go through the programmatic setGlobalConcurrency (WR-313).",
+    okDescription: "JSON global concurrency stats snapshot (maxConcurrent, inFlight, queuedDepth, waitsTotal).",
+  },
+  {
     path: "/endpoint-body-limits-config",
     pattern: exact("/endpoint-body-limits-config"),
     methods: ["GET"],

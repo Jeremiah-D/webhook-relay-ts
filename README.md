@@ -4020,7 +4020,12 @@ queue.getGlobalConcurrencyStats();
   same-value revision is a silent no-op. A real revision is audited
   as `global_concurrency_revised` with the previous/current cap, and
   `relay_global_concurrency_wait_total` appears/disappears with the
-  live cap (`Infinity` = absent).
+  live cap (`Infinity` = absent). The operator read-back is
+  `GET /global-concurrency-stats` (WR-588): the live
+  `{ maxConcurrent, inFlight, queuedDepth, waitsTotal }` snapshot —
+  the unbounded cap reads as `null` on the wire (JSON has no
+  `Infinity`); there is no 404 state, since the gate is always
+  constructed.
 - **Shutdown-safe** — the gate is promise-FIFO only (no timers, nothing
   to unref); `stop()`/`shutdown()` wake every waiter, whose liveness
   check bails it out instead of dispatching, so a shutdown waits only

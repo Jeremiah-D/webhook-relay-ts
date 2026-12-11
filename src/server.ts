@@ -11640,6 +11640,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/delivery-receipts-config" ||
     // WR-587: live relay-level global outbound rate-limit stats (messagesPerSec, maxBurst, delayedTotal, queuedDepth, availableTokens).
     pathname === "/global-rate-limit-stats" ||
+    // WR-588: live relay-level global concurrency-gate stats (maxConcurrent, inFlight, queuedDepth, waitsTotal).
+    pathname === "/global-concurrency-stats" ||
     // WR-566: live per-endpoint delivery-quota snapshot (limit, delayed, hasOverride).
     pathname === "/endpoint-quota-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
@@ -15332,6 +15334,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-587: live relay-level global outbound rate-limit stats.
     const isGlobalRateLimitStats =
       pathname === "/global-rate-limit-stats";
+    // WR-588: live relay-level global concurrency-gate stats.
+    const isGlobalConcurrencyStats =
+      pathname === "/global-concurrency-stats";
     // WR-566: live per-endpoint delivery-quota snapshot.
     const isEndpointQuotaConfig = pathname === "/endpoint-quota-config";
     // WR-570: live per-endpoint bulkhead snapshot.
@@ -16995,6 +17000,31 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, snapshot);
+      return;
+    }
+    if (isGlobalConcurrencyStats) {
+      // WR-588: live relay-level global concurrency-gate stats — the
+      // same `{ maxConcurrent, inFlight, queuedDepth, waitsTotal }`
+      // `server.getGlobalConcurrencyStats()` returns, so the operator
+      // can confirm the relay-wide concurrency cap, the live in-flight
+      // count, the FIFO waiter depth, and the cumulative waiter count
+      // at a given moment without grepping the startup config or
+      // waiting for a `setGlobalConcurrency` echo. Same operator-token
+      // guard as the other operator endpoints (404 when no
+      // operatorToken — fail closed). No query parameters — the gate
+      // is relay-wide, not per-endpoint. The getter is always mounted
+      // (WR-313: the gate is always constructed), so there is no
+      // unconfigured state and no 404 branch (WR-574 precedent). The
+      // unbounded construction default is `Infinity`
+      // (global-concurrency.ts:41); JSON has no Infinity, so on the
+      // wire it reads as `null` (JSON.stringify turns Infinity into
+      // null) — a 200 with null can only mean unbounded here, since
+      // this route never 404s (WR-475 coalesce precedent). The
+      // response is the snapshot verbatim and carries no per-endpoint
+      // concurrency rows (those stay on
+      // `getEndpointConcurrency()`). Read-only, no audit event. A
+      // revision (WR-313) moves this read-back immediately.
+      respondJson(res, 200, server.getGlobalConcurrencyStats());
       return;
     }
     if (isEndpointQuotaConfig) {
