@@ -1030,6 +1030,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/chaos-rules-config",
+    pattern: exact("/chaos-rules-config"),
+    methods: ["GET"],
+    summary: "Live chaos rules config",
+    description:
+      "WR-581: the live chaos drill rule table (the Record<string, ChaosFaultRule> server.getChaosRules() returns — one rule per endpoint, keyed by endpoint, each with exactly the fault fields configured: latencyMs, resetConnection, or statusCode); an empty table reads back {} (there is no unconfigured state — the getter is always mounted); no query parameters, no tenant parameter — the rules are keyed by endpoint alone; read-only, no audit event; revisions still go through the programmatic reviseChaosRules.",
+    okDescription: "JSON chaos drill rule table (endpoint rows).",
+  },
+  {
     path: "/endpoint-quota-config",
     pattern: exact("/endpoint-quota-config"),
     methods: ["GET"],

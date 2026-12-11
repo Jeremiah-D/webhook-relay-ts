@@ -3681,6 +3681,8 @@ createRelayServer({
   attempt already in flight keeps the rule it read. With no `chaos`
   configured, revision throws `Error`: enabling a drill requires a
   restart. `getChaosRules()` returns a defensive copy of the live rules.
+  The full rule table reads back on `GET /chaos-rules-config` (WR-581) —
+  one rule per endpoint, keyed by endpoint, `{}` when no drill is live.
 
 ## Dynamic endpoint registry (opt-in)
 
