@@ -1080,6 +1080,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON header-forwarding rule table (endpoint rows).",
   },
   {
+    path: "/operator-rate-limit-stats",
+    pattern: exact("/operator-rate-limit-stats"),
+    methods: ["GET"],
+    summary: "Live operator rate limit stats",
+    description:
+      "WR-590: the live operator-plane rate-limit stats (the OperatorRateLimitStats server.getOperatorRateLimitStats() returns — the enabled flag, the configured budgetPerMinute, the keyBy attribution mode, and the live per-client sliding-window rows { clientKey, plane, admittedInWindow, budgetPerMinute, windowResetsInMs }); 404 when the operator rate limit is not configured; no query parameters — the limiter is relay-wide, not per-endpoint; read-only, no audit event; the limiter is a startup-only configuration (operatorRateLimit), there is no live revision entry; a client key never carries a raw credential (keyBy \"token\" keys by the SHA-256 digest of the presented bearer, \"ip\" by source IP); denial counts stay on relay_operator_ratelimited_total, not on this snapshot.",
+    okDescription: "JSON operator rate limit stats snapshot (enabled, budgetPerMinute, keyBy, clients).",
+  },
+  {
     path: "/endpoint-body-limits-config",
     pattern: exact("/endpoint-body-limits-config"),
     methods: ["GET"],

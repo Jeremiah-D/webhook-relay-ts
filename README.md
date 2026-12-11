@@ -1163,7 +1163,9 @@ reliability primitives that matter for any signed-payload pipeline.
   deterministic tests. Denials are exported as
   `relay_operator_ratelimited_total{plane}` (activity-gated — absent until
   the first denial), and the live windows are observable via
-  `server.getOperatorRateLimitStats()`.
+  `server.getOperatorRateLimitStats()`. The operator route
+  `GET /operator-rate-limit-stats` (WR-590) reads that snapshot back
+  verbatim — 404 when the limiter was never configured.
 - Inbound request body limit (`maxBodyBytes`, `DEFAULT_MAX_BODY_BYTES` = 1 MiB):
   a POST whose body exceeds the budget is answered 413 and audited as
   `rejected` (reason `body_too_large`). Two lines of defense: the declared

@@ -11644,6 +11644,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/global-concurrency-stats" ||
     // WR-589: live per-endpoint header-forwarding rule table (endpoint → allow/deny patterns).
     pathname === "/forward-headers-config" ||
+    // WR-590: live operator-plane rate-limit stats (enabled, budgetPerMinute, keyBy, clients).
+    pathname === "/operator-rate-limit-stats" ||
     // WR-566: live per-endpoint delivery-quota snapshot (limit, delayed, hasOverride).
     pathname === "/endpoint-quota-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
@@ -15342,6 +15344,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-589: live per-endpoint header-forwarding rule table.
     const isForwardHeadersConfig =
       pathname === "/forward-headers-config";
+    // WR-590: live operator-plane rate-limit stats.
+    const isOperatorRateLimitStats =
+      pathname === "/operator-rate-limit-stats";
     // WR-566: live per-endpoint delivery-quota snapshot.
     const isEndpointQuotaConfig = pathname === "/endpoint-quota-config";
     // WR-570: live per-endpoint bulkhead snapshot.
@@ -17085,6 +17090,41 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
           ])
         )
       );
+      return;
+    }
+    if (isOperatorRateLimitStats) {
+      // WR-590: live operator-plane rate-limit stats — the same
+      // `{ enabled, budgetPerMinute, keyBy, clients }`
+      // `server.getOperatorRateLimitStats()` returns, so the operator
+      // can confirm the live per-client sliding-window state of the
+      // operator-plane limiter at a given moment without grepping the
+      // startup config. Same operator-token guard as the other
+      // operator endpoints (404 when no operatorToken — fail closed).
+      // No query parameters — the limiter is relay-wide, not
+      // per-endpoint. The getter is only mounted once the limiter is
+      // configured (startup `operatorRateLimit`), so an absent getter
+      // is the unconfigured signal; the 404 text is a newly coined
+      // phrase in the WR-541 parallel shape — no revise Error carries
+      // a "must restart" text for this startup-only option. The
+      // response is the snapshot verbatim: the enabled flag, the
+      // configured budget, the keyBy mode, and one row per live
+      // client — the key is the SHA-256 digest of the presented
+      // bearer in `token` mode (the raw credential never lands in a
+      // key, a log, or a metric) or the source IP in `ip` mode, the
+      // plane is `single` or `operator`, and windowResetsInMs is the
+      // ms until the client's window fully resets. The snapshot
+      // carries no per-plane denial counts (those stay on
+      // `relay_operator_ratelimited_total`). Read-only, no audit
+      // event. The limiter has no live revision entry — a restart is
+      // the only way its budget or keyBy moves.
+      const snapshot = server.getOperatorRateLimitStats?.();
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "operator rate limit is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, snapshot);
       return;
     }
     if (isEndpointQuotaConfig) {

@@ -104,6 +104,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/global-rate-limit-stats", ["GET"]],
   ["/global-concurrency-stats", ["GET"]],
   ["/forward-headers-config", ["GET"]],
+  ["/operator-rate-limit-stats", ["GET"]],
   ["/endpoint-body-limits-config", ["GET"]],
   ["/response-assertions-config", ["GET"]],
   ["/canary-rollout-config", ["GET"]],
