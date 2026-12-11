@@ -11588,6 +11588,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/outbound-signing-config" ||
     // WR-561: live per-tenant retry-budget snapshot (the five fields).
     pathname === "/tenant-retry-budget-config" ||
+    // WR-583: live per-tenant monthly delivery-budget snapshot (tenant, deliveriesPerMonth, previous, overridden).
+    pathname === "/tenant-budget-config" ||
     // WR-565: live per-tenant concurrency snapshot (the four fields).
     pathname === "/tenant-concurrency-config" ||
     // WR-562: live per-endpoint retry-budget snapshot (the three fields).
@@ -15257,6 +15259,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-561: live per-tenant retry-budget snapshot.
     const isTenantRetryBudgetConfig =
       pathname === "/tenant-retry-budget-config";
+    // WR-583: live per-tenant monthly delivery-budget snapshot.
+    const isTenantBudgetConfig = pathname === "/tenant-budget-config";
     // WR-565: live per-tenant concurrency snapshot.
     const isTenantConcurrencyConfig =
       pathname === "/tenant-concurrency-config";
@@ -16403,6 +16407,43 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       if (snapshot === undefined) {
         respondJson(res, 404, {
           error: "tenant retry budget is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, snapshot);
+      return;
+    }
+    if (isTenantBudgetConfig) {
+      // WR-583: live per-tenant monthly delivery-budget snapshot — the
+      // same TenantBudgetSnapshot `server.getTenantBudget(tenant?)`
+      // returns, so the operator can confirm the live monthly delivery
+      // allowance for one tenant (or the default tenant) at a given
+      // moment without grepping the startup config or waiting for a
+      // `reviseTenantBudget` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed); a missing `tenant` query parameter reads the default
+      // tenant (the getter takes an optional tenant, unlike the
+      // WR-557/558 routes that 400 on a missing parameter — an empty
+      // value counts as missing too), and a tenant without a configured
+      // budget 404s — the getter is always mounted (the enforcer is
+      // always constructed), so an undefined snapshot is the
+      // unconfigured signal, never an absent getter; the 404 text is
+      // the WR-561 family idiom. The response is the snapshot verbatim
+      // — `previous` equals the live allowance on a read. Read-only,
+      // no audit event. A revision (WR-362) or a removal moves this
+      // read-back immediately; this month's counted deliveries are
+      // never reported here (those stay on the Prometheus gauges).
+      const params = new URL(
+        req.url ?? "/tenant-budget-config",
+        "http://internal"
+      ).searchParams;
+      const tenantParam = params.get("tenant");
+      const snapshot = server.getTenantBudget?.(
+        tenantParam === null || tenantParam.length === 0 ? undefined : tenantParam
+      );
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "tenant budget is not configured",
         });
         return;
       }

@@ -4738,7 +4738,11 @@ queue.setTenantBudget("globex", { deliveriesPerMonth: 500 }); // runtime change,
   (never released early), in-flight attempts are unaffected, and the
   counted usage is never recomputed. This budgets delivery *volume* per
   month — distinct from the WR-326 per-tenant retry budget, which gates
-  retries per minute (a scheduling gate, not a billing allowance).
+  retries per minute (a scheduling gate, not a billing allowance). The
+  live allowance for one tenant reads back on `GET /tenant-budget-config`
+  (WR-583) — the `tenant` query parameter is optional and reads the
+  default tenant when omitted; a tenant without a configured budget
+  reads back 404.
 
 ## Endpoint failover (active/standby)
 

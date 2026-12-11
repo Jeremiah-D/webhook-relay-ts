@@ -789,6 +789,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/tenant-budget-config",
+    pattern: exact("/tenant-budget-config"),
+    methods: ["GET"],
+    summary: "Live tenant budget config",
+    description:
+      "WR-583: the live per-tenant monthly delivery-budget snapshot (the TenantBudgetSnapshot server.getTenantBudget(tenant?) returns — tenant, deliveriesPerMonth, previous, overridden); the tenant query parameter is optional and reads the default tenant when omitted, an empty value counts as missing; 404 when the tenant has no configured budget; read-only, no audit event; revisions still go through the programmatic reviseTenantBudget and removals through removeTenantBudget.",
+    okDescription: "JSON tenant monthly delivery budget snapshot (four fields).",
+    queryParams: [
+      {
+        name: "tenant",
+        type: "string",
+        description: "Tenant whose monthly delivery budget to read; omitted reads the default tenant.",
+      },
+    ],
+  },
+  {
     path: "/tenant-concurrency-config",
     pattern: exact("/tenant-concurrency-config"),
     methods: ["GET"],
