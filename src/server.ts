@@ -11656,6 +11656,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/tls-min-version-config" ||
     // WR-595: live per-endpoint outbound TLS SNI/ALPN override (servername?, alpnProtocols?).
     pathname === "/tls-sni-override-config" ||
+    // WR-596: live per-endpoint outbound gzip compression config (thresholdBytes?).
+    pathname === "/compress-outbound-config" ||
     // WR-566: live per-endpoint delivery-quota snapshot (limit, delayed, hasOverride).
     pathname === "/endpoint-quota-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
@@ -15369,6 +15371,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isTlsMinVersionConfig = pathname === "/tls-min-version-config";
     // WR-595: live per-endpoint outbound TLS SNI/ALPN override.
     const isTlsSniOverrideConfig = pathname === "/tls-sni-override-config";
+    // WR-596: live per-endpoint outbound gzip compression config.
+    const isCompressOutboundConfig = pathname === "/compress-outbound-config";
     // WR-566: live per-endpoint delivery-quota snapshot.
     const isEndpointQuotaConfig = pathname === "/endpoint-quota-config";
     // WR-570: live per-endpoint bulkhead snapshot.
@@ -17339,6 +17343,47 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       if (snapshot === undefined) {
         respondJson(res, 404, {
           error: "TLS SNI override is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, snapshot);
+      return;
+    }
+    if (isCompressOutboundConfig) {
+      // WR-596: live per-endpoint outbound gzip compression config — the
+      // same `CompressOutboundOptions` (`thresholdBytes?`)
+      // `server.getCompressOutbound(endpoint)` returns, so the operator
+      // can confirm the payload-size threshold one endpoint compresses
+      // above at a given moment without grepping the startup config or
+      // waiting for a `reviseCompressOutbound` echo. Same operator-token
+      // guard as the other operator endpoints (404 when no operatorToken
+      // — fail closed); a missing or empty `endpoint` query parameter
+      // 400s (the WR-558 shape — the getter needs a target URL to
+      // look up), and an endpoint that carries no compression entry
+      // 404s with the parallel single-endpoint phrase. The getter is
+      // always mounted (WR-439: the live record is seeded from startup
+      // `compressOutbound` and defaults to `{}`), so there is no
+      // function-level 404 state — an absent entry is the
+      // unconfigured signal. The response is the snapshot verbatim —
+      // the threshold when set — and carries no per-endpoint live
+      // compression counts (those stay on the
+      // `compress_outbound_revised` audit event and the delivery
+      // metrics). Read-only, no audit event. A revision (WR-439)
+      // moves this read-back immediately — a null-cleared endpoint's
+      // entry leaves the read-back at once.
+      const params = new URL(
+        req.url ?? "/compress-outbound-config",
+        "http://internal"
+      ).searchParams;
+      const endpoint = params.get("endpoint");
+      if (endpoint === null || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint query parameter is required" });
+        return;
+      }
+      const snapshot = server.getCompressOutbound?.(endpoint);
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "compress outbound is not configured",
         });
         return;
       }

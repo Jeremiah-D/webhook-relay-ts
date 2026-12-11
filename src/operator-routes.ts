@@ -1162,6 +1162,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/compress-outbound-config",
+    pattern: exact("/compress-outbound-config"),
+    methods: ["GET"],
+    summary: "Live outbound compression config",
+    description:
+      "WR-596: the live per-endpoint outbound gzip compression config (the CompressOutboundOptions server.getCompressOutbound(endpoint) returns — thresholdBytes?); 400 when the endpoint query parameter is missing, 404 when the endpoint carries no compression entry; read-only, no audit event; revisions still go through the programmatic reviseCompressOutbound.",
+    okDescription: "JSON per-endpoint outbound compression config (thresholdBytes?).",
+    queryParams: [
+      {
+        name: "endpoint",
+        type: "string",
+        description: "Target URL of the endpoint whose outbound compression config to read.",
+      },
+    ],
+  },
+  {
     path: "/endpoint-body-limits-config",
     pattern: exact("/endpoint-body-limits-config"),
     methods: ["GET"],

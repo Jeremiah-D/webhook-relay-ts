@@ -5531,7 +5531,9 @@ const server = createRelayServer({
   untouched; a same-value revision is a silent no-op. A real revision
   is audited as `compress_outbound_revised` (`endpoint` plus
   `previous` / `current`); `server.getCompressOutbound(endpoint)`
-  returns a copy of the live entry.
+  returns a copy of the live entry, and the live entry reads back over
+  HTTP as operator `GET /compress-outbound-config?endpoint=<targetUrl>`
+  (WR-596) — 404 when the endpoint carries no compression entry.
 - **Guarded compression (`compressThreshold`)** — a stricter per-endpoint
   variant for downstreams that may not speak gzip:
 
