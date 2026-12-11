@@ -1257,6 +1257,12 @@ export class WebSocketPool {
           // own frame handlers.
           const idle = (c as { idleHandler?: (chunk: Buffer) => void }).idleHandler;
           if (idle !== undefined) c.socket.off("data", idle);
+          // Drop the idle error handler with it: the round trip
+          // installs its own `once("error")`, and leaving the idle
+          // one attached would reap a connection the round trip is
+          // about to fail or settle itself.
+          const idleErr = (c as { idleErrorHandler?: () => void }).idleErrorHandler;
+          if (idleErr !== undefined) c.socket.off("error", idleErr);
           this.stats.reused++;
           this.originRow(origin).reused++;
           return c;
@@ -1517,11 +1523,26 @@ export class WebSocketPool {
    * auto-ponged (that is the keep-alive), anything else marks the
    * connection dirty — it is destroyed instead of risking a
    * misattributed response on the next checkout.
+   *
+   * A socket error while idle is handled the same way: before this
+   * handler existed, an idle pooled socket carried no `error`
+   * listener at all (roundTrip's cleanup had removed its own), so a
+   * downstream reset (ECONNRESET) became an uncaught exception and
+   * failed the process — seen three times on the WR-105 keep-alive
+   * test under full-suite load. A reset peer is just a dead
+   * connection: reap it and let the next delivery open a fresh one.
    */
   private async pumpIdle(conn: PooledWsConnection): Promise<void> {
     // pumpIdle is only called from checkin, where the connection is
     // idle and not busy.
     const { socket, reader } = conn;
+    const onError = (): void => {
+      if (conn.dead) return;
+      const idle = (conn as { idleHandler?: (c: Buffer) => void }).idleHandler;
+      if (idle !== undefined) socket.off("data", idle);
+      this.removeConn(conn);
+      this.kill(conn);
+    };
     const onData = (chunk: Buffer): void => {
       if (conn.busy || conn.dead) return;
       reader.push(chunk);
@@ -1555,6 +1576,25 @@ export class WebSocketPool {
     socket.on("data", onData);
     // Remember the handler so checkout can remove it.
     (conn as { idleHandler?: (c: Buffer) => void }).idleHandler = onData;
+    // Same for the idle error handler: without it, a socket error on
+    // an idle connection is an uncaught exception (see above).
+    socket.once("error", onError);
+    (conn as { idleErrorHandler?: () => void }).idleErrorHandler = onError;
+  }
+
+  /**
+   * Remove `conn` from whichever pool key holds it. The idle path has
+   * no url/pins to re-derive the key from, so scan the (small) map.
+   */
+  private removeConn(conn: PooledWsConnection): void {
+    for (const [key, list] of this.conns) {
+      const i = list.indexOf(conn);
+      if (i >= 0) {
+        list.splice(i, 1);
+        if (list.length === 0) this.conns.delete(key);
+        return;
+      }
+    }
   }
 
   private async probeIdle(): Promise<void> {

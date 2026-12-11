@@ -13,6 +13,13 @@ interface StubServer {
 async function startStub(): Promise<StubServer> {
   const server: Server = createServer();
   server.on("connection", (socket: Socket) => {
+    // A fake downstream tolerates its own socket errors: when the
+    // pool destroys its side while a pong is still unread, the peer
+    // sees an RST, and without this handler that surfaces as an
+    // uncaught exception in the test process (WR-589 CI failure,
+    // read ECONNRESET on the WR-105 keep-alive test). The pool's own
+    // idle-socket handling is covered by websocket-idle-reset.test.ts.
+    socket.on("error", () => {});
     let head = Buffer.alloc(0);
     let handshook = false;
     let buf = Buffer.alloc(0);
@@ -178,6 +185,9 @@ test("destroy during an in-flight handshake kills the fresh connection (no orpha
     conns++;
     let head = Buffer.alloc(0);
     let handshook = false;
+    // Same stub-side guard as startStub (see above): a peer RST must
+    // not surface as an uncaught exception in the test process.
+    socket.on("error", () => {});
     socket.on("close", () => {
       closedConns++;
     });
