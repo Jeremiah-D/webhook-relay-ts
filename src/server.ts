@@ -11650,6 +11650,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/outbound-ssrf-allowlist-config" ||
     // WR-592: live per-endpoint downstream response guard snapshot (maxResponseBytes?, verifyContentDigest?).
     pathname === "/response-guard-config" ||
+    // WR-593: live per-endpoint downstream response compression snapshot (acceptEncoding?, maxDecompressedBytes?).
+    pathname === "/response-compression-config" ||
     // WR-566: live per-endpoint delivery-quota snapshot (limit, delayed, hasOverride).
     pathname === "/endpoint-quota-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
@@ -15356,6 +15358,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       pathname === "/outbound-ssrf-allowlist-config";
     // WR-592: live per-endpoint downstream response guard snapshot.
     const isResponseGuardConfig = pathname === "/response-guard-config";
+    // WR-593: live per-endpoint downstream response compression snapshot.
+    const isResponseCompressionConfig =
+      pathname === "/response-compression-config";
     // WR-566: live per-endpoint delivery-quota snapshot.
     const isEndpointQuotaConfig = pathname === "/endpoint-quota-config";
     // WR-570: live per-endpoint bulkhead snapshot.
@@ -17192,6 +17197,49 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       if (snapshot === undefined) {
         respondJson(res, 404, {
           error: "response guard is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, snapshot);
+      return;
+    }
+    if (isResponseCompressionConfig) {
+      // WR-593: live per-endpoint downstream response compression
+      // snapshot — the same `ResponseCompressionOptions`
+      // `server.getResponseCompression(endpoint)` returns, so the
+      // operator can confirm the advertised `Accept-Encoding` override
+      // and the decompression cap one endpoint carries at a given
+      // moment without grepping the startup config or waiting for a
+      // `reviseResponseCompression` echo. Same operator-token guard
+      // as the other operator endpoints (404 when no operatorToken —
+      // fail closed); a missing or empty `endpoint` query parameter
+      // 400s (the WR-558 shape — the getter needs a target URL to
+      // look up), and an endpoint that carries no compression entry
+      // 404s without leaking anything. The getter is always mounted
+      // (WR-435: the live record is seeded from startup
+      // `responseCompression` and defaults to `{}`), so an absent
+      // entry is the unconfigured signal; the 404 text is the
+      // parallel single-endpoint phrase (no revise Error carries one
+      // — revise has no live enable path). The response is the
+      // snapshot verbatim — the encoding override when named, the
+      // cap when named — and carries no per-endpoint live
+      // decompression counts (those stay on the delivery metrics).
+      // Read-only, no audit event. A revision (WR-435) moves this
+      // read-back immediately — a both-fields-null-cleared endpoint's
+      // entry leaves the read-back at once.
+      const params = new URL(
+        req.url ?? "/response-compression-config",
+        "http://internal"
+      ).searchParams;
+      const endpoint = params.get("endpoint");
+      if (endpoint === null || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint query parameter is required" });
+        return;
+      }
+      const snapshot = server.getResponseCompression?.(endpoint);
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "response compression is not configured",
         });
         return;
       }

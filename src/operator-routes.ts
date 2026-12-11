@@ -1114,6 +1114,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/response-compression-config",
+    pattern: exact("/response-compression-config"),
+    methods: ["GET"],
+    summary: "Live response compression config",
+    description:
+      "WR-593: the live per-endpoint downstream response compression snapshot (the ResponseCompressionOptions server.getResponseCompression(endpoint) returns — acceptEncoding when an override is named, maxDecompressedBytes when a cap is named); 400 when the endpoint query parameter is missing, 404 when the endpoint carries no compression entry; read-only, no audit event; revisions still go through the programmatic reviseResponseCompression.",
+    okDescription: "JSON per-endpoint response compression snapshot (acceptEncoding, maxDecompressedBytes).",
+    queryParams: [
+      {
+        name: "endpoint",
+        type: "string",
+        description: "Target URL of the endpoint whose response compression to read.",
+      },
+    ],
+  },
+  {
     path: "/endpoint-body-limits-config",
     pattern: exact("/endpoint-body-limits-config"),
     methods: ["GET"],

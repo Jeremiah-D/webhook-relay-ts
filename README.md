@@ -6348,8 +6348,10 @@ const server = createRelayServer({
   is a silent no-op. A real revision is audited as
   `response_compression_revised` (`endpoint` plus `previous` / `current`);
   `server.getResponseCompression(endpoint)` returns a copy of the live
-  entry. This is the revision entry point only — WR-62 owns the
-  decompression mechanism itself.
+  entry, and the live options read back over HTTP as operator
+  `GET /response-compression-config?endpoint=<targetUrl>` (WR-593) — 404 when
+  the endpoint carries no compression entry. This is the revision entry point only
+  — WR-62 owns the decompression mechanism itself.
 - Endpoints without an entry send no `Accept-Encoding` and behave
   byte-identically to before.
 
