@@ -98,6 +98,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/endpoint-retry-policy-config", ["GET"]],
   ["/endpoint-retry-policies-config", ["GET"]],
   ["/holiday-calendars-config", ["GET"]],
+  ["/endpoint-holiday-calendar-config", ["GET"]],
   ["/endpoint-body-limits-config", ["GET"]],
   ["/response-assertions-config", ["GET"]],
   ["/canary-rollout-config", ["GET"]],

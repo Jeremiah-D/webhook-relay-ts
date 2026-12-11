@@ -556,7 +556,11 @@ reliability primitives that matter for any signed-payload pipeline.
   default first-half shrink, so a snapshot round-trips losslessly).
   The full table reads back on `GET /holiday-calendars-config`
   (WR-577) — one row per calendar-configured endpoint, 404 while
-  delivery windows are unconfigured.
+  delivery windows are unconfigured. The single endpoint reads back
+  on `GET /endpoint-holiday-calendar-config?endpoint=<url>` (WR-584)
+  — the `{ region?, strategy, dates, holidayWindow? }` snapshot
+  verbatim, 400 without the endpoint parameter, 404 while delivery
+  windows are unconfigured or when the endpoint carries no calendar.
   Effect timing follows the window: widening a calendar never flushes
   an already-parked delivery early, narrowing re-parks on the next
   trigger to the new opening instant, and removing the delivery window

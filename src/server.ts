@@ -11602,6 +11602,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/endpoint-retry-policies-config" ||
     // WR-577: live holiday-calendar table (endpoint rows).
     pathname === "/holiday-calendars-config" ||
+    // WR-584: live per-endpoint holiday-calendar snapshot (region, strategy, dates, holidayWindow?).
+    pathname === "/endpoint-holiday-calendar-config" ||
     // WR-578: live per-endpoint body-limit ruleset (pattern rows).
     pathname === "/endpoint-body-limits-config" ||
     // WR-579: live per-endpoint response assertion rule table (endpoint rows).
@@ -15279,6 +15281,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-577: live holiday-calendar table.
     const isHolidayCalendarsConfig =
       pathname === "/holiday-calendars-config";
+    // WR-584: live per-endpoint holiday-calendar snapshot.
+    const isEndpointHolidayCalendarConfig =
+      pathname === "/endpoint-holiday-calendar-config";
     // WR-578: live per-endpoint body-limit ruleset.
     const isEndpointBodyLimitsConfig =
       pathname === "/endpoint-body-limits-config";
@@ -16640,10 +16645,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // including endpoints whose window has never parked a delivery —
       // and carries no per-endpoint live window-parking state (no
       // `open` flag, no window spec, no parked-delivery counts). The
-      // single-endpoint shape stays on the programmatic
-      // `getEndpointHolidays(endpoint)` getter (no route). Read-only,
-      // no audit event. A revision (WR-318) or a removal moves this
-      // read-back immediately.
+      // single-endpoint shape is GET /endpoint-holiday-calendar-config
+      // (WR-584). Read-only, no audit event. A revision (WR-318) or a
+      // removal moves this read-back immediately.
       const calendars = server.getHolidayCalendars?.();
       if (calendars === undefined) {
         respondJson(res, 404, {
@@ -16652,6 +16656,58 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, calendars);
+      return;
+    }
+    if (isEndpointHolidayCalendarConfig) {
+      // WR-584: live per-endpoint holiday-calendar snapshot — the same
+      // `HolidayCalendarSnapshot`
+      // `server.getEndpointHolidays(endpoint)` returns, so the operator
+      // can confirm what one endpoint's holiday calendar says
+      // (strategy, dates, region, explicit holidayWindow) at a given
+      // moment without grepping the startup config or waiting for a
+      // `reviseEndpointHolidays` echo. Same operator-token guard as
+      // the other operator endpoints (404 when no operatorToken — fail
+      // closed); a missing or empty `endpoint` query parameter 400s
+      // (the WR-558 shape — the getter needs a target URL to look
+      // up). The getter is only mounted once delivery windows are
+      // configured (startup `retry.deliveryWindow`), so an absent
+      // getter is the unconfigured signal; the 404 text is the bare
+      // phrase from the reviseEndpointHolidays "must restart" Error
+      // (WR-541 precedent — revise has no live enable path). An
+      // endpoint that carries no calendar 404s with the parallel
+      // single-endpoint phrase — the getter returns `undefined` for
+      // it, which is distinct from the getter being absent. The
+      // response is the snapshot verbatim — region when set, strategy,
+      // sorted dates, and the explicit holidayWindow when one was
+      // configured (an absent holidayWindow means the default
+      // first-half shrink) — and carries no per-endpoint live
+      // window-parking state (no `open` flag, no window spec). The
+      // full table stays on GET /holiday-calendars-config (WR-577).
+      // Read-only, no audit event. A revision (WR-318) or a removal
+      // moves this read-back immediately.
+      const params = new URL(
+        req.url ?? "/endpoint-holiday-calendar-config",
+        "http://internal"
+      ).searchParams;
+      const endpoint = params.get("endpoint");
+      if (endpoint === null || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint query parameter is required" });
+        return;
+      }
+      if (server.getEndpointHolidays === undefined) {
+        respondJson(res, 404, {
+          error: "delivery windows are not configured",
+        });
+        return;
+      }
+      const snapshot = server.getEndpointHolidays(endpoint);
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "holiday calendar is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, snapshot);
       return;
     }
     if (isEndpointBodyLimitsConfig) {

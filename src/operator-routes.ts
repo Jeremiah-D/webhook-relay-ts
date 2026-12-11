@@ -1012,6 +1012,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON holiday calendar table (endpoint rows).",
   },
   {
+    path: "/endpoint-holiday-calendar-config",
+    pattern: exact("/endpoint-holiday-calendar-config"),
+    methods: ["GET"],
+    summary: "Live endpoint holiday calendar config",
+    description:
+      "WR-584: the live per-endpoint holiday-calendar snapshot (the HolidayCalendarSnapshot server.getEndpointHolidays(endpoint) returns — region when set, strategy, sorted dates, and the explicit holidayWindow when one was configured); 400 when the endpoint query parameter is missing, 404 when delivery windows are not configured or when the endpoint carries no calendar; read-only, no audit event; revisions still go through the programmatic reviseEndpointHolidays / removeEndpointHolidays.",
+    okDescription: "JSON per-endpoint holiday calendar snapshot (region, strategy, dates, holidayWindow).",
+    queryParams: [
+      {
+        name: "endpoint",
+        type: "string",
+        description: "Target URL of the endpoint whose holiday calendar to read.",
+      },
+    ],
+  },
+  {
     path: "/endpoint-body-limits-config",
     pattern: exact("/endpoint-body-limits-config"),
     methods: ["GET"],
