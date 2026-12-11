@@ -1089,6 +1089,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON operator rate limit stats snapshot (enabled, budgetPerMinute, keyBy, clients).",
   },
   {
+    path: "/outbound-ssrf-allowlist-config",
+    pattern: exact("/outbound-ssrf-allowlist-config"),
+    methods: ["GET"],
+    summary: "Live outbound SSRF allowlist config",
+    description:
+      "WR-591: the live outbound SSRF guard allowlist table (the Record<string, boolean> server.getOutboundSsrfAllowlist() returns — one entry per endpoint the operator opted into intentional private targets, keyed by endpoint URL, each `true`); an empty table reads back {} (there is no unconfigured state — the getter is always mounted, and the guard itself was never configured); no query parameters, no tenant parameter — the allowlist is keyed by endpoint alone; read-only, no audit event; revisions still go through the programmatic reviseOutboundSsrfAllowlist.",
+    okDescription: "JSON outbound SSRF guard allowlist table (endpoint rows).",
+  },
+  {
     path: "/endpoint-body-limits-config",
     pattern: exact("/endpoint-body-limits-config"),
     methods: ["GET"],

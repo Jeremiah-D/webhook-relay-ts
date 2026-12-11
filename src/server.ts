@@ -11646,6 +11646,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/forward-headers-config" ||
     // WR-590: live operator-plane rate-limit stats (enabled, budgetPerMinute, keyBy, clients).
     pathname === "/operator-rate-limit-stats" ||
+    // WR-591: live outbound SSRF guard allowlist table (endpoint → true).
+    pathname === "/outbound-ssrf-allowlist-config" ||
     // WR-566: live per-endpoint delivery-quota snapshot (limit, delayed, hasOverride).
     pathname === "/endpoint-quota-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
@@ -15347,6 +15349,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-590: live operator-plane rate-limit stats.
     const isOperatorRateLimitStats =
       pathname === "/operator-rate-limit-stats";
+    // WR-591: live outbound SSRF guard allowlist table.
+    const isOutboundSsrfAllowlistConfig =
+      pathname === "/outbound-ssrf-allowlist-config";
     // WR-566: live per-endpoint delivery-quota snapshot.
     const isEndpointQuotaConfig = pathname === "/endpoint-quota-config";
     // WR-570: live per-endpoint bulkhead snapshot.
@@ -17125,6 +17130,28 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, snapshot);
+      return;
+    }
+    if (isOutboundSsrfAllowlistConfig) {
+      // WR-591: live outbound SSRF guard allowlist table — the same
+      // `Record<string, boolean>` `server.getOutboundSsrfAllowlist()`
+      // returns, so the operator can confirm which endpoints are
+      // opted into intentional private targets at a given moment
+      // without grepping the startup config or waiting for a
+      // `reviseOutboundSsrfAllowlist` echo. Same operator-token guard
+      // as the other operator endpoints (404 when no operatorToken —
+      // fail closed). There is no 404 state here: the getter is always
+      // mounted and returns `{}` when the guard was never configured
+      // (WR-574 precedent). The response is the rule table verbatim —
+      // endpoint URLs to `true`; booleans cross the wire as-is, so no
+      // translation is needed. The response carries no per-endpoint
+      // decision counts (lookups / blocks / allowlisted serves stay on
+      // the `outbound_ssrf_*` audit events and `relay_outbound_ssrf_*`
+      // metrics) and no resolved private IPs (the table holds endpoint
+      // URLs only). Read-only, no audit event. A revision (WR-375)
+      // moves this read-back immediately — a removed endpoint leaves
+      // the table at once.
+      respondJson(res, 200, server.getOutboundSsrfAllowlist!());
       return;
     }
     if (isEndpointQuotaConfig) {

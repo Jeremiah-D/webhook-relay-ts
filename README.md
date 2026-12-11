@@ -13107,7 +13107,10 @@ const server = createRelayServer({
   revises the allowlist at runtime (`true` allowlists the endpoint,
   `false` / `null` removes it back to the default guarded mode), and
   `server.getOutboundSsrfAllowlist()` reads the live allowlist (`{}`
-  when the guard was never configured). The guard-level
+  when the guard was never configured). The live allowlist also reads
+  back over HTTP as `GET /outbound-ssrf-allowlist-config` (WR-591) —
+  the rule table verbatim, `{}` when the guard was never configured.
+  The guard-level
   `OutboundSsrfGuard.reviseAllowPrivateTargets` / `allowPrivateTargets`
   do the same for library users. A non-object or empty patch, an empty
   target URL, or a non-boolean / non-`null` value throws `RangeError`
