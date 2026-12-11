@@ -11652,6 +11652,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/response-guard-config" ||
     // WR-593: live per-endpoint downstream response compression snapshot (acceptEncoding?, maxDecompressedBytes?).
     pathname === "/response-compression-config" ||
+    // WR-594: live per-endpoint outbound TLS minimum version ("1.2" | "1.3").
+    pathname === "/tls-min-version-config" ||
     // WR-566: live per-endpoint delivery-quota snapshot (limit, delayed, hasOverride).
     pathname === "/endpoint-quota-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
@@ -15361,6 +15363,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-593: live per-endpoint downstream response compression snapshot.
     const isResponseCompressionConfig =
       pathname === "/response-compression-config";
+    // WR-594: live per-endpoint outbound TLS minimum version.
+    const isTlsMinVersionConfig = pathname === "/tls-min-version-config";
     // WR-566: live per-endpoint delivery-quota snapshot.
     const isEndpointQuotaConfig = pathname === "/endpoint-quota-config";
     // WR-570: live per-endpoint bulkhead snapshot.
@@ -17244,6 +17248,56 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, snapshot);
+      return;
+    }
+    if (isTlsMinVersionConfig) {
+      // WR-594: live per-endpoint outbound TLS minimum version — the
+      // same `MinTlsVersion` (`"1.2"` | `"1.3"`)
+      // `server.getTlsMinVersion(endpoint)` returns, so the operator
+      // can confirm the floor one endpoint carries at a given moment
+      // without grepping the startup config or waiting for a
+      // `reviseTlsMinVersion` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed); a missing or empty `endpoint` query parameter 400s
+      // (the WR-558 shape — the getter needs a target URL to look
+      // up). The getter is only mounted once `minTlsVersions` was
+      // configured (startup `minTlsVersions`, WR-343), so an absent
+      // getter is the unconfigured signal; the 404 text is the bare
+      // phrase from the reviseTlsMinVersion "must restart" Error
+      // (WR-541 precedent — revise has no live enable path). An
+      // endpoint that carries no floor 404s with the parallel
+      // single-endpoint phrase — the getter returns `undefined` for
+      // it, which is distinct from the getter being absent. The
+      // response is the endpoint echo plus the floor verbatim — a
+      // bare floor string needs the echo to be self-describing — and
+      // carries no negotiated version (that stays on the
+      // `tls_version_rejected` audit event and
+      // `relay_tls_version_rejections_total`, WR-74). Read-only, no
+      // audit event. A revision (WR-343) or a removal moves this
+      // read-back immediately.
+      const params = new URL(
+        req.url ?? "/tls-min-version-config",
+        "http://internal"
+      ).searchParams;
+      const endpoint = params.get("endpoint");
+      if (endpoint === null || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint query parameter is required" });
+        return;
+      }
+      if (server.getTlsMinVersion === undefined) {
+        respondJson(res, 404, {
+          error: "TLS minimum versions are not configured",
+        });
+        return;
+      }
+      const minTlsVersion = server.getTlsMinVersion(endpoint);
+      if (minTlsVersion === undefined) {
+        respondJson(res, 404, {
+          error: "TLS minimum version is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, { endpoint, minTlsVersion });
       return;
     }
     if (isEndpointQuotaConfig) {

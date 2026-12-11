@@ -1130,6 +1130,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/tls-min-version-config",
+    pattern: exact("/tls-min-version-config"),
+    methods: ["GET"],
+    summary: "Live TLS minimum version config",
+    description:
+      "WR-594: the live per-endpoint outbound TLS minimum version (the MinTlsVersion server.getTlsMinVersion(endpoint) returns — \"1.2\" or \"1.3\"); 400 when the endpoint query parameter is missing, 404 when TLS floors were never configured or when the endpoint carries no floor; read-only, no audit event; revisions still go through the programmatic reviseTlsMinVersion / removeTlsMinVersion.",
+    okDescription: "JSON per-endpoint TLS minimum version (endpoint, minTlsVersion).",
+    queryParams: [
+      {
+        name: "endpoint",
+        type: "string",
+        description: "Target URL of the endpoint whose TLS minimum version to read.",
+      },
+    ],
+  },
+  {
     path: "/endpoint-body-limits-config",
     pattern: exact("/endpoint-body-limits-config"),
     methods: ["GET"],

@@ -1743,7 +1743,10 @@ reliability primitives that matter for any signed-payload pipeline.
   `removeTlsMinVersion(endpoint)` deletes the floor (back to unlimited;
   audited as `tls_min_version_removed`), and `getTlsMinVersion(endpoint)`
   reads the live floor (`undefined` when none — only set when
-  `minTlsVersions` was configured). Revising on a relay that never
+  `minTlsVersions` was configured), and the live floor reads back over
+  HTTP as operator `GET /tls-min-version-config?endpoint=<targetUrl>`
+  (WR-594) — 404 when floors were never configured or when the endpoint
+  carries no floor. Revising on a relay that never
   configured floors throws `Error` — enabling floors needs a restart. A
   revised floor constrains only new handshakes: a connection handshaked
   under the old floor keeps it. Orthogonal to
