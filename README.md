@@ -6485,7 +6485,11 @@ const server = createRelayServer({
   table are untouched. With no `forwardHeaders` configured, revision
   throws `Error`: enabling forwarding rules requires a restart.
   `getForwardHeaders()` returns a defensive deep copy of the live
-  rules.
+  rules. The full rule table reads back on
+  `GET /forward-headers-config` (WR-589) — one rule per endpoint,
+  keyed by endpoint, `{}` when no rules are live; patterns read back
+  as their source strings (the live rules hold compiled regexes, and
+  JSON has no regex form).
 
 ## Per-endpoint payload transform (opt-in)
 

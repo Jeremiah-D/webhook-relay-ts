@@ -1071,6 +1071,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON global concurrency stats snapshot (maxConcurrent, inFlight, queuedDepth, waitsTotal).",
   },
   {
+    path: "/forward-headers-config",
+    pattern: exact("/forward-headers-config"),
+    methods: ["GET"],
+    summary: "Live forward headers config",
+    description:
+      "WR-589: the live per-endpoint header-forwarding rule table (the Record<string, ForwardHeadersRuleConfig> server.getForwardHeaders() returns — one rule per endpoint, keyed by endpoint, each with the allow/deny header-name patterns when set; patterns cross the wire as their source strings, the WR-433 audit describe() precedent, because the live rules hold compiled RegExp objects and JSON has no RegExp form — an absent allow means forward everything the deny lists do not block, an absent deny means nothing is explicitly denied); an empty table reads back {} (there is no unconfigured state — the getter is always mounted); no query parameters, no tenant parameter — the rules are keyed by endpoint alone; read-only, no audit event; revisions still go through the programmatic reviseForwardHeaders.",
+    okDescription: "JSON header-forwarding rule table (endpoint rows).",
+  },
+  {
     path: "/endpoint-body-limits-config",
     pattern: exact("/endpoint-body-limits-config"),
     methods: ["GET"],

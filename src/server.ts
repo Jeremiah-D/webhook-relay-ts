@@ -11642,6 +11642,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/global-rate-limit-stats" ||
     // WR-588: live relay-level global concurrency-gate stats (maxConcurrent, inFlight, queuedDepth, waitsTotal).
     pathname === "/global-concurrency-stats" ||
+    // WR-589: live per-endpoint header-forwarding rule table (endpoint → allow/deny patterns).
+    pathname === "/forward-headers-config" ||
     // WR-566: live per-endpoint delivery-quota snapshot (limit, delayed, hasOverride).
     pathname === "/endpoint-quota-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
@@ -15337,6 +15339,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-588: live relay-level global concurrency-gate stats.
     const isGlobalConcurrencyStats =
       pathname === "/global-concurrency-stats";
+    // WR-589: live per-endpoint header-forwarding rule table.
+    const isForwardHeadersConfig =
+      pathname === "/forward-headers-config";
     // WR-566: live per-endpoint delivery-quota snapshot.
     const isEndpointQuotaConfig = pathname === "/endpoint-quota-config";
     // WR-570: live per-endpoint bulkhead snapshot.
@@ -17025,6 +17030,61 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // `getEndpointConcurrency()`). Read-only, no audit event. A
       // revision (WR-313) moves this read-back immediately.
       respondJson(res, 200, server.getGlobalConcurrencyStats());
+      return;
+    }
+    if (isForwardHeadersConfig) {
+      // WR-589: live per-endpoint header-forwarding rule table — the
+      // same `Record<string, ForwardHeadersRuleConfig>`
+      // `server.getForwardHeaders()` returns, so the operator can
+      // confirm which header-name patterns a live relay forwards to
+      // which endpoints at a given moment without grepping the startup
+      // config or waiting for a `reviseForwardHeaders` echo. Same
+      // operator-token guard as the other operator endpoints (404 when
+      // no operatorToken — fail closed). There is no 404 state here:
+      // the getter is always mounted and returns `{}` when no rules
+      // are live (WR-574 precedent). The response is the rule table
+      // with one deliberate translation: the live rules hold compiled
+      // `RegExp` objects, and JSON has no RegExp form (a verbatim
+      // `JSON.stringify` would render each pattern as `{}` and hide
+      // it from the operator), so every pattern crosses the wire as
+      // its source string — the WR-433 audit `describe()` precedent
+      // (server.ts `reviseForwardHeaders`), and the same shape the
+      // operator configured at startup. `allow` is omitted when
+      // absent (forward everything the deny lists do not block) and
+      // `deny` when empty, matching the construction-time shape. The
+      // response carries no per-endpoint forwarding counts (those stay
+      // on the delivery metrics) and no header values — the table
+      // holds header names/patterns only. The getter already returns
+      // a defensive deep copy, so mutating the response never moves
+      // the live rules. Read-only, no audit event. A revision
+      // (WR-433) moves this read-back immediately — a null-cleared
+      // endpoint's rule leaves the table at once.
+      const table = server.getForwardHeaders!();
+      respondJson(
+        res,
+        200,
+        Object.fromEntries(
+          Object.entries(table).map(([endpoint, rule]) => [
+            endpoint,
+            {
+              ...(rule.allow !== undefined
+                ? {
+                    allow: rule.allow.map((pattern) =>
+                      typeof pattern === "string" ? pattern : pattern.source
+                    ),
+                  }
+                : {}),
+              ...(rule.deny !== undefined && rule.deny.length > 0
+                ? {
+                    deny: rule.deny.map((pattern) =>
+                      typeof pattern === "string" ? pattern : pattern.source
+                    ),
+                  }
+                : {}),
+            },
+          ])
+        )
+      );
       return;
     }
     if (isEndpointQuotaConfig) {
