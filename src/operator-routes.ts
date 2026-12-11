@@ -1146,6 +1146,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/tls-sni-override-config",
+    pattern: exact("/tls-sni-override-config"),
+    methods: ["GET"],
+    summary: "Live TLS SNI override config",
+    description:
+      "WR-595: the live per-endpoint outbound TLS SNI/ALPN override (the TlsSniOverride server.getTlsSniOverride(endpoint) returns — servername?, alpnProtocols?); 400 when the endpoint query parameter is missing, 404 when the endpoint carries no override; read-only, no audit event; revisions still go through the programmatic reviseTlsSniOverride.",
+    okDescription: "JSON per-endpoint TLS SNI/ALPN override (servername?, alpnProtocols?).",
+    queryParams: [
+      {
+        name: "endpoint",
+        type: "string",
+        description: "Target URL of the endpoint whose TLS SNI override to read.",
+      },
+    ],
+  },
+  {
     path: "/endpoint-body-limits-config",
     pattern: exact("/endpoint-body-limits-config"),
     methods: ["GET"],

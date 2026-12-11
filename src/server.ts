@@ -11654,6 +11654,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/response-compression-config" ||
     // WR-594: live per-endpoint outbound TLS minimum version ("1.2" | "1.3").
     pathname === "/tls-min-version-config" ||
+    // WR-595: live per-endpoint outbound TLS SNI/ALPN override (servername?, alpnProtocols?).
+    pathname === "/tls-sni-override-config" ||
     // WR-566: live per-endpoint delivery-quota snapshot (limit, delayed, hasOverride).
     pathname === "/endpoint-quota-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
@@ -15365,6 +15367,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       pathname === "/response-compression-config";
     // WR-594: live per-endpoint outbound TLS minimum version.
     const isTlsMinVersionConfig = pathname === "/tls-min-version-config";
+    // WR-595: live per-endpoint outbound TLS SNI/ALPN override.
+    const isTlsSniOverrideConfig = pathname === "/tls-sni-override-config";
     // WR-566: live per-endpoint delivery-quota snapshot.
     const isEndpointQuotaConfig = pathname === "/endpoint-quota-config";
     // WR-570: live per-endpoint bulkhead snapshot.
@@ -17298,6 +17302,47 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { endpoint, minTlsVersion });
+      return;
+    }
+    if (isTlsSniOverrideConfig) {
+      // WR-595: live per-endpoint outbound TLS SNI/ALPN override — the
+      // same `TlsSniOverride` (`servername?`, `alpnProtocols?`)
+      // `server.getTlsSniOverride(endpoint)` returns, so the operator
+      // can confirm the ClientHello identity one endpoint carries at a
+      // given moment without grepping the startup config or waiting
+      // for a `reviseTlsSniOverride` echo. Same operator-token guard
+      // as the other operator endpoints (404 when no operatorToken —
+      // fail closed); a missing or empty `endpoint` query parameter
+      // 400s (the WR-558 shape — the getter needs a target URL to
+      // look up), and an endpoint that carries no override 404s with
+      // the parallel single-endpoint phrase. The getter is always
+      // mounted (WR-436: the live record is seeded from startup
+      // `tlsSniOverrides` and defaults to `{}`), so there is no
+      // function-level 404 state — an absent entry is the
+      // unconfigured signal. The response is the snapshot verbatim —
+      // the SNI servername when set, the ALPN list when set — and
+      // carries no per-endpoint live handshake counts (those stay on
+      // the `tls_sni_revised` audit event and the delivery metrics).
+      // Read-only, no audit event. A revision (WR-436) moves this
+      // read-back immediately — a null-cleared endpoint's override
+      // leaves the read-back at once.
+      const params = new URL(
+        req.url ?? "/tls-sni-override-config",
+        "http://internal"
+      ).searchParams;
+      const endpoint = params.get("endpoint");
+      if (endpoint === null || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint query parameter is required" });
+        return;
+      }
+      const snapshot = server.getTlsSniOverride?.(endpoint);
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "TLS SNI override is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, snapshot);
       return;
     }
     if (isEndpointQuotaConfig) {

@@ -1678,7 +1678,10 @@ reliability primitives that matter for any signed-payload pipeline.
   the live record untouched; an empty patch is an `Error`; a same-value
   revision is a silent no-op. A real revision is audited as
   `tls_sni_revised` (`endpoint` plus `previous` / `current`);
-  `server.getTlsSniOverride(endpoint)` returns a copy of the live entry.
+  `server.getTlsSniOverride(endpoint)` returns a copy of the live entry,
+  and the live entry reads back over HTTP as operator
+  `GET /tls-sni-override-config?endpoint=<targetUrl>` (WR-595) — 404 when
+  the endpoint carries no override.
   Zero dependencies (`node:net` + `node:crypto`).
 - `src/cert-expiry.ts` — downstream + own TLS certificate expiry warning (WR-73):
   `createRelayServer({ tlsCertExpiry: { enabled: true, thresholdSeconds? } })`
