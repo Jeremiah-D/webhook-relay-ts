@@ -1039,6 +1039,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON chaos drill rule table (endpoint rows).",
   },
   {
+    path: "/payload-transforms-config",
+    pattern: exact("/payload-transforms-config"),
+    methods: ["GET"],
+    summary: "Live payload transforms config",
+    description:
+      "WR-582: the live per-endpoint payload transform rule table (the Record<string, PayloadTransformRules> server.getPayloadTransforms() returns — one rule set per endpoint, keyed by endpoint, each with exactly the transform fields configured: fieldRenames, fieldDeletes, fieldMaps, constants, or headerInjections); an empty table reads back {} (there is no unconfigured state — the getter is always mounted); no query parameters, no tenant parameter — the rules are keyed by endpoint alone; read-only, no audit event; revisions still go through the programmatic revisePayloadTransforms.",
+    okDescription: "JSON payload transform rule table (endpoint rows).",
+  },
+  {
     path: "/endpoint-quota-config",
     pattern: exact("/endpoint-quota-config"),
     methods: ["GET"],

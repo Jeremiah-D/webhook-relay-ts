@@ -11608,6 +11608,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/canary-rollout-config" ||
     // WR-581: live chaos drill rule table (endpoint → fault rule).
     pathname === "/chaos-rules-config" ||
+    // WR-582: live per-endpoint payload transform rule table (endpoint → rules).
+    pathname === "/payload-transforms-config" ||
     // WR-566: live per-endpoint delivery-quota snapshot (limit, delayed, hasOverride).
     pathname === "/endpoint-quota-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
@@ -15283,6 +15285,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isCanaryRolloutConfig = pathname === "/canary-rollout-config";
     // WR-581: live chaos drill rule table.
     const isChaosRulesConfig = pathname === "/chaos-rules-config";
+    // WR-582: live per-endpoint payload transform rule table.
+    const isPayloadTransformsConfig =
+      pathname === "/payload-transforms-config";
     // WR-566: live per-endpoint delivery-quota snapshot.
     const isEndpointQuotaConfig = pathname === "/endpoint-quota-config";
     // WR-570: live per-endpoint bulkhead snapshot.
@@ -16720,6 +16725,28 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // event. A revision (WR-431) moves this read-back immediately —
       // a null-cleared endpoint's rule leaves the table at once.
       respondJson(res, 200, server.getChaosRules!());
+      return;
+    }
+    if (isPayloadTransformsConfig) {
+      // WR-582: live per-endpoint payload transform rule table — the
+      // same `Record<string, PayloadTransformRules>`
+      // `server.getPayloadTransforms()` returns, so the operator can
+      // confirm which field rewrites a live relay applies to which
+      // endpoints at a given moment without grepping the startup
+      // config or waiting for a `revisePayloadTransforms` echo. Same
+      // operator-token guard as the other operator endpoints (404 when
+      // no operatorToken — fail closed). There is no 404 state here:
+      // the getter is always mounted and returns `{}` when no
+      // transforms are live (WR-574 precedent). The response is the
+      // rule table verbatim — one rule set per endpoint, keyed by
+      // endpoint, each with exactly the transform fields configured —
+      // and carries no per-endpoint transform counts (those stay on
+      // the delivery metrics). The getter already returns a defensive
+      // deep copy, so mutating the response never moves the live
+      // rules. Read-only, no audit event. A revision (WR-432) moves
+      // this read-back immediately — a null-cleared endpoint's rules
+      // leave the table at once.
+      respondJson(res, 200, server.getPayloadTransforms!());
       return;
     }
     if (isEndpointQuotaConfig) {

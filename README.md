@@ -6535,7 +6535,9 @@ const server = createRelayServer({
   signing coverage are untouched. With no `payloadTransforms`
   configured, revision throws `Error`: enabling transforms requires
   a restart. `getPayloadTransforms()` returns a defensive deep copy
-  of the live rules.
+  of the live rules. The full rule table reads back on
+  `GET /payload-transforms-config` (WR-582) — one rule set per
+  endpoint, keyed by endpoint, `{}` when no transforms are live.
 
 ## Outbound payload schema validation (opt-in)
 
