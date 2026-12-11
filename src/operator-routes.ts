@@ -1053,6 +1053,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON delivery-receipt store config snapshot (maxEntries, journalDir, onDelivered, onFailed).",
   },
   {
+    path: "/global-rate-limit-stats",
+    pattern: exact("/global-rate-limit-stats"),
+    methods: ["GET"],
+    summary: "Live global rate limit stats",
+    description:
+      "WR-587: the live relay-level global outbound rate-limit stats (the GlobalRateLimitStats server.getGlobalRateLimitStats() returns — the configured messagesPerSec, the maxBurst capacity, the cumulative delayedTotal, the live queuedDepth, and the fractional availableTokens bucket level); 404 when the global rate limit is not configured; no query parameters — the bucket is relay-wide, not per-endpoint; read-only, no audit event; revisions still go through the programmatic setGlobalRateLimit, enabling still goes through the same setter (WR-451).",
+    okDescription: "JSON global rate limit stats snapshot (messagesPerSec, maxBurst, delayedTotal, queuedDepth, availableTokens).",
+  },
+  {
     path: "/endpoint-body-limits-config",
     pattern: exact("/endpoint-body-limits-config"),
     methods: ["GET"],

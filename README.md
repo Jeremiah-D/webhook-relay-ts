@@ -4071,7 +4071,9 @@ in the Prometheus exposition (only when the limit is configured).
   and leaves the relay unconfigured. `server.getGlobalRateLimitStats()`
   (set only when configured — mounted by the enable when the limit is
   enabled at runtime) reports the live rate and burst, the bucket level,
-  the waiter depth, and the cumulative delayed count.
+  the waiter depth, and the cumulative delayed count. The operator route
+  `GET /global-rate-limit-stats` (WR-587) reads that snapshot back
+  verbatim — 404 when the limit was never configured.
 
 ## Per-tenant outbound concurrency cap
 

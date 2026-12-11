@@ -11638,6 +11638,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/payload-transforms-config" ||
     // WR-586: live delivery-receipt store config (maxEntries, journalDir, onDelivered, onFailed).
     pathname === "/delivery-receipts-config" ||
+    // WR-587: live relay-level global outbound rate-limit stats (messagesPerSec, maxBurst, delayedTotal, queuedDepth, availableTokens).
+    pathname === "/global-rate-limit-stats" ||
     // WR-566: live per-endpoint delivery-quota snapshot (limit, delayed, hasOverride).
     pathname === "/endpoint-quota-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
@@ -15327,6 +15329,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-586: live delivery-receipt store config snapshot.
     const isDeliveryReceiptsConfig =
       pathname === "/delivery-receipts-config";
+    // WR-587: live relay-level global outbound rate-limit stats.
+    const isGlobalRateLimitStats =
+      pathname === "/global-rate-limit-stats";
     // WR-566: live per-endpoint delivery-quota snapshot.
     const isEndpointQuotaConfig = pathname === "/endpoint-quota-config";
     // WR-570: live per-endpoint bulkhead snapshot.
@@ -16952,6 +16957,40 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       if (snapshot === undefined) {
         respondJson(res, 404, {
           error: "delivery receipts are not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, snapshot);
+      return;
+    }
+    if (isGlobalRateLimitStats) {
+      // WR-587: live relay-level global outbound rate-limit stats — the
+      // same `{ messagesPerSec, maxBurst, delayedTotal, queuedDepth,
+      // availableTokens }` `server.getGlobalRateLimitStats()` returns,
+      // so the operator can confirm the relay-wide QPS cap, the burst
+      // capacity, the live bucket level, the FIFO waiter depth, and the
+      // cumulative delayed count at a given moment without grepping the
+      // startup config or waiting for a `setGlobalRateLimit` echo. Same
+      // operator-token guard as the other operator endpoints (404 when
+      // no operatorToken — fail closed). No query parameters — the
+      // bucket is relay-wide, not per-endpoint. The getter is only
+      // mounted once the limit is configured (startup
+      // `retry.globalRateLimit`, or the WR-451 enable path), so an
+      // absent getter is the unconfigured signal; the 404 text is the
+      // bare phrase in the WR-541 parallel shape — no revise Error
+      // carries a "must restart" text for this setter (WR-451 enables
+      // instead of throwing), so the phrase is newly coined here. The
+      // response is the snapshot verbatim — the configured rate and
+      // burst, the live bucket level (fractional, informational), the
+      // waiter depth, and the cumulative delayed count — and carries no
+      // per-endpoint limiter rows (those stay on
+      // `getOutboundRateLimit()`). Read-only, no audit event. A
+      // revision (WR-310) or a live enable (WR-451) moves this
+      // read-back immediately.
+      const snapshot = server.getGlobalRateLimitStats?.();
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "global rate limit is not configured",
         });
         return;
       }
