@@ -1014,6 +1014,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON response assertion rule table (endpoint rows).",
   },
   {
+    path: "/canary-rollout-config",
+    pattern: exact("/canary-rollout-config"),
+    methods: ["GET"],
+    summary: "Live canary rollout config",
+    description:
+      "WR-580: the live per-endpoint canary ramp tuning (the five fields { steps, dwellMs, maxConsecutiveStepFailures, maxStepFailureRate, minStepSamples } server.getCanaryRollout(endpoint) returns — the construction values, or the defaults [1, 5, 25, 50, 100] / 60_000 / 5 / 0.1 / 10 when unset); 400 when the endpoint query parameter is missing, 404 when the endpoint has no canary rollout configured; read-only, no audit event; revisions still go through the programmatic reviseCanaryRollout.",
+    okDescription: "JSON per-endpoint canary rollout tuning (five fields).",
+    queryParams: [
+      {
+        name: "endpoint",
+        type: "string",
+        description: "Logical endpoint URL whose canary rollout tuning to read.",
+      },
+    ],
+  },
+  {
     path: "/endpoint-quota-config",
     pattern: exact("/endpoint-quota-config"),
     methods: ["GET"],

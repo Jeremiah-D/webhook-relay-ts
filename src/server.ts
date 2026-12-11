@@ -11604,6 +11604,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/endpoint-body-limits-config" ||
     // WR-579: live per-endpoint response assertion rule table (endpoint rows).
     pathname === "/response-assertions-config" ||
+    // WR-580: live per-endpoint canary ramp tuning (the five fields).
+    pathname === "/canary-rollout-config" ||
     // WR-566: live per-endpoint delivery-quota snapshot (limit, delayed, hasOverride).
     pathname === "/endpoint-quota-config" ||
     // WR-556: live outbound TLS pin whitelist (the full pin table).
@@ -15275,6 +15277,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-579: live per-endpoint response assertion rule table.
     const isResponseAssertionsConfig =
       pathname === "/response-assertions-config";
+    // WR-580: live per-endpoint canary ramp tuning.
+    const isCanaryRolloutConfig = pathname === "/canary-rollout-config";
     // WR-566: live per-endpoint delivery-quota snapshot.
     const isEndpointQuotaConfig = pathname === "/endpoint-quota-config";
     // WR-570: live per-endpoint bulkhead snapshot.
@@ -16650,6 +16654,47 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // A revision (WR-434) moves this read-back immediately — a
       // null-cleared endpoint's rule leaves the table at once.
       respondJson(res, 200, server.getResponseAssertions!());
+      return;
+    }
+    if (isCanaryRolloutConfig) {
+      // WR-580: live per-endpoint canary ramp tuning — the same
+      // `CanaryRolloutEndpointTuning` `server.getCanaryRollout(endpoint)`
+      // returns, so the operator can confirm the live ramp steps, dwell,
+      // and step-failure gates an endpoint carries at a given moment
+      // without grepping the startup config or waiting for a
+      // `reviseCanaryRollout` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed); a missing or empty `endpoint` query parameter 400s
+      // (the WR-558 shape — the getter needs a target URL to look up),
+      // and an endpoint with no canary rollout configured 404s without
+      // leaking anything. The getter is always mounted (WR-351: the
+      // canary manager hands back `undefined` exactly when the endpoint
+      // carries no rollout), so an absent tuning is the unconfigured
+      // signal; the 404 text is the bare phrase from the
+      // reviseCanaryRollout "must restart" Error (WR-541 precedent —
+      // revise has no live enable path). The response is the tuning
+      // verbatim — the five fields, construction values plus the
+      // defaults for the unset gates — and carries no per-endpoint live
+      // rollout state (no `state`, `step`, `percent`, or step budget
+      // counters — those stay on `getCanaryStats`). Read-only, no audit
+      // event. A revision (WR-351) moves this read-back immediately.
+      const params = new URL(
+        req.url ?? "/canary-rollout-config",
+        "http://internal"
+      ).searchParams;
+      const endpoint = params.get("endpoint");
+      if (endpoint === null || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint query parameter is required" });
+        return;
+      }
+      const tuning = server.getCanaryRollout?.(endpoint);
+      if (tuning === undefined) {
+        respondJson(res, 404, {
+          error: "canary rollout is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, tuning);
       return;
     }
     if (isEndpointQuotaConfig) {

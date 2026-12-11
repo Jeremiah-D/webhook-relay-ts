@@ -99,6 +99,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/holiday-calendars-config", ["GET"]],
   ["/endpoint-body-limits-config", ["GET"]],
   ["/response-assertions-config", ["GET"]],
+  ["/canary-rollout-config", ["GET"]],
   ["/endpoint-quota-config", ["GET"]],
   ["/delivery-windows-config", ["GET"]],
   ["/tls-pins-config", ["GET"]],

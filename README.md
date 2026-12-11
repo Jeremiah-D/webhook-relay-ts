@@ -4878,7 +4878,11 @@ const server = createRelayServer({
 - **Live ramp revision (WR-351)** — the ramp tuning is revisable at
   runtime via `reviseCanaryRollout(endpoint, { steps?, dwellMs?,
   maxConsecutiveStepFailures?, maxStepFailureRate?, minStepSamples? })`
-  / `getCanaryRollout(endpoint)` on the queue and the server. The new
+  / `getCanaryRollout(endpoint)` on the queue and the server. The same
+  tuning is readable over the operator API at
+  `GET /canary-rollout-config?endpoint=<url>` (WR-580) — 400 without
+  the endpoint query parameter, 404 when the endpoint has no canary
+  rollout configured. The new
   values govern the next dispatch (the new `steps[stepIndex]` coin
   flip) and the next step advance (the new `dwellMs` and gates). A real
   change is a new experiment: the step clock restarts, the step budget
