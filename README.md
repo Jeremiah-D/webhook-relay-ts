@@ -4686,6 +4686,14 @@ const queue = new RetryQueue({
   `{ maxEntries, journalDir, onDelivered, onFailed }` (callback
   presence only, never a function body). A restart restores the
   unconfigured construction state — the enable is live-only.
+- **Live config read-back (WR-586)** — the live store config is
+  readable at any time via the operator route
+  `GET /delivery-receipts-config` — the same
+  `{ maxEntries, journalDir, onDelivered, onFailed }` snapshot
+  `server.getDeliveryReceiptsConfig()` returns; 404 when delivery
+  receipts are not configured. Read-only, no audit event; the response
+  carries the four config fields only, never per-receipt rows (those
+  stay on `getDeliveryReceipts()` / `exportDeliveryReceipts()`).
 
 ## Per-tenant monthly delivery budgets
 

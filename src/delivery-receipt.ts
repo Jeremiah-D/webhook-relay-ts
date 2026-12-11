@@ -76,6 +76,21 @@ export interface DeliveryReceiptOptions extends DeliveryReceiptCallbacks {
   now?: () => number;
 }
 
+/**
+ * WR-586: live delivery-receipt store config snapshot — the resolved
+ * ring bound, the journal directory (`null` when no journal), and the
+ * per-callback presence (`'set'` / `'cleared'`), never a function body.
+ * Returned by `RelayServer.getDeliveryReceiptsConfig()`; `undefined`
+ * when receipts are disabled. Same four fields the WR-471 enable
+ * audits as `current`.
+ */
+export interface DeliveryReceiptsConfig {
+  maxEntries: number;
+  journalDir: string | null;
+  onDelivered: "set" | "cleared";
+  onFailed: "set" | "cleared";
+}
+
 /** Query filters for `DeliveryReceiptStore.query`. */
 export interface DeliveryReceiptFilter {
   endpoint?: string;

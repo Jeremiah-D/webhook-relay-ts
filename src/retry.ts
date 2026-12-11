@@ -750,6 +750,7 @@ export type {
   DeliveryReceiptFilter,
   DeliveryReceiptOptions,
   DeliveryReceiptOutcome,
+  DeliveryReceiptsConfig,
 } from "./delivery-receipt.ts";
 export { DeliveryReceiptStore } from "./delivery-receipt.ts";
 export type {

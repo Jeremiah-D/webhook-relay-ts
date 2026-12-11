@@ -1044,6 +1044,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/delivery-receipts-config",
+    pattern: exact("/delivery-receipts-config"),
+    methods: ["GET"],
+    summary: "Live delivery receipts config",
+    description:
+      "WR-586: the live delivery-receipt store config snapshot (the DeliveryReceiptsConfig server.getDeliveryReceiptsConfig() returns — the ring bound maxEntries, the journal directory or null when no journal, and per-callback presence onDelivered / onFailed as 'set' / 'cleared', never a function body); 404 when delivery receipts are not configured; no query parameters — the store is relay-wide, not per-endpoint; read-only, no audit event; revisions still go through the programmatic reviseDeliveryReceiptCallbacks / reviseDeliveryReceiptMaxEntries / reviseDeliveryReceiptJournalDir, enabling still goes through enableDeliveryReceipts.",
+    okDescription: "JSON delivery-receipt store config snapshot (maxEntries, journalDir, onDelivered, onFailed).",
+  },
+  {
     path: "/endpoint-body-limits-config",
     pattern: exact("/endpoint-body-limits-config"),
     methods: ["GET"],
