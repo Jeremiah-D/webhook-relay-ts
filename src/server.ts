@@ -11642,6 +11642,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/global-rate-limit-stats" ||
     // WR-588: live relay-level global concurrency-gate stats (maxConcurrent, inFlight, queuedDepth, waitsTotal).
     pathname === "/global-concurrency-stats" ||
+    // WR-597: live relay-level urgent fast-lane rate (urgentRate).
+    pathname === "/urgent-rate-config" ||
     // WR-589: live per-endpoint header-forwarding rule table (endpoint → allow/deny patterns).
     pathname === "/forward-headers-config" ||
     // WR-590: live operator-plane rate-limit stats (enabled, budgetPerMinute, keyBy, clients).
@@ -15353,6 +15355,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-588: live relay-level global concurrency-gate stats.
     const isGlobalConcurrencyStats =
       pathname === "/global-concurrency-stats";
+    // WR-597: live relay-level urgent fast-lane rate.
+    const isUrgentRateConfig = pathname === "/urgent-rate-config";
     // WR-589: live per-endpoint header-forwarding rule table.
     const isForwardHeadersConfig =
       pathname === "/forward-headers-config";
@@ -17061,6 +17065,24 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // `getEndpointConcurrency()`). Read-only, no audit event. A
       // revision (WR-313) moves this read-back immediately.
       respondJson(res, 200, server.getGlobalConcurrencyStats());
+      return;
+    }
+    if (isUrgentRateConfig) {
+      // WR-597: live relay-level urgent fast-lane rate — the same
+      // `{ urgentRate }` `server.getUrgentRate()` returns, so the
+      // operator can confirm the per-second rate every per-endpoint
+      // urgent bucket shares at a given moment without grepping the
+      // startup config or waiting for a `setUrgentRate` echo. Same
+      // operator-token guard as the other operator endpoints (404
+      // when no operatorToken — fail closed). No query parameters —
+      // the rate is relay-wide, not per-endpoint. The getter is
+      // always mounted (WR-324: the limiter is always constructed,
+      // default 100/s), so there is no unconfigured state and no 404
+      // branch (WR-574 precedent). The response is the snapshot
+      // verbatim and carries no per-endpoint urgent counts (those
+      // stay on `getUrgentStats()`). Read-only, no audit event. A
+      // revision (WR-324) moves this read-back immediately.
+      respondJson(res, 200, { urgentRate: server.getUrgentRate() });
       return;
     }
     if (isForwardHeadersConfig) {

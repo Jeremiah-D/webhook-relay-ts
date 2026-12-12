@@ -103,6 +103,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/delivery-receipts-config", ["GET"]],
   ["/global-rate-limit-stats", ["GET"]],
   ["/global-concurrency-stats", ["GET"]],
+  ["/urgent-rate-config", ["GET"]],
   ["/forward-headers-config", ["GET"]],
   ["/operator-rate-limit-stats", ["GET"]],
   ["/outbound-ssrf-allowlist-config", ["GET"]],

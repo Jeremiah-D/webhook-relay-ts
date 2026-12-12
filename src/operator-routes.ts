@@ -1071,6 +1071,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON global concurrency stats snapshot (maxConcurrent, inFlight, queuedDepth, waitsTotal).",
   },
   {
+    path: "/urgent-rate-config",
+    pattern: exact("/urgent-rate-config"),
+    methods: ["GET"],
+    summary: "Live urgent fast-lane rate",
+    description:
+      "WR-597: the live relay-level urgent fast-lane rate (the number server.getUrgentRate() returns — the per-second rate every per-endpoint urgent bucket shares); no query parameters — the rate is relay-wide, not per-endpoint; the limiter is always constructed (WR-324, default 100/s), so there is no unconfigured state and no 404; read-only, no audit event; revisions still go through the programmatic setUrgentRate (WR-324).",
+    okDescription: "JSON urgent fast-lane rate snapshot (urgentRate).",
+  },
+  {
     path: "/forward-headers-config",
     pattern: exact("/forward-headers-config"),
     methods: ["GET"],

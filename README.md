@@ -258,7 +258,10 @@ reliability primitives that matter for any signed-payload pipeline.
   values throw `RangeError` and leave the live rate untouched; a
   same-value revision is a silent no-op; a real revision is audited as
   `urgent_rate_revised` with the previous / current rates, the
-  construction default 100 as first `previous`). A single limiter —
+  construction default 100 as first `previous`). The operator read-back
+  is `GET /urgent-rate-config` (WR-597): the live `{ urgentRate }`
+  snapshot — the limiter is always constructed (default 100/s), so
+  there is no 404 state. A single limiter —
   no endpoint parameter: per-endpoint buckets share one rate. The
   next urgent `take()` judges by the new rate; an attempt already in
   flight is unaffected and granted tokens are never revoked;
