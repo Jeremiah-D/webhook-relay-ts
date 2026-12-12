@@ -5008,6 +5008,10 @@ const server = createRelayServer({
   (`endpoint`, `dependency`, optional `tenant`).
   `queue.getEndpointDependencyStats()` lists currently blocked
   dependents with their cumulative parked/transition counters.
+  Operator read-back (WR-604): `GET /endpoint-dependency-stats`
+  returns those rows wrapped as `{ stats }` (an empty array when no
+  graph is configured or nothing is blocked); read-only, no audit
+  event, and recovered endpoints leave no history row.
 - **Live-revisable observers (WR-370)** — the block/unblock callbacks
   can be redirected at runtime with no restart via
   `queue.reviseEndpointDependencyCallbacks({ onEndpointDependencyBlocked,

@@ -11660,6 +11660,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/tenant-budget-stats" ||
     // WR-603: live OTLP event export snapshot (stats).
     pathname === "/otlp-stats" ||
+    // WR-604: live currently dependency-blocked dependents (stats).
+    pathname === "/endpoint-dependency-stats" ||
     // WR-598: live relay-level inbound body size limit (maxBodyBytes).
     pathname === "/max-body-bytes-config" ||
     // WR-599: live relay-level inbound JSON depth limit (maxJsonDepth).
@@ -15385,6 +15387,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isTenantBudgetStats = pathname === "/tenant-budget-stats";
     // WR-603: live OTLP event export snapshot.
     const isOtlpStats = pathname === "/otlp-stats";
+    // WR-604: live currently dependency-blocked dependents.
+    const isEndpointDependencyStats = pathname === "/endpoint-dependency-stats";
     // WR-598: live relay-level inbound body size limit.
     const isMaxBodyBytesConfig = pathname === "/max-body-bytes-config";
     // WR-599: live relay-level inbound JSON depth limit.
@@ -17201,6 +17205,26 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, stats);
+      return;
+    }
+    if (isEndpointDependencyStats) {
+      // WR-604: live currently dependency-blocked dependents —
+      // the same rows `queue.getEndpointDependencyStats()` returns
+      // (endpoint / tenant when present / the `blockedBy` dependency
+      // / cumulative `parked` and `transitions` counters), wrapped
+      // as `{ stats }` so the operator can confirm which dependents
+      // are parked on an unhealthy dependency without grepping the
+      // audit log. Same operator-token guard as the other operator
+      // endpoints (404 when no operatorToken — fail closed). No
+      // query parameters. Only currently blocked dependents appear:
+      // with no dependency graph configured or nothing blocked the
+      // array is simply empty, so there is no unconfigured state
+      // and no 404 branch (WR-520 empty-table precedent). Blocked
+      // rows only — the configured dependency graph itself is
+      // not read back here, and a recovered endpoint leaves the
+      // list with no history row (its transitions stay in the
+      // audit trail). Read-only, no audit event.
+      respondJson(res, 200, { stats: queue.getEndpointDependencyStats() });
       return;
     }
     if (isMaxBodyBytesConfig) {

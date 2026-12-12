@@ -1116,6 +1116,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON OTLP export stats snapshot (enabled, buffered, dropped, exported, lastError).",
   },
   {
+    path: "/endpoint-dependency-stats",
+    pattern: exact("/endpoint-dependency-stats"),
+    methods: ["GET"],
+    summary: "Live endpoint dependency stats",
+    description:
+      "WR-604: the live currently dependency-blocked dependents (the rows queue.getEndpointDependencyStats() returns — endpoint, tenant when present, the blockedBy dependency, and the cumulative parked / transitions counters), wrapped as { stats }; no query parameters; only currently blocked dependents appear — with no dependency graph configured or nothing blocked the array is simply empty, so there is no unconfigured state and no 404; read-only, no audit event; blocked rows only — the configured dependency graph itself is not read back here and recovered endpoints leave no history row.",
+    okDescription: "JSON endpoint dependency stats snapshot (stats).",
+  },
+  {
     path: "/max-body-bytes-config",
     pattern: exact("/max-body-bytes-config"),
     methods: ["GET"],
