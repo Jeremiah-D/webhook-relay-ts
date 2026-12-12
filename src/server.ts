@@ -11648,6 +11648,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/urgent-stats" ||
     // WR-601: live cumulative per-(tenant, endpoint) delivery counters (stats).
     pathname === "/delivery-stats" ||
+    // WR-602: live per-tenant monthly delivery-budget counters (stats).
+    pathname === "/tenant-budget-stats" ||
     // WR-598: live relay-level inbound body size limit (maxBodyBytes).
     pathname === "/max-body-bytes-config" ||
     // WR-599: live relay-level inbound JSON depth limit (maxJsonDepth).
@@ -15369,6 +15371,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isUrgentStats = pathname === "/urgent-stats";
     // WR-601: live cumulative per-(tenant, endpoint) delivery counters.
     const isDeliveryStats = pathname === "/delivery-stats";
+    // WR-602: live per-tenant monthly delivery-budget counters.
+    const isTenantBudgetStats = pathname === "/tenant-budget-stats";
     // WR-598: live relay-level inbound body size limit.
     const isMaxBodyBytesConfig = pathname === "/max-body-bytes-config";
     // WR-599: live relay-level inbound JSON depth limit.
@@ -17139,6 +17143,26 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // rolling-window billing meter stays on GET /usage (WR-78).
       // Read-only, no audit event.
       respondJson(res, 200, { stats: queue.getDeliveryStats() });
+      return;
+    }
+    if (isTenantBudgetStats) {
+      // WR-602: live per-tenant monthly delivery-budget counters —
+      // the same rows `queue.getTenantBudgetStats()` returns
+      // (tenant / current UTC month / used / budget / over / the
+      // cumulative budget-parked `delayed` reschedule count),
+      // wrapped as `{ stats }` so the operator can confirm whether
+      // a tenant is over budget and being parked without grepping
+      // the audit log. Same operator-token guard as the other
+      // operator endpoints (404 when no operatorToken — fail
+      // closed). No query parameters. The budget enforcer is
+      // always constructed (WR-362), so there is no unconfigured
+      // state and no 404 branch — with no tenant budget configured
+      // the array is simply empty (WR-520 empty-table precedent).
+      // Live counters only: the configured-allowance snapshot
+      // stays on GET /tenant-budget-config (WR-583) and revisions
+      // still go through the programmatic reviseTenantBudget
+      // (WR-362). Read-only, no audit event.
+      respondJson(res, 200, { stats: queue.getTenantBudgetStats() });
       return;
     }
     if (isMaxBodyBytesConfig) {

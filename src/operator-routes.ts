@@ -1098,6 +1098,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON delivery stats snapshot (stats).",
   },
   {
+    path: "/tenant-budget-stats",
+    pattern: exact("/tenant-budget-stats"),
+    methods: ["GET"],
+    summary: "Live tenant budget stats",
+    description:
+      "WR-602: the live per-tenant monthly delivery-budget counters (the rows queue.getTenantBudgetStats() returns — tenant, the current UTC month, used, budget, the over flag, and the cumulative budget-parked delayed reschedule count), wrapped as { stats }; no query parameters; the budget enforcer is always constructed (WR-362), so there is no unconfigured state and no 404 — with no tenant budget configured the array is simply empty; read-only, no audit event; live counters only — the configured allowance snapshot stays on GET /tenant-budget-config (WR-583) and revisions still go through the programmatic reviseTenantBudget (WR-362).",
+    okDescription: "JSON tenant budget stats snapshot (stats).",
+  },
+  {
     path: "/max-body-bytes-config",
     pattern: exact("/max-body-bytes-config"),
     methods: ["GET"],

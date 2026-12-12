@@ -4761,7 +4761,12 @@ queue.setTenantBudget("globex", { deliveriesPerMonth: 500 }); // runtime change,
   month's counted deliveries) and
   `relay_tenant_budget_deliveries_limit{tenant}` (gauge: the allowance)
   export usage against budget to Prometheus (activity-gated — absent
-  until the first budget is configured). Invalid budgets throw
+  until the first budget is configured). The operator read-back is
+  `GET /tenant-budget-stats` (WR-602): the live per-tenant
+  `{ stats }` rows (month / used / budget / over / cumulative parked
+  `delayed`) — the enforcer is always constructed, so there is no
+  404 state; with no tenant budget configured the array is simply
+  empty. Invalid budgets throw
   `RangeError` at configuration; the clock is injectable for
   deterministic tests.
 - **Live revision (WR-362)** — `relay.reviseTenantBudget(tenant,
