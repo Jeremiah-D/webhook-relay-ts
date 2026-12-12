@@ -604,7 +604,7 @@ import {
   type ProxyHealthRevision,
   type ProxyHealthStats,
 } from "./proxy-health.ts";
-import type { OtlpExportConfig, OtlpExporterOptions, OtlpRevision } from "./otlp.ts";
+import type { OtlpExportConfig, OtlpExporterOptions, OtlpRevision, OtlpStats } from "./otlp.ts";
 import {
   assertValidBrotliCompressConfig,
   maybeCompressBrotliOutbound,
@@ -9564,6 +9564,14 @@ export interface RelayServer extends Server {
    */
   getOtlpConfig?: () => OtlpExportConfig | undefined;
   /**
+   * WR-603: live OTLP export stats snapshot (`enabled` / `buffered` /
+   * `dropped` / `exported` / `lastError?`). Only set when OTLP export
+   * was configured — WR-465 mounts it from the enable path when
+   * export is enabled at runtime. The collector endpoint is never
+   * exposed here.
+   */
+  getOtlpStats?: () => OtlpStats;
+  /**
    * WR-396: live-redirect the quorum fan-out observers at runtime —
    * no restart. Replaces the operator callbacks the server forwards
    * each fan-out event to, after the event itself is audited as
@@ -11650,6 +11658,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/delivery-stats" ||
     // WR-602: live per-tenant monthly delivery-budget counters (stats).
     pathname === "/tenant-budget-stats" ||
+    // WR-603: live OTLP event export snapshot (stats).
+    pathname === "/otlp-stats" ||
     // WR-598: live relay-level inbound body size limit (maxBodyBytes).
     pathname === "/max-body-bytes-config" ||
     // WR-599: live relay-level inbound JSON depth limit (maxJsonDepth).
@@ -15373,6 +15383,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDeliveryStats = pathname === "/delivery-stats";
     // WR-602: live per-tenant monthly delivery-budget counters.
     const isTenantBudgetStats = pathname === "/tenant-budget-stats";
+    // WR-603: live OTLP event export snapshot.
+    const isOtlpStats = pathname === "/otlp-stats";
     // WR-598: live relay-level inbound body size limit.
     const isMaxBodyBytesConfig = pathname === "/max-body-bytes-config";
     // WR-599: live relay-level inbound JSON depth limit.
@@ -17163,6 +17175,32 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // still go through the programmatic reviseTenantBudget
       // (WR-362). Read-only, no audit event.
       respondJson(res, 200, { stats: queue.getTenantBudgetStats() });
+      return;
+    }
+    if (isOtlpStats) {
+      // WR-603: live OTLP event export snapshot — the same
+      // `{ enabled, buffered, dropped, exported, lastError? }` shape
+      // `server.getOtlpStats()` returns, so the operator can confirm
+      // whether event export is buffering, dropping, or failing
+      // without grepping the startup config or scraping /metrics.
+      // Same operator-token guard as the other operator endpoints
+      // (404 when no operatorToken — fail closed); when OTLP export
+      // itself is unconfigured the endpoint 404s without leaking
+      // anything. The getter is only mounted once OTLP export is
+      // configured (startup `otlp`, or the WR-465 `reviseOtlp`
+      // enable), so an absent getter is the unconfigured signal.
+      // No query parameters. Read-only, no audit event. The snapshot
+      // carries counters only — the collector endpoint and any auth
+      // header are never part of the stats type and never appear
+      // here; the configured knobs stay on GET /otlp-config
+      // (WR-537) and revisions still go through the programmatic
+      // reviseOtlp (WR-414).
+      const stats = server.getOtlpStats?.();
+      if (stats === undefined) {
+        respondJson(res, 404, { error: "otlp export is not configured" });
+        return;
+      }
+      respondJson(res, 200, stats);
       return;
     }
     if (isMaxBodyBytesConfig) {
@@ -28730,6 +28768,10 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // and the resolved three values as `current`, never the endpoint.
       const next = queue.reviseOtlp(patch);
       server.getOtlpConfig = (): OtlpExportConfig => queue.getOtlpConfig()!;
+      // WR-603: mount the stats getter at the same time, so the
+      // export snapshot is readable via `getOtlpStats` and
+      // `GET /otlp-stats` from the moment of the enable.
+      server.getOtlpStats = (): OtlpStats => queue.getOtlpStats();
       const current = queue.getOtlpConfig()!;
       opts.auditLog.append({
         event: "otlp_export_revised",
@@ -28764,6 +28806,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   // enabled at runtime.
   if (queue.getOtlpConfig() !== undefined) {
     server.getOtlpConfig = (): OtlpExportConfig => queue.getOtlpConfig()!;
+    // WR-603: live OTLP export stats, mounted with the config getter.
+    server.getOtlpStats = (): OtlpStats => queue.getOtlpStats();
   }
 
   // WR-396: live quorum fan-out observer replacement. Only the

@@ -1107,6 +1107,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON tenant budget stats snapshot (stats).",
   },
   {
+    path: "/otlp-stats",
+    pattern: exact("/otlp-stats"),
+    methods: ["GET"],
+    summary: "Live OTLP export stats",
+    description:
+      "WR-603: the live OTLP event export snapshot (enabled / buffered / dropped / exported / lastError when set — the same snapshot server.getOtlpStats() returns), so the operator can confirm whether event export is dropping data; no query parameters; 404 when OTLP export is not configured; read-only, no audit event; the collector endpoint and any auth header are never exposed; the configured knobs stay on GET /otlp-config (WR-537) and revisions still go through the programmatic reviseOtlp (WR-414).",
+    okDescription: "JSON OTLP export stats snapshot (enabled, buffered, dropped, exported, lastError).",
+  },
+  {
     path: "/max-body-bytes-config",
     pattern: exact("/max-body-bytes-config"),
     methods: ["GET"],

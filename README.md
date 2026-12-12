@@ -7245,7 +7245,10 @@ const server = createRelayServer({
 - **Observability** — `queue.getOtlpStats()` returns
   `{ enabled, buffered, dropped, exported, lastError? }`; `GET /metrics`
   adds `relay_otlp_exports_total{event_type,status}` and
-  `relay_otlp_buffered` only when OTLP export is enabled.
+  `relay_otlp_buffered` only when OTLP export is enabled. Operator
+  read-back (WR-603): `GET /otlp-stats` returns that snapshot verbatim
+  (404 when OTLP export was never configured); read-only, no audit
+  event, and the collector endpoint is never exposed.
 
 ## OpenTelemetry span export (opt-in)
 
