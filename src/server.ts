@@ -11644,6 +11644,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/global-concurrency-stats" ||
     // WR-597: live relay-level urgent fast-lane rate (urgentRate).
     pathname === "/urgent-rate-config" ||
+    // WR-600: live per-endpoint urgent fast-lane counters (stats).
+    pathname === "/urgent-stats" ||
     // WR-598: live relay-level inbound body size limit (maxBodyBytes).
     pathname === "/max-body-bytes-config" ||
     // WR-599: live relay-level inbound JSON depth limit (maxJsonDepth).
@@ -15361,6 +15363,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       pathname === "/global-concurrency-stats";
     // WR-597: live relay-level urgent fast-lane rate.
     const isUrgentRateConfig = pathname === "/urgent-rate-config";
+    // WR-600: live per-endpoint urgent fast-lane counters.
+    const isUrgentStats = pathname === "/urgent-stats";
     // WR-598: live relay-level inbound body size limit.
     const isMaxBodyBytesConfig = pathname === "/max-body-bytes-config";
     // WR-599: live relay-level inbound JSON depth limit.
@@ -17091,6 +17095,26 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // stay on `getUrgentStats()`). Read-only, no audit event. A
       // revision (WR-324) moves this read-back immediately.
       respondJson(res, 200, { urgentRate: server.getUrgentRate() });
+      return;
+    }
+    if (isUrgentStats) {
+      // WR-600: live per-endpoint urgent fast-lane counters — the
+      // same rows `queue.getUrgentStats()` returns (endpoint /
+      // delivered / retried / throttled / downgraded, the last the
+      // WR-121 starvation-guard count), wrapped as `{ stats }` so
+      // the operator can confirm whether urgent traffic is being
+      // throttled or force-downgraded at a given moment without
+      // grepping the audit log for `urgent_downgraded` events.
+      // Same operator-token guard as the other operator endpoints
+      // (404 when no operatorToken — fail closed). No query
+      // parameters. The limiter is always constructed (WR-324),
+      // so there is no unconfigured state and no 404 branch —
+      // before any urgent delivery the array is simply empty
+      // (WR-520 empty-table precedent). The response carries no
+      // rate configuration (that stays on GET /urgent-rate-config,
+      // WR-597) and no per-endpoint bucket token balances (those
+      // stay limiter-internal). Read-only, no audit event.
+      respondJson(res, 200, { stats: queue.getUrgentStats() });
       return;
     }
     if (isMaxBodyBytesConfig) {

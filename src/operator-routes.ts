@@ -1080,6 +1080,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON urgent fast-lane rate snapshot (urgentRate).",
   },
   {
+    path: "/urgent-stats",
+    pattern: exact("/urgent-stats"),
+    methods: ["GET"],
+    summary: "Live urgent fast-lane stats",
+    description:
+      "WR-600: the live per-endpoint urgent fast-lane counters (the rows queue.getUrgentStats() returns — endpoint, delivered, retried, throttled, and the WR-121 starvation-guard downgraded count), wrapped as { stats }; no query parameters; the limiter is always constructed (WR-324), so there is no unconfigured state and no 404 — before any urgent delivery the array is simply empty; read-only, no audit event; the rate itself stays on GET /urgent-rate-config (WR-597) and revisions still go through the programmatic setUrgentRate (WR-324).",
+    okDescription: "JSON urgent fast-lane stats snapshot (stats).",
+  },
+  {
     path: "/max-body-bytes-config",
     pattern: exact("/max-body-bytes-config"),
     methods: ["GET"],

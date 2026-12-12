@@ -252,7 +252,11 @@ reliability primitives that matter for any signed-payload pipeline.
   of one second) — an empty bucket degrades the item to the normal lane
   instead of dropping it, which is the lane's abuse guard.
   `getUrgentStats()` reports per-endpoint `delivered` / `retried` /
-  `throttled` counters. The rate is live-revisable without a restart
+  `throttled` / `downgraded` counters. The operator read-back is
+  `GET /urgent-stats` (WR-600): the live `{ stats }` rows — the
+  limiter is always constructed, so there is no 404 state; before
+  any urgent delivery the array is simply empty. The rate is
+  live-revisable without a restart
   (WR-324): `RetryQueue.setUrgentRate(rate)` / `getUrgentRate()`, and
   from the server `setUrgentRate(rate)` / `getUrgentRate()` (illegal
   values throw `RangeError` and leave the live rate untouched; a
