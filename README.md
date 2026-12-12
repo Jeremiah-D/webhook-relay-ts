@@ -5810,7 +5810,10 @@ budget; a downstream parser with a deeper budget dies outright).
   `max_json_depth_revised` with `previous` / `current` (numbers; the
   construction value — explicit or the 32-level default — as first
   `previous`); `server.getMaxJsonDepth()` returns the live limit. The
-  global always has a value, so it is always revisable — there is no
+  operator read-back is `GET /max-json-depth-config` (WR-599): the
+  live `{ maxJsonDepth }` snapshot — the getter is always mounted,
+  so there is no 404 state. The global
+  always has a value, so it is always revisable — there is no
   "unconfigured" gate. Orthogonal to WR-382 `maxBodyBytes`: that
   bounds volume, this bounds shape.
 

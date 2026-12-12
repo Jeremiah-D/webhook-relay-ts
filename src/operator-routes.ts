@@ -1089,6 +1089,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON inbound body size limit snapshot (maxBodyBytes).",
   },
   {
+    path: "/max-json-depth-config",
+    pattern: exact("/max-json-depth-config"),
+    methods: ["GET"],
+    summary: "Live inbound JSON depth limit",
+    description:
+      "WR-599: the live relay-level inbound JSON depth limit (the number server.getMaxJsonDepth() returns — the global nesting-depth budget every inbound JSON body is judged against, default 32 levels); no query parameters — the limit is relay-wide, not per-endpoint; the getter is always mounted (WR-383: the global always has a value), so there is no unconfigured state and no 404; read-only, no audit event; revisions still go through the programmatic reviseMaxJsonDepth (WR-383).",
+    okDescription: "JSON inbound JSON depth limit snapshot (maxJsonDepth).",
+  },
+  {
     path: "/forward-headers-config",
     pattern: exact("/forward-headers-config"),
     methods: ["GET"],

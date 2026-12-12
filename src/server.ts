@@ -11646,6 +11646,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/urgent-rate-config" ||
     // WR-598: live relay-level inbound body size limit (maxBodyBytes).
     pathname === "/max-body-bytes-config" ||
+    // WR-599: live relay-level inbound JSON depth limit (maxJsonDepth).
+    pathname === "/max-json-depth-config" ||
     // WR-589: live per-endpoint header-forwarding rule table (endpoint → allow/deny patterns).
     pathname === "/forward-headers-config" ||
     // WR-590: live operator-plane rate-limit stats (enabled, budgetPerMinute, keyBy, clients).
@@ -15361,6 +15363,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isUrgentRateConfig = pathname === "/urgent-rate-config";
     // WR-598: live relay-level inbound body size limit.
     const isMaxBodyBytesConfig = pathname === "/max-body-bytes-config";
+    // WR-599: live relay-level inbound JSON depth limit.
+    const isMaxJsonDepthConfig = pathname === "/max-json-depth-config";
     // WR-589: live per-endpoint header-forwarding rule table.
     const isForwardHeadersConfig =
       pathname === "/forward-headers-config";
@@ -17106,6 +17110,25 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // Read-only, no audit event. A revision (WR-382) moves this
       // read-back immediately.
       respondJson(res, 200, { maxBodyBytes: server.getMaxBodyBytes() });
+      return;
+    }
+    if (isMaxJsonDepthConfig) {
+      // WR-599: live relay-level inbound JSON depth limit — the same
+      // `{ maxJsonDepth }` `server.getMaxJsonDepth()` returns, so the
+      // operator can confirm the global nesting-depth budget a deeply
+      // nested body would be answered 400 against at a given moment
+      // without grepping the startup config or waiting for a
+      // `reviseMaxJsonDepth` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed). No query parameters — the limit is relay-wide, not
+      // per-endpoint. The getter is always mounted (WR-383: the
+      // global always has a value, default 32 levels), so there is
+      // no unconfigured state and no 404 branch (WR-574 precedent).
+      // The response is the snapshot verbatim and carries no
+      // per-request measured depth (that stays on the `rejected`
+      // audit event). Read-only, no audit event. A revision
+      // (WR-383) moves this read-back immediately.
+      respondJson(res, 200, { maxJsonDepth: server.getMaxJsonDepth() });
       return;
     }
     if (isForwardHeadersConfig) {
