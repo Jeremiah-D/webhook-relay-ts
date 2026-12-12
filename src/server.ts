@@ -11664,6 +11664,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/endpoint-dependency-stats" ||
     // WR-605: live per-endpoint weighted dispatch rows (stats).
     pathname === "/weighted-stats" ||
+    // WR-606: live per-endpoint adaptive timeout rows (stats).
+    pathname === "/adaptive-timeout-stats" ||
     // WR-598: live relay-level inbound body size limit (maxBodyBytes).
     pathname === "/max-body-bytes-config" ||
     // WR-599: live relay-level inbound JSON depth limit (maxJsonDepth).
@@ -15393,6 +15395,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isEndpointDependencyStats = pathname === "/endpoint-dependency-stats";
     // WR-605: live per-endpoint weighted dispatch rows.
     const isWeightedStats = pathname === "/weighted-stats";
+    // WR-606: live per-endpoint adaptive timeout rows.
+    const isAdaptiveTimeoutStats = pathname === "/adaptive-timeout-stats";
     // WR-598: live relay-level inbound body size limit.
     const isMaxBodyBytesConfig = pathname === "/max-body-bytes-config";
     // WR-599: live relay-level inbound JSON depth limit.
@@ -17248,6 +17252,29 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // the configured weight table itself is not read back here.
       // Read-only, no audit event.
       respondJson(res, 200, { stats: queue.getWeightedStats() });
+      return;
+    }
+    if (isAdaptiveTimeoutStats) {
+      // WR-606: live per-endpoint adaptive timeout rows — the same
+      // rows `queue.getAdaptiveTimeoutStats()` returns (endpoint,
+      // `timeoutMs` — the cap the next dispatch to that endpoint
+      // will actually be held to — `samples` in the rolling window,
+      // and `p99Ms`, the recent p99 the cap was derived from or the
+      // `baseTimeoutMs` basis while cold), wrapped as `{ stats }` so
+      // the operator can see where a knob revision actually landed
+      // per endpoint: whether an endpoint is still cold, what its
+      // live cap is, and the p99 behind it. The `/adaptive-timeout`
+      // config route (WR-524) reads back only the six input knobs.
+      // Same operator-token guard as the other operator endpoints
+      // (404 when no operatorToken — fail closed). No query
+      // parameters. With adaptive timeout off or no delivery
+      // sampled yet the array is simply empty, so there is no
+      // unconfigured state and no 404 branch (WR-520 empty-table
+      // precedent; the config route's unconfigured 404 is its own
+      // semantics). Derived decision values only — the raw latency
+      // samples behind the p99 are not exposed, and this is not
+      // the `/latency` distribution. Read-only, no audit event.
+      respondJson(res, 200, { stats: queue.getAdaptiveTimeoutStats() });
       return;
     }
     if (isMaxBodyBytesConfig) {

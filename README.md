@@ -15206,7 +15206,16 @@ configured, or when it is enabled at runtime — see below). The live config is 
 `GET /adaptive-timeout` (WR-524) — the same six knobs
 `server.getAdaptiveTimeoutConfig()` returns (404 when adaptive
 timeout is unconfigured; knobs only, no secret material, no
-per-endpoint sample statistics; read-only, no audit event). A revision affects only the next dispatch — the cap is
+per-endpoint sample statistics; read-only, no audit event). The derived
+per-endpoint decision values are operator-readable via
+`GET /adaptive-timeout-stats` (WR-606) — the same rows
+`queue.getAdaptiveTimeoutStats()` returns (`endpoint`, the live
+`timeoutMs` cap the next dispatch will be held to, `samples`, and
+`p99Ms`), wrapped as `{ stats }` and empty while the feature is off or
+nothing has been sampled yet (no unconfigured 404 there; raw latency
+samples are not exposed), so a knob revision's landing point per
+endpoint — still cold, or capped from which p99 — is verifiable without
+in-process access. A revision affects only the next dispatch — the cap is
 recomputed per dispatch — while an in-flight attempt keeps the cap
 stamped on it at dispatch. Since WR-354 the sample window is revisable
 too: narrowing `maxSamplesPerEndpoint` evicts the oldest samples from the
