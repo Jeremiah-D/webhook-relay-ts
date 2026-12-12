@@ -11646,6 +11646,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/urgent-rate-config" ||
     // WR-600: live per-endpoint urgent fast-lane counters (stats).
     pathname === "/urgent-stats" ||
+    // WR-601: live cumulative per-(tenant, endpoint) delivery counters (stats).
+    pathname === "/delivery-stats" ||
     // WR-598: live relay-level inbound body size limit (maxBodyBytes).
     pathname === "/max-body-bytes-config" ||
     // WR-599: live relay-level inbound JSON depth limit (maxJsonDepth).
@@ -15365,6 +15367,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isUrgentRateConfig = pathname === "/urgent-rate-config";
     // WR-600: live per-endpoint urgent fast-lane counters.
     const isUrgentStats = pathname === "/urgent-stats";
+    // WR-601: live cumulative per-(tenant, endpoint) delivery counters.
+    const isDeliveryStats = pathname === "/delivery-stats";
     // WR-598: live relay-level inbound body size limit.
     const isMaxBodyBytesConfig = pathname === "/max-body-bytes-config";
     // WR-599: live relay-level inbound JSON depth limit.
@@ -17115,6 +17119,26 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // WR-597) and no per-endpoint bucket token balances (those
       // stay limiter-internal). Read-only, no audit event.
       respondJson(res, 200, { stats: queue.getUrgentStats() });
+      return;
+    }
+    if (isDeliveryStats) {
+      // WR-601: live cumulative per-(tenant, endpoint) delivery
+      // counters — the same rows `queue.getDeliveryStats()`
+      // returns (endpoint / tenant when present / delivered /
+      // failed / retried / deadLetter / assertionFailures, the
+      // last the WR-118 count; failed includes assertion
+      // failures), wrapped as `{ stats }` so the operator can
+      // confirm an endpoint's real delivery / dead-letter posture
+      // without grepping the audit log. Same operator-token guard
+      // as the other operator endpoints (404 when no
+      // operatorToken — fail closed). No query parameters. The
+      // counters are always present, so there is no unconfigured
+      // state and no 404 branch — before any delivery the array
+      // is simply empty (WR-520 empty-table precedent). Counters
+      // only: no raw payloads and no failure detail. The
+      // rolling-window billing meter stays on GET /usage (WR-78).
+      // Read-only, no audit event.
+      respondJson(res, 200, { stats: queue.getDeliveryStats() });
       return;
     }
     if (isMaxBodyBytesConfig) {

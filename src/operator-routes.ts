@@ -1089,6 +1089,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON urgent fast-lane stats snapshot (stats).",
   },
   {
+    path: "/delivery-stats",
+    pattern: exact("/delivery-stats"),
+    methods: ["GET"],
+    summary: "Live delivery stats",
+    description:
+      "WR-601: the live cumulative per-(tenant, endpoint) delivery counters (the rows queue.getDeliveryStats() returns — endpoint, tenant when present, delivered, failed, retried, deadLetter, and the WR-118 assertionFailures count; failed includes assertion failures), wrapped as { stats }; no query parameters; the counters are always present, so there is no unconfigured state and no 404 — before any delivery the array is simply empty; read-only, no audit event; counters only, never raw payloads or failure detail; the rolling-window billing meter stays on GET /usage (WR-78).",
+    okDescription: "JSON delivery stats snapshot (stats).",
+  },
+  {
     path: "/max-body-bytes-config",
     pattern: exact("/max-body-bytes-config"),
     methods: ["GET"],

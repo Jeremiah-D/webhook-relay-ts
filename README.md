@@ -6433,7 +6433,12 @@ queue.getDeliveryStats(); // per-endpoint rows incl. `assertionFailures`
 - **Observability** — per-endpoint `assertionFailures` via
   `queue.getDeliveryStats()` and the `relay_assertion_failures_total`
   Prometheus counter (activity-gated: absent entirely when the feature
-  is off). Endpoints without a rule behave byte-identically to before.
+  is off). The operator read-back is `GET /delivery-stats` (WR-601):
+  the live cumulative per-(tenant, endpoint) `{ stats }` rows
+  (`delivered` / `failed` / `retried` / `deadLetter` /
+  `assertionFailures`) — the counters are always present, so there
+  is no 404 state; before any delivery the array is simply empty.
+  Endpoints without a rule behave byte-identically to before.
 - **Live revision (WR-434)** — `relay.reviseResponseAssertions(patch)` /
   `queue.reviseResponseAssertions(patch)` swaps per-endpoint rules without
   a restart (`null` clears an endpoint's rule; an omitted endpoint keeps
