@@ -1080,6 +1080,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON urgent fast-lane rate snapshot (urgentRate).",
   },
   {
+    path: "/max-body-bytes-config",
+    pattern: exact("/max-body-bytes-config"),
+    methods: ["GET"],
+    summary: "Live inbound body size limit",
+    description:
+      "WR-598: the live relay-level inbound body size limit (the number server.getMaxBodyBytes() returns — the global byte budget every inbound request is sized against, default 1 MiB); no query parameters — the limit is relay-wide, not per-endpoint; the getter is always mounted (WR-382: the global always has a value), so there is no unconfigured state and no 404; read-only, no audit event; revisions still go through the programmatic reviseMaxBodyBytes (WR-382).",
+    okDescription: "JSON inbound body size limit snapshot (maxBodyBytes).",
+  },
+  {
     path: "/forward-headers-config",
     pattern: exact("/forward-headers-config"),
     methods: ["GET"],

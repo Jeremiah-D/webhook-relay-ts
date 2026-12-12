@@ -11644,6 +11644,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/global-concurrency-stats" ||
     // WR-597: live relay-level urgent fast-lane rate (urgentRate).
     pathname === "/urgent-rate-config" ||
+    // WR-598: live relay-level inbound body size limit (maxBodyBytes).
+    pathname === "/max-body-bytes-config" ||
     // WR-589: live per-endpoint header-forwarding rule table (endpoint → allow/deny patterns).
     pathname === "/forward-headers-config" ||
     // WR-590: live operator-plane rate-limit stats (enabled, budgetPerMinute, keyBy, clients).
@@ -15357,6 +15359,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       pathname === "/global-concurrency-stats";
     // WR-597: live relay-level urgent fast-lane rate.
     const isUrgentRateConfig = pathname === "/urgent-rate-config";
+    // WR-598: live relay-level inbound body size limit.
+    const isMaxBodyBytesConfig = pathname === "/max-body-bytes-config";
     // WR-589: live per-endpoint header-forwarding rule table.
     const isForwardHeadersConfig =
       pathname === "/forward-headers-config";
@@ -17083,6 +17087,25 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // stay on `getUrgentStats()`). Read-only, no audit event. A
       // revision (WR-324) moves this read-back immediately.
       respondJson(res, 200, { urgentRate: server.getUrgentRate() });
+      return;
+    }
+    if (isMaxBodyBytesConfig) {
+      // WR-598: live relay-level inbound body size limit — the same
+      // `{ maxBodyBytes }` `server.getMaxBodyBytes()` returns, so the
+      // operator can confirm the global byte budget an oversized
+      // request would be answered 413 against at a given moment
+      // without grepping the startup config or waiting for a
+      // `reviseMaxBodyBytes` echo. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken — fail
+      // closed). No query parameters — the limit is relay-wide, not
+      // per-endpoint. The getter is always mounted (WR-382: the
+      // global always has a value, default 1 MiB), so there is no
+      // unconfigured state and no 404 branch (WR-574 precedent).
+      // The response is the snapshot verbatim and carries no
+      // per-endpoint body limits (those stay on `endpointBodyLimits`).
+      // Read-only, no audit event. A revision (WR-382) moves this
+      // read-back immediately.
+      respondJson(res, 200, { maxBodyBytes: server.getMaxBodyBytes() });
       return;
     }
     if (isForwardHeadersConfig) {

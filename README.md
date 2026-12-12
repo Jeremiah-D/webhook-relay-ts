@@ -1189,7 +1189,10 @@ reliability primitives that matter for any signed-payload pipeline.
   revision is a silent no-op. A real revision is audited as
   `max_body_bytes_revised` with `previous` / `current` (numbers; the
   construction value — explicit or the 1 MiB default — as first
-  `previous`); `getMaxBodyBytes()` returns the live limit. The global
+  `previous`); `getMaxBodyBytes()` returns the live limit. The
+  operator read-back is `GET /max-body-bytes-config` (WR-598): the
+  live `{ maxBodyBytes }` snapshot — the getter is always mounted,
+  so there is no 404 state. The global
   always has a value, so it is always revisable — there is no
   "unconfigured" gate. Tenant budgets and endpoint rules are untouched;
   precedence (tenant > endpoint > global) is unchanged.
