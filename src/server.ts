@@ -11662,6 +11662,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/otlp-stats" ||
     // WR-604: live currently dependency-blocked dependents (stats).
     pathname === "/endpoint-dependency-stats" ||
+    // WR-605: live per-endpoint weighted dispatch rows (stats).
+    pathname === "/weighted-stats" ||
     // WR-598: live relay-level inbound body size limit (maxBodyBytes).
     pathname === "/max-body-bytes-config" ||
     // WR-599: live relay-level inbound JSON depth limit (maxJsonDepth).
@@ -15389,6 +15391,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isOtlpStats = pathname === "/otlp-stats";
     // WR-604: live currently dependency-blocked dependents.
     const isEndpointDependencyStats = pathname === "/endpoint-dependency-stats";
+    // WR-605: live per-endpoint weighted dispatch rows.
+    const isWeightedStats = pathname === "/weighted-stats";
     // WR-598: live relay-level inbound body size limit.
     const isMaxBodyBytesConfig = pathname === "/max-body-bytes-config";
     // WR-599: live relay-level inbound JSON depth limit.
@@ -17225,6 +17229,25 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // list with no history row (its transitions stay in the
       // audit trail). Read-only, no audit event.
       respondJson(res, 200, { stats: queue.getEndpointDependencyStats() });
+      return;
+    }
+    if (isWeightedStats) {
+      // WR-605: live per-endpoint weighted dispatch rows — the same
+      // rows `queue.getWeightedStats()` returns (endpoint plus its
+      // targets in config order, each with `targetUrl` / `weight` /
+      // `effectiveWeight` / `dispatched` / `consecutiveFailures` /
+      // `healthy`), wrapped as `{ stats }` so the operator can tell
+      // a target kicked out of the rotation after consecutive
+      // failures apart from one merely not picked yet — metrics
+      // expose only the `dispatched` counter. Same operator-token
+      // guard as the other operator endpoints (404 when no
+      // operatorToken — fail closed). No query parameters. With
+      // no weighted dispatch configured the array is simply empty,
+      // so there is no unconfigured state and no 404 branch
+      // (WR-520 empty-table precedent). Live health state only —
+      // the configured weight table itself is not read back here.
+      // Read-only, no audit event.
+      respondJson(res, 200, { stats: queue.getWeightedStats() });
       return;
     }
     if (isMaxBodyBytesConfig) {

@@ -5090,6 +5090,11 @@ const server = createRelayServer({
   are keyed by the physical target that served the attempt;
   `queue.getWeightedStats()` shows per-target
   `{ weight, effectiveWeight, dispatched, consecutiveFailures, healthy }`.
+  Operator read-back (WR-605): `GET /weighted-stats` returns those same
+  rows wrapped as `{ stats }` (empty when weighted dispatch is not
+  configured), so a target excluded after consecutive failures is
+  distinguishable from one merely not picked yet without in-process
+  access; the configured weight table itself is not read back there.
 - **Invalid configs throw `RangeError` at startup** — empty target
   lists, empty/duplicate `targetUrl`s, and non-positive or non-finite
   weights.

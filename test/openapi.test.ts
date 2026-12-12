@@ -109,6 +109,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/tenant-budget-stats", ["GET"]],
   ["/otlp-stats", ["GET"]],
   ["/endpoint-dependency-stats", ["GET"]],
+  ["/weighted-stats", ["GET"]],
   ["/max-body-bytes-config", ["GET"]],
   ["/max-json-depth-config", ["GET"]],
   ["/forward-headers-config", ["GET"]],

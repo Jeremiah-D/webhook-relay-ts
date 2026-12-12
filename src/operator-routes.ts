@@ -1125,6 +1125,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON endpoint dependency stats snapshot (stats).",
   },
   {
+    path: "/weighted-stats",
+    pattern: exact("/weighted-stats"),
+    methods: ["GET"],
+    summary: "Live weighted dispatch stats",
+    description:
+      "WR-605: the live per-endpoint weighted dispatch rows (the rows queue.getWeightedStats() returns — endpoint plus its targets in config order, each with targetUrl, weight, effectiveWeight, dispatched, consecutiveFailures and healthy), wrapped as { stats }; no query parameters; with no weighted dispatch configured the array is simply empty, so there is no unconfigured state and no 404; read-only, no audit event; live health state only — the configured weight table itself is not read back here, and metrics still expose only the dispatched counter.",
+    okDescription: "JSON weighted dispatch stats snapshot (stats).",
+  },
+  {
     path: "/max-body-bytes-config",
     pattern: exact("/max-body-bytes-config"),
     methods: ["GET"],
