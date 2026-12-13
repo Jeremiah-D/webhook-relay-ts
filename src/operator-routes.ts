@@ -1188,6 +1188,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON dry-run drill stats snapshot (stats).",
   },
   {
+    path: "/failover-stats",
+    pattern: exact("/failover-stats"),
+    methods: ["GET"],
+    summary: "Live failover stats",
+    description:
+      "WR-612: the live per-endpoint failover rows (the rows queue.getFailoverStats() returns — endpoint, the activeTarget new dispatches currently go to, the targets list in try order, the cumulative switches count, and the consecutiveFailures streak on the active target), wrapped as { stats }; no query parameters; no unconfigured 404 — the getter returns an empty array when failover is not configured (like the WR-606/610/611 stats routes), so after a primary/standby switch the operator can see out of process which target traffic actually lands on instead of only the aggregate relay_failover_switches_total counter (the WR-517 GET /failover route reads back only the switching thresholds, not this runtime state); read-only, no audit event; routing state only — the delivery payload is not exposed and the failover thresholds are not read back.",
+    okDescription: "JSON failover stats snapshot (stats).",
+  },
+  {
     path: "/max-body-bytes-config",
     pattern: exact("/max-body-bytes-config"),
     methods: ["GET"],

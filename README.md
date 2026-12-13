@@ -4843,7 +4843,15 @@ const server = createRelayServer({
   `relay_failover_switches_total{endpoint,from,to}`. Delivery counters,
   latency histograms, and circuit gauges are keyed by the *physical*
   target that served the attempt; `queue.getFailoverStats()` shows the
-  current active target per logical endpoint.
+  current active target per logical endpoint. The same per-endpoint
+  `activeTarget` / `targets` / `switches` / `consecutiveFailures` rows
+  are also operator-readable via `GET /failover-stats` (WR-612) —
+  wrapped as `{ stats }`, and an empty array (no 404) while failover
+  is not configured, so after a switch the target traffic actually
+  lands on is visible without in-process access (read-only, no audit
+  event; the delivery payload is not exposed and the failover
+  thresholds are not read back — those stay on `GET /failover`,
+  WR-517).
 - **Live revision (WR-349)** — `relay.reviseFailover(endpoint, patch)`
   / `queue.reviseFailover(endpoint, patch)` retunes one endpoint's
   switching thresholds at runtime (`failureThreshold` /

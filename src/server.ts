@@ -11676,6 +11676,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/shadow-stats" ||
     // WR-611: live per-(tenant, endpoint) dry-run drill rows (stats).
     pathname === "/dry-run-stats" ||
+    // WR-612: live per-endpoint failover rows (stats).
+    pathname === "/failover-stats" ||
     // WR-598: live relay-level inbound body size limit (maxBodyBytes).
     pathname === "/max-body-bytes-config" ||
     // WR-599: live relay-level inbound JSON depth limit (maxJsonDepth).
@@ -15418,6 +15420,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isShadowStats = pathname === "/shadow-stats";
     // WR-611: live per-(tenant, endpoint) dry-run drill rows.
     const isDryRunStats = pathname === "/dry-run-stats";
+    // WR-612: live per-endpoint failover rows.
+    const isFailoverStats = pathname === "/failover-stats";
     // WR-598: live relay-level inbound body size limit.
     const isMaxBodyBytesConfig = pathname === "/max-body-bytes-config";
     // WR-599: live relay-level inbound JSON depth limit.
@@ -17421,6 +17425,28 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // drill configuration is not read back. Read-only, no audit
       // event.
       respondJson(res, 200, { stats: queue.getDryRunStats() });
+      return;
+    }
+    if (isFailoverStats) {
+      // WR-612: live per-endpoint failover rows — the same rows
+      // `queue.getFailoverStats()` returns (endpoint, `activeTarget`,
+      // `targets` in try order, cumulative `switches`, and the
+      // `consecutiveFailures` streak on the active target), wrapped
+      // as `{ stats }` so the operator can see out of process which
+      // target traffic actually lands on after a switch; metrics
+      // carry only the aggregate `relay_failover_switches_total`
+      // counter, and the WR-517 `GET /failover` route reads back
+      // only the switching thresholds, so the runtime active target
+      // was invisible without in-process access. Same operator-token
+      // guard as the other operator endpoints (404 when no
+      // operatorToken — fail closed). No query parameters. Like the
+      // WR-606/610/611 getters, this getter never signals
+      // unconfigured: it returns `[]` when failover is not
+      // configured, so there is no 404 branch — off reads as
+      // `{ stats: [] }`. Routing state only — the delivery payload
+      // is not exposed and the failover thresholds are not read
+      // back. Read-only, no audit event.
+      respondJson(res, 200, { stats: queue.getFailoverStats() });
       return;
     }
     if (isMaxBodyBytesConfig) {
