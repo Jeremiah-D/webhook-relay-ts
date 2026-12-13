@@ -11674,6 +11674,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/adaptive-backoff-stats" ||
     // WR-610: live per-(tenant, endpoint, shadow target) mirror rows (stats).
     pathname === "/shadow-stats" ||
+    // WR-611: live per-(tenant, endpoint) dry-run drill rows (stats).
+    pathname === "/dry-run-stats" ||
     // WR-598: live relay-level inbound body size limit (maxBodyBytes).
     pathname === "/max-body-bytes-config" ||
     // WR-599: live relay-level inbound JSON depth limit (maxJsonDepth).
@@ -15414,6 +15416,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isAdaptiveBackoffStats = pathname === "/adaptive-backoff-stats";
     // WR-610: live per-(tenant, endpoint, shadow target) mirror rows.
     const isShadowStats = pathname === "/shadow-stats";
+    // WR-611: live per-(tenant, endpoint) dry-run drill rows.
+    const isDryRunStats = pathname === "/dry-run-stats";
     // WR-598: live relay-level inbound body size limit.
     const isMaxBodyBytesConfig = pathname === "/max-body-bytes-config";
     // WR-599: live relay-level inbound JSON depth limit.
@@ -17397,6 +17401,26 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // mirrored payload is not exposed and the shadow
       // configuration is not read back. Read-only, no audit event.
       respondJson(res, 200, { stats: queue.getShadowStats() });
+      return;
+    }
+    if (isDryRunStats) {
+      // WR-611: live per-(tenant, endpoint) dry-run drill rows — the
+      // same rows `queue.getDryRunStats()` returns (endpoint, `tenant`
+      // when set, and the cumulative `delivered` / `retried` /
+      // `exhausted` / `failed` drill counters), wrapped as `{ stats }`
+      // so the operator can confirm a rehearsal's outcome distribution
+      // out of process; metrics carry only the aggregate
+      // `relay_dry_run_deliveries_total` counter, so per-tenant drill
+      // counters were invisible without in-process access. Same
+      // operator-token guard as the other operator endpoints (404
+      // when no operatorToken — fail closed). No query parameters.
+      // Like the WR-606/610 getters, this getter never signals
+      // unconfigured: it returns `[]` when no drill has run yet, so
+      // there is no 404 branch — idle reads as `{ stats: [] }`.
+      // Counters only — the drill payload is not exposed and the
+      // drill configuration is not read back. Read-only, no audit
+      // event.
+      respondJson(res, 200, { stats: queue.getDryRunStats() });
       return;
     }
     if (isMaxBodyBytesConfig) {

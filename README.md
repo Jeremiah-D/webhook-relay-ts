@@ -3470,6 +3470,14 @@ curl -X POST http://127.0.0.1:PORT/endpoints/dry-run \
   `endpoint_dry_run_disabled` with the operator's `keyId`.
   `queue.setEndpointDryRun` / `getEndpointDryRun` /
   `dryRunEndpoints` / `getDryRunStats` are the library-level API.
+  The same per-(tenant, endpoint) `delivered` / `retried` /
+  `exhausted` / `failed` rows `queue.getDryRunStats()` returns are
+  also operator-readable via `GET /dry-run-stats` (WR-611) — wrapped
+  as `{ stats }`, `tenant` included when set, and an empty array (no
+  404) while no drill has run yet, so a rehearsal's outcome
+  distribution is confirmable without in-process access (read-only,
+  no audit event; the drill payload is not exposed and the drill
+  configuration is not read back).
 
 WR-403: the drill observer is revisable live via
 `server.reviseDryRunDeliveryCallback(cb)` (and

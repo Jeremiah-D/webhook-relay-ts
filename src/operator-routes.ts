@@ -1179,6 +1179,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON shadow mirror stats snapshot (stats).",
   },
   {
+    path: "/dry-run-stats",
+    pattern: exact("/dry-run-stats"),
+    methods: ["GET"],
+    summary: "Live dry-run drill stats",
+    description:
+      "WR-611: the live per-(tenant, endpoint) dry-run drill rows (the rows queue.getDryRunStats() returns — endpoint, tenant when set, and the cumulative delivered / retried / exhausted / failed drill counters), wrapped as { stats }; no query parameters; no unconfigured 404 — the getter returns an empty array when no drill has run yet (like the WR-606/610 stats routes), so a rehearsal's delivered/exhausted distribution is confirmable out of process instead of only via the aggregate relay_dry_run_deliveries_total counter; read-only, no audit event; counters only — the drill payload is not exposed and the drill configuration is not read back.",
+    okDescription: "JSON dry-run drill stats snapshot (stats).",
+  },
+  {
     path: "/max-body-bytes-config",
     pattern: exact("/max-body-bytes-config"),
     methods: ["GET"],
