@@ -11670,6 +11670,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/adaptive-max-delay-stats" ||
     // WR-608: live per-(tenant, endpoint) adaptive concurrency rows (stats).
     pathname === "/adaptive-concurrency-stats" ||
+    // WR-609: live per-(tenant, endpoint) adaptive backoff rows (stats).
+    pathname === "/adaptive-backoff-stats" ||
     // WR-598: live relay-level inbound body size limit (maxBodyBytes).
     pathname === "/max-body-bytes-config" ||
     // WR-599: live relay-level inbound JSON depth limit (maxJsonDepth).
@@ -15406,6 +15408,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-608: live per-(tenant, endpoint) adaptive concurrency rows.
     const isAdaptiveConcurrencyStats =
       pathname === "/adaptive-concurrency-stats";
+    // WR-609: live per-(tenant, endpoint) adaptive backoff rows.
+    const isAdaptiveBackoffStats = pathname === "/adaptive-backoff-stats";
     // WR-598: live relay-level inbound body size limit.
     const isMaxBodyBytesConfig = pathname === "/max-body-bytes-config";
     // WR-599: live relay-level inbound JSON depth limit.
@@ -17334,6 +17338,36 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       if (stats === undefined) {
         respondJson(res, 404, {
           error: "adaptive concurrency is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, { stats });
+      return;
+    }
+    if (isAdaptiveBackoffStats) {
+      // WR-609: live per-(tenant, endpoint) adaptive backoff rows —
+      // the same rows `queue.getAdaptiveBackoffStats()` returns
+      // (endpoint, `tenant` when set, `baseMs` — the current backoff
+      // base the next retry wait to that endpoint is scaled from —
+      // and the `consecutiveFailures` / `consecutiveSuccesses`
+      // streaks), wrapped as `{ stats }` so the operator can see how
+      // hot each endpoint's base currently runs; metrics carry no
+      // backoff series, so the base and streaks were invisible out
+      // of process. The `/adaptive-backoff` config route (WR-522)
+      // reads back only the four input knobs. Same operator-token
+      // guard as the other operator endpoints (404 when no
+      // operatorToken — fail closed). No query parameters. Like the
+      // WR-608 concurrency getter, this getter returns `undefined`
+      // when adaptive backoff is disabled, so unconfigured 404s
+      // with the config route's own phrase (WR-522); configured
+      // with no outcome recorded yet is simply `{ stats: [] }`.
+      // This is the base, not the WR-607 max-delay cap. Streaks and
+      // current base only — the per-delivery detail behind them is
+      // not exposed. Read-only, no audit event.
+      const stats = queue.getAdaptiveBackoffStats();
+      if (stats === undefined) {
+        respondJson(res, 404, {
+          error: "adaptive backoff is not configured",
         });
         return;
       }

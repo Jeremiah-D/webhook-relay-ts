@@ -1161,6 +1161,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON adaptive concurrency stats snapshot (stats).",
   },
   {
+    path: "/adaptive-backoff-stats",
+    pattern: exact("/adaptive-backoff-stats"),
+    methods: ["GET"],
+    summary: "Live adaptive backoff stats",
+    description:
+      "WR-609: the live per-(tenant, endpoint) adaptive backoff rows (the rows queue.getAdaptiveBackoffStats() returns — endpoint, tenant when set, baseMs (the current backoff base the next retry wait to that endpoint is scaled from), and the consecutiveFailures / consecutiveSuccesses streaks), wrapped as { stats }; no query parameters; 404 when adaptive backoff is not configured (the getter returns undefined, like the WR-608 concurrency stats route), and an empty array when configured but no outcome has been recorded yet (unlike the /adaptive-backoff config route, WR-522, which reads back only the four input knobs); read-only, no audit event; streaks and current base only — the per-delivery detail behind them is not exposed, and this is the base, not the WR-607 max-delay cap.",
+    okDescription: "JSON adaptive backoff stats snapshot (stats).",
+  },
+  {
     path: "/max-body-bytes-config",
     pattern: exact("/max-body-bytes-config"),
     methods: ["GET"],

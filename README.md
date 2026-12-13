@@ -13847,7 +13847,16 @@ written to the audit log, so the log is the machine's trace.
   consecutive retryable failures double it toward `maxBaseMs` (a sick
   downstream is retried progressively less often), successes halve it
   back toward `minBaseMs` (recovery is quick); the current base per
-  endpoint is exposed via `queue.getAdaptiveBackoffStats()`. The four
+  endpoint is exposed via `queue.getAdaptiveBackoffStats()`. The same
+  rows are also operator-readable via `GET /adaptive-backoff-stats`
+  (WR-609) — wrapped as `{ stats }`, `tenant` included when set, each
+  row carrying `baseMs` plus the `consecutiveFailures` /
+  `consecutiveSuccesses` streaks, 404 when adaptive backoff is
+  unconfigured and an empty array while configured with no outcome
+  recorded yet, so each endpoint's live base is verifiable without
+  in-process access (read-only, no audit event; per-delivery detail
+  is not exposed, and this is the base, not the WR-607 max-delay
+  cap). The four
   inputs are live-revisable (WR-339):
   `queue.reviseAdaptiveBackoff(patch)` / `relay.reviseAdaptiveBackoff(patch)`
   retune them at runtime — retuning clamps already-adapted bases into the
