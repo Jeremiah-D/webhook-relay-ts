@@ -15368,7 +15368,15 @@ const server = createRelayServer({
 
 Shadow outcomes are only *observed*: audited as `shadow_delivered` /
 `shadow_failed` and counted in
-`relay_shadow_total{endpoint,shadow_target,result}`. A shadow copy never
+`relay_shadow_total{endpoint,shadow_target,result}`. The same
+per-(tenant, endpoint, shadow target) `delivered` / `failed` rows
+`queue.getShadowStats()` returns are also operator-readable via
+`GET /shadow-stats` (WR-610) — wrapped as `{ stats }`, `tenant`
+included when set, and an empty array (no 404) while mirroring is off
+or no shadow copy has landed yet, so a silently failing shadow target
+is locatable per endpoint and target without in-process access
+(read-only, no audit event; the mirrored payload is not exposed and
+the shadow configuration is not read back). A shadow copy never
 triggers a main retry, never dead-letters, never trips the circuit
 breaker, never consumes a quota token, and never pollutes the main
 delivery counters — a failing shadow is silent (recorded, never

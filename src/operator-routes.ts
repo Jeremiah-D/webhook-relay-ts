@@ -1170,6 +1170,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON adaptive backoff stats snapshot (stats).",
   },
   {
+    path: "/shadow-stats",
+    pattern: exact("/shadow-stats"),
+    methods: ["GET"],
+    summary: "Live shadow mirror stats",
+    description:
+      "WR-610: the live per-(tenant, endpoint, shadow target) shadow mirror rows (the rows queue.getShadowStats() returns — endpoint, tenant when set, shadowTarget, and the cumulative delivered / failed mirror counters), wrapped as { stats }; no query parameters; no unconfigured 404 — the getter returns an empty array when shadow mirroring is off or no shadow copy has landed yet (like the WR-606 stats route), so a silently failing shadow target is locatable per endpoint and target instead of only via the aggregate relay_shadow_total counter; read-only, no audit event; counters only — the mirrored payload is not exposed and the shadow configuration is not read back.",
+    okDescription: "JSON shadow mirror stats snapshot (stats).",
+  },
+  {
     path: "/max-body-bytes-config",
     pattern: exact("/max-body-bytes-config"),
     methods: ["GET"],

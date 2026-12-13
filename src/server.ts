@@ -11672,6 +11672,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/adaptive-concurrency-stats" ||
     // WR-609: live per-(tenant, endpoint) adaptive backoff rows (stats).
     pathname === "/adaptive-backoff-stats" ||
+    // WR-610: live per-(tenant, endpoint, shadow target) mirror rows (stats).
+    pathname === "/shadow-stats" ||
     // WR-598: live relay-level inbound body size limit (maxBodyBytes).
     pathname === "/max-body-bytes-config" ||
     // WR-599: live relay-level inbound JSON depth limit (maxJsonDepth).
@@ -15410,6 +15412,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       pathname === "/adaptive-concurrency-stats";
     // WR-609: live per-(tenant, endpoint) adaptive backoff rows.
     const isAdaptiveBackoffStats = pathname === "/adaptive-backoff-stats";
+    // WR-610: live per-(tenant, endpoint, shadow target) mirror rows.
+    const isShadowStats = pathname === "/shadow-stats";
     // WR-598: live relay-level inbound body size limit.
     const isMaxBodyBytesConfig = pathname === "/max-body-bytes-config";
     // WR-599: live relay-level inbound JSON depth limit.
@@ -17372,6 +17376,27 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { stats });
+      return;
+    }
+    if (isShadowStats) {
+      // WR-610: live per-(tenant, endpoint, shadow target) shadow
+      // mirror rows — the same rows `queue.getShadowStats()` returns
+      // (endpoint, `tenant` when set, `shadowTarget`, and the
+      // cumulative `delivered` / `failed` mirror counters), wrapped
+      // as `{ stats }` so the operator can locate which endpoint's
+      // which shadow target is silently failing; metrics carry only
+      // the aggregate `relay_shadow_total` counter, so per-target
+      // counters and tenant attribution were invisible out of
+      // process. Same operator-token guard as the other operator
+      // endpoints (404 when no operatorToken — fail closed). No
+      // query parameters. Unlike the WR-608/609 getters, this
+      // getter never signals unconfigured: it returns `[]` when
+      // shadow mirroring is off or no shadow copy has landed yet,
+      // so there is no 404 branch (WR-606 precedent) — off and
+      // idle both read as `{ stats: [] }`. Counters only — the
+      // mirrored payload is not exposed and the shadow
+      // configuration is not read back. Read-only, no audit event.
+      respondJson(res, 200, { stats: queue.getShadowStats() });
       return;
     }
     if (isMaxBodyBytesConfig) {
