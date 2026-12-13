@@ -15291,7 +15291,14 @@ runtime — see below). The live config is also operator-readable via
 `GET /adaptive-max-delay` (WR-525) — the same six knobs
 `server.getAdaptiveMaxDelayConfig()` returns (404 when adaptive max delay
 is unconfigured; knobs only, no per-endpoint sample statistics; read-only,
-no audit event). A revision clears the
+no audit event). The derived per-endpoint decision values are
+operator-readable via `GET /adaptive-max-delay-stats` (WR-607) — the same
+rows `queue.getAdaptiveMaxDelayStats()` returns (`endpoint`, the live
+`capMs` the next retry wait will be bounded by, `samples`, and `p99Ms`),
+wrapped as `{ stats }` and empty while the feature is off or nothing has
+been sampled yet (no unconfigured 404 there; raw latency samples are not
+exposed), so each endpoint's current cap, cold-start progress, and the
+p99 behind the cap are verifiable without in-process access. A revision clears the
 adapted caps, so the next retry wait is bounded by the cap recomputed from
 the new formula — waits already scheduled keep the cap computed when they
 were armed, and the rolling samples (hence p99) are untouched. Since

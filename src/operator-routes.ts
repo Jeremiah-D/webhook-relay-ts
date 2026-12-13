@@ -1143,6 +1143,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON adaptive timeout stats snapshot (stats).",
   },
   {
+    path: "/adaptive-max-delay-stats",
+    pattern: exact("/adaptive-max-delay-stats"),
+    methods: ["GET"],
+    summary: "Live adaptive max delay stats",
+    description:
+      "WR-607: the live per-endpoint adaptive max-delay rows (the rows queue.getAdaptiveMaxDelayStats() returns — endpoint, capMs (the backoff cap the next retry wait to that endpoint is bounded by), samples in the rolling window, and p99Ms (the recent successful-delivery p99 the cap was derived from, or the baseMaxDelayMs basis while cold)), wrapped as { stats }; no query parameters; with adaptive max delay off or no delivery sampled yet the array is simply empty, so there is no unconfigured state and no 404 (unlike the /adaptive-max-delay config route, WR-525, which 404s unconfigured and reads back only the six input knobs); read-only, no audit event; derived decision values only — the raw latency samples behind the p99 are not exposed, and this is not the /adaptive-backoff base.",
+    okDescription: "JSON adaptive max delay stats snapshot (stats).",
+  },
+  {
     path: "/max-body-bytes-config",
     pattern: exact("/max-body-bytes-config"),
     methods: ["GET"],
