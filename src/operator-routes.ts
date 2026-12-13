@@ -1152,6 +1152,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON adaptive max delay stats snapshot (stats).",
   },
   {
+    path: "/adaptive-concurrency-stats",
+    pattern: exact("/adaptive-concurrency-stats"),
+    methods: ["GET"],
+    summary: "Live adaptive concurrency stats",
+    description:
+      "WR-608: the live per-(tenant, endpoint) adaptive concurrency rows (the rows queue.getAdaptiveConcurrencyStats() returns — endpoint, tenant when set, limit (the current AIMD cap the next dispatch to that endpoint is gated by), windowOutcomes and windowFailures in the current incomplete outcome window, and windowSize), wrapped as { stats }; no query parameters; 404 when adaptive concurrency is not configured (the getter returns undefined — unlike the WR-606/607 stats routes, whose getters never signal unconfigured), and an empty array when configured but no outcome has been recorded yet (unlike the /adaptive-concurrency config route, WR-523, which reads back only the seven input knobs); read-only, no audit event; window fill only — the per-outcome detail behind the window is not exposed, and metrics still expose only the relay_adaptive_concurrency_limit gauge.",
+    okDescription: "JSON adaptive concurrency stats snapshot (stats).",
+  },
+  {
     path: "/max-body-bytes-config",
     pattern: exact("/max-body-bytes-config"),
     methods: ["GET"],

@@ -11668,6 +11668,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/adaptive-timeout-stats" ||
     // WR-607: live per-endpoint adaptive max-delay rows (stats).
     pathname === "/adaptive-max-delay-stats" ||
+    // WR-608: live per-(tenant, endpoint) adaptive concurrency rows (stats).
+    pathname === "/adaptive-concurrency-stats" ||
     // WR-598: live relay-level inbound body size limit (maxBodyBytes).
     pathname === "/max-body-bytes-config" ||
     // WR-599: live relay-level inbound JSON depth limit (maxJsonDepth).
@@ -15401,6 +15403,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isAdaptiveTimeoutStats = pathname === "/adaptive-timeout-stats";
     // WR-607: live per-endpoint adaptive max-delay rows.
     const isAdaptiveMaxDelayStats = pathname === "/adaptive-max-delay-stats";
+    // WR-608: live per-(tenant, endpoint) adaptive concurrency rows.
+    const isAdaptiveConcurrencyStats =
+      pathname === "/adaptive-concurrency-stats";
     // WR-598: live relay-level inbound body size limit.
     const isMaxBodyBytesConfig = pathname === "/max-body-bytes-config";
     // WR-599: live relay-level inbound JSON depth limit.
@@ -17302,6 +17307,37 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // p99 are not exposed, and this is not the
       // `/adaptive-backoff` base. Read-only, no audit event.
       respondJson(res, 200, { stats: queue.getAdaptiveMaxDelayStats() });
+      return;
+    }
+    if (isAdaptiveConcurrencyStats) {
+      // WR-608: live per-(tenant, endpoint) adaptive concurrency
+      // rows — the same rows `queue.getAdaptiveConcurrencyStats()`
+      // returns (endpoint, `tenant` when set, `limit` — the current
+      // AIMD cap the next dispatch to that endpoint is gated by —
+      // `windowOutcomes` / `windowFailures` in the current
+      // incomplete outcome window, and `windowSize`), wrapped as
+      // `{ stats }` so the operator can see each endpoint's live
+      // limit and how full its current window is; metrics expose
+      // only the `relay_adaptive_concurrency_limit` gauge, so the
+      // window fill was invisible out of process. The
+      // `/adaptive-concurrency` config route (WR-523) reads back
+      // only the seven input knobs. Same operator-token guard as
+      // the other operator endpoints (404 when no operatorToken —
+      // fail closed). No query parameters. Unlike the WR-606/607
+      // stats getters, this getter returns `undefined` when
+      // adaptive concurrency is disabled, so unconfigured 404s
+      // with the config route's own phrase (WR-523); configured
+      // with no outcome recorded yet is simply `{ stats: [] }`.
+      // Window fill only — the per-outcome detail behind the
+      // window is not exposed. Read-only, no audit event.
+      const stats = queue.getAdaptiveConcurrencyStats();
+      if (stats === undefined) {
+        respondJson(res, 404, {
+          error: "adaptive concurrency is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, { stats });
       return;
     }
     if (isMaxBodyBytesConfig) {

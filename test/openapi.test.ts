@@ -112,6 +112,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/weighted-stats", ["GET"]],
   ["/adaptive-timeout-stats", ["GET"]],
   ["/adaptive-max-delay-stats", ["GET"]],
+  ["/adaptive-concurrency-stats", ["GET"]],
   ["/max-body-bytes-config", ["GET"]],
   ["/max-json-depth-config", ["GET"]],
   ["/forward-headers-config", ["GET"]],

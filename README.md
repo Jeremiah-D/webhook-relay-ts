@@ -4210,8 +4210,14 @@ const queue = new RetryQueue({
   endpoint's current limit plus window fill (`windowOutcomes` /
   `windowFailures` / `windowSize`); `relay_adaptive_concurrency_limit{endpoint[,tenant]}`
   exports finite limits to Prometheus (activity-gated — absent until the
-  first outcome is recorded; a gauge cannot hold Infinity). Invalid
-  options throw `RangeError` at construction.
+  first outcome is recorded; a gauge cannot hold Infinity). The same
+  rows are also operator-readable via `GET /adaptive-concurrency-stats`
+  (WR-608) — wrapped as `{ stats }`, `tenant` included when set, 404
+  when adaptive concurrency is unconfigured and an empty array while
+  configured with no outcome recorded yet, so each endpoint's live
+  AIMD limit and current window fill are verifiable without in-process
+  access (read-only, no audit event; per-outcome detail is not
+  exposed). Invalid options throw `RangeError` at construction.
 - **Live revision (WR-337)** — `queue.reviseAdaptiveConcurrency(patch)` /
   `relay.reviseAdaptiveConcurrency(patch)` retune the seven inputs at
   runtime (partial — omitted fields keep their live values;
