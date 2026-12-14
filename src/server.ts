@@ -11680,6 +11680,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/failover-stats" ||
     // WR-613: live per-endpoint batch merge rows (stats).
     pathname === "/batch-stats" ||
+    // WR-614: live per-(tenant, endpoint) circuit-breaker rows (stats).
+    pathname === "/circuit-stats" ||
     // WR-598: live relay-level inbound body size limit (maxBodyBytes).
     pathname === "/max-body-bytes-config" ||
     // WR-599: live relay-level inbound JSON depth limit (maxJsonDepth).
@@ -15426,6 +15428,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isFailoverStats = pathname === "/failover-stats";
     // WR-613: live per-endpoint batch merge rows.
     const isBatchStats = pathname === "/batch-stats";
+    // WR-614: live per-(tenant, endpoint) circuit-breaker rows.
+    const isCircuitStats = pathname === "/circuit-stats";
     // WR-598: live relay-level inbound body size limit.
     const isMaxBodyBytesConfig = pathname === "/max-body-bytes-config";
     // WR-599: live relay-level inbound JSON depth limit.
@@ -16435,8 +16439,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // `circuitBreaker`) or enabled live (WR-455), so an absent
       // getter is the unconfigured signal. Read-only, no audit event.
       // The response carries the six defaults only — no per-endpoint
-      // breaker state rows (those stay on getCircuitStats, a separate
-      // item). A revision (WR-363) or a live enable (WR-455) moves
+      // breaker state rows (those are on `GET /circuit-stats`,
+      // WR-614). A revision (WR-363) or a live enable (WR-455) moves
       // this read-back immediately.
       const snapshot = server.getCircuitBreakerDefaults?.();
       if (snapshot === undefined) {
@@ -17472,6 +17476,29 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // payload is not exposed and the batch knobs are not read
       // back. Read-only, no audit event.
       respondJson(res, 200, { stats: queue.getBatchStats() });
+      return;
+    }
+    if (isCircuitStats) {
+      // WR-614: live per-(tenant, endpoint) circuit-breaker state
+      // rows — the same rows `queue.getCircuitStats()` returns
+      // (endpoint, `tenant` when set, `state`, the
+      // `consecutiveFailures` streak, `openedAtMs` once tripped,
+      // cumulative `trips`, the effective `tripMode`, and the
+      // rolling-window `errorRate` / `errorRateSamples`), wrapped as
+      // `{ stats }` so the operator can see out of process which
+      // endpoints are currently parked open and since when; the
+      // WR-555 `GET /circuit-breaker-config` route reads back only
+      // the fleet-wide defaults, so the runtime breaker state was
+      // visible only in aggregate (health-summary, WR-87) or
+      // in-process. Same operator-token guard as the other operator
+      // endpoints (404 when no operatorToken — fail closed). No
+      // query parameters. Like the WR-606/610/611/612/613 getters,
+      // this getter never signals unconfigured: it returns `[]`
+      // when the breaker is not configured, so there is no 404
+      // branch — off reads as `{ stats: [] }`. Breaker state only —
+      // the delivery payload is not exposed and the breaker
+      // thresholds are not read back. Read-only, no audit event.
+      respondJson(res, 200, { stats: queue.getCircuitStats() });
       return;
     }
     if (isMaxBodyBytesConfig) {

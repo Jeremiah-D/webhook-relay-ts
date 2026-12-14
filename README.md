@@ -1400,7 +1400,17 @@ reliability primitives that matter for any signed-payload pipeline.
   or after a live enable). The live defaults are readable without
   a revision via the operator route `GET /circuit-breaker-config`
   (WR-555), which answers the six fields — no per-endpoint breaker
-  state rows — and 404s while the breaker is unconfigured. WR-455 lets the same call enable the breaker
+  state rows — and 404s while the breaker is unconfigured. The state
+  rows themselves — per-(tenant, endpoint) `state`,
+  `consecutiveFailures`, `openedAtMs` once tripped, cumulative
+  `trips`, the effective `tripMode`, and the rolling-window
+  `errorRate` / `errorRateSamples` — are operator-readable via
+  `GET /circuit-stats` (WR-614), wrapped as `{ stats }` with an empty
+  array (no 404) while the breaker is not configured, so which
+  endpoints are currently parked open is visible without in-process
+  access (read-only, no audit event; the delivery payload is not
+  exposed and the breaker thresholds are not read back — those stay
+  on `GET /circuit-breaker-config`, WR-555). WR-455 lets the same call enable the breaker
   on a relay that started without one: the patch resolves over the
   built-in defaults (5 / 30000ms / consecutive-failures / 20 / 0.5 / 10),
   the enable is audited with `previous: null`, and the getter is mounted

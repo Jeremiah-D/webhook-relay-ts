@@ -1206,6 +1206,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON batch stats snapshot (stats).",
   },
   {
+    path: "/circuit-stats",
+    pattern: exact("/circuit-stats"),
+    methods: ["GET"],
+    summary: "Live circuit stats",
+    description:
+      "WR-614: the live per-(tenant, endpoint) circuit-breaker state rows (the rows queue.getCircuitStats() returns — endpoint, tenant when set, state, the consecutiveFailures streak, openedAtMs when the circuit has tripped, the cumulative trips count, the effective tripMode, and the rolling-window errorRate with its errorRateSamples), wrapped as { stats }; no query parameters; no unconfigured 404 — the getter returns an empty array when the breaker is not configured (like the WR-606/610/611/612/613 stats routes), so which endpoints are currently parked open (and since when) is confirmable out of process instead of only the aggregate health-summary view (the WR-555 GET /circuit-breaker-config route reads back only the fleet-wide defaults, not this runtime state); read-only, no audit event; breaker state only — the delivery payload is not exposed and the breaker thresholds are not read back.",
+    okDescription: "JSON circuit stats snapshot (stats).",
+  },
+  {
     path: "/max-body-bytes-config",
     pattern: exact("/max-body-bytes-config"),
     methods: ["GET"],
