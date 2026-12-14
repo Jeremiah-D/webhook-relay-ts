@@ -145,6 +145,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/completion-callback-config", ["GET"]],
   ["/dead-letter-retention", ["GET"]],
   ["/outbound-rate-limit-config", ["GET"]],
+  ["/outbound-rate-limit-stats", ["GET"]],
   ["/sender-reputation-config", ["GET"]],
   ["/fail2ban-config", ["GET"]],
   ["/dns-cache-config", ["GET"]],

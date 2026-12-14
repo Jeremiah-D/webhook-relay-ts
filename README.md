@@ -4627,7 +4627,15 @@ WR-543: the live config is readable at any time via the operator route
 `GET /outbound-rate-limit-config` — the same `{ refillRps, burst }`
 pair `server.getOutboundRateLimit()` returns; 404 when the outbound
 rate limit is not configured. Read-only, no audit event; the response
-carries the two knobs only, never per-endpoint bucket balances.
+carries the two knobs only, never per-endpoint bucket balances. The
+per-endpoint rows themselves — `endpoint`, the cumulative `throttled`
+count, and the `refillRps` / `burst` currently in effect — are
+operator-readable via `GET /outbound-rate-limit-stats` (WR-616),
+wrapped as `{ stats }`, with the same 404 while the limit is not
+configured and `{ stats: [] }` once configured but untouched, so which
+endpoint is eating the quota is visible without in-process access
+(read-only, no audit event; the delivery payload is not exposed and no
+bucket balance is read back).
 
 ## Delivery receipts
 

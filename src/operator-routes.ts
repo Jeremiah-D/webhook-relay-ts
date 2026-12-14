@@ -1517,6 +1517,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON outbound rate limit config (refill rate and burst).",
   },
   {
+    path: "/outbound-rate-limit-stats",
+    pattern: exact("/outbound-rate-limit-stats"),
+    methods: ["GET"],
+    summary: "Live outbound rate limit stats",
+    description:
+      "WR-616: the live per-endpoint outbound rate-limit rows (the rows queue.getOutboundRateLimitStats() returns — endpoint, the cumulative throttled count, and the refillRps/burst currently in effect), wrapped as { stats }; no query parameters; 404 when the outbound rate limit is not configured (the getter returns undefined then, like the WR-587 global-rate-limit stats route and the WR-543 config read-back), while a configured limit no endpoint has touched yet reads as { stats: [] }, so which endpoint is eating the quota is confirmable out of process instead of only the aggregate relay_ratelimit_throttled_total counter (the WR-543 GET /outbound-rate-limit-config route reads back only the shared knobs, not this per-endpoint distribution); read-only, no audit event; throttle state only — the delivery payload is not exposed and no bucket balance is read back.",
+    okDescription: "JSON outbound rate limit stats snapshot (stats).",
+  },
+  {
     path: "/sender-reputation-config",
     pattern: exact("/sender-reputation-config"),
     methods: ["GET"],

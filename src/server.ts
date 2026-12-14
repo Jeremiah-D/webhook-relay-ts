@@ -6858,8 +6858,8 @@ export interface RelayServer extends Server {
    * otherwise. WR-543: the operator read-back
    * `GET /outbound-rate-limit-config` returns this same pair verbatim.
    * Read-only; the response carries the two knobs only, never
-   * per-endpoint bucket balances (those stay on
-   * `getOutboundRateLimitStats()`, a separate item).
+   * per-endpoint bucket balances (the per-endpoint throttle rows are
+   * on `GET /outbound-rate-limit-stats`, WR-616).
    */
   getOutboundRateLimit?: () => { refillRps: number; burst: number } | undefined;
   /**
@@ -11722,6 +11722,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/dead-letter-retention" ||
     // WR-543: live outbound rate-limit knobs (refillRps + burst).
     pathname === "/outbound-rate-limit-config" ||
+    // WR-616: live per-endpoint outbound rate-limit rows (stats).
+    pathname === "/outbound-rate-limit-stats" ||
     // WR-544: live sender-reputation knobs (six scoring knobs).
     pathname === "/sender-reputation-config" ||
     // WR-545: live fail2ban knobs (three thresholds).
@@ -15502,6 +15504,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDeadLetterRetention = pathname === "/dead-letter-retention";
     // WR-543: live outbound rate-limit knobs.
     const isOutboundRateLimitConfig = pathname === "/outbound-rate-limit-config";
+    // WR-616: live per-endpoint outbound rate-limit rows.
+    const isOutboundRateLimitStats = pathname === "/outbound-rate-limit-stats";
     // WR-544: live sender-reputation knobs.
     const isSenderReputationConfig = pathname === "/sender-reputation-config";
     // WR-545: live fail2ban knobs.
@@ -18506,14 +18510,42 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // `reviseOutboundRateLimit` enable), so an absent getter is the
       // unconfigured signal. Read-only, no audit event. The response
       // carries the two knobs only — pure numbers, no per-endpoint
-      // bucket balances (those stay on `getOutboundRateLimitStats()`,
-      // a separate item).
+      // bucket balances (the per-endpoint throttle rows are on
+      // `GET /outbound-rate-limit-stats`, WR-616).
       const config = server.getOutboundRateLimit?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "outbound rate limit is not configured" });
         return;
       }
       respondJson(res, 200, config);
+      return;
+    }
+    if (isOutboundRateLimitStats) {
+      // WR-616: live per-endpoint outbound rate-limit rows — the same
+      // rows `queue.getOutboundRateLimitStats()` returns (endpoint, the
+      // cumulative `throttled` count, and the `refillRps` / `burst`
+      // currently in effect), wrapped as `{ stats }` so the operator
+      // can see out of process which endpoint is eating the quota; the
+      // WR-543 `GET /outbound-rate-limit-config` route reads back only
+      // the shared knobs, and Prometheus carries only the aggregate
+      // `relay_ratelimit_throttled_total` counter, so the per-endpoint
+      // distribution was in-process only. Same operator-token guard as
+      // the other operator endpoints (404 when no operatorToken —
+      // fail closed). No query parameters. Unlike the
+      // WR-606/610/611/612/613/614/615 getters, this getter signals
+      // unconfigured with `undefined` (like WR-587's global-rate-limit
+      // stats), so an unconfigured limit 404s with the same error as
+      // the WR-543 config read-back, while a configured limit no
+      // endpoint has touched yet reads as `{ stats: [] }`. Throttle
+      // state only — the delivery payload is not exposed and no bucket
+      // balance is read back (the getter returns none). Read-only, no
+      // audit event.
+      const stats = queue.getOutboundRateLimitStats();
+      if (stats === undefined) {
+        respondJson(res, 404, { error: "outbound rate limit is not configured" });
+        return;
+      }
+      respondJson(res, 200, { stats });
       return;
     }
     if (isSenderReputationConfig) {
