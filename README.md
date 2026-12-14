@@ -14385,7 +14385,14 @@ leaves the live values untouched; an empty or same-value patch is a silent
 no-op, and a real revision is audited as `batch_config_revised` with
 `previous` / `current`. Operator read-back (WR-539): `GET /batch-config`
 returns those two knobs verbatim (404 when batching was never configured);
-read-only, no audit event, and no per-endpoint merge rows.
+read-only, no audit event, and no per-endpoint merge rows. The merge rows
+themselves — per-endpoint `batches` flushed, `events` merged, and the
+`buffered` count still inside a merge window — are operator-readable via
+`GET /batch-stats` (WR-613), wrapped as `{ stats }` with an empty array
+(no 404) while batching is not configured, so how much traffic a window
+is holding is visible without in-process access (read-only, no audit
+event; the delivery payload is not exposed and the window/cap knobs are
+not read back — those stay on `GET /batch-config`, WR-539).
 
 WR-400: the flush observer is revisable live via
 `server.reviseBatchCallback(cb)` (and `RetryQueue.reviseBatchCallback(cb)`

@@ -11678,6 +11678,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/dry-run-stats" ||
     // WR-612: live per-endpoint failover rows (stats).
     pathname === "/failover-stats" ||
+    // WR-613: live per-endpoint batch merge rows (stats).
+    pathname === "/batch-stats" ||
     // WR-598: live relay-level inbound body size limit (maxBodyBytes).
     pathname === "/max-body-bytes-config" ||
     // WR-599: live relay-level inbound JSON depth limit (maxJsonDepth).
@@ -15422,6 +15424,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDryRunStats = pathname === "/dry-run-stats";
     // WR-612: live per-endpoint failover rows.
     const isFailoverStats = pathname === "/failover-stats";
+    // WR-613: live per-endpoint batch merge rows.
+    const isBatchStats = pathname === "/batch-stats";
     // WR-598: live relay-level inbound body size limit.
     const isMaxBodyBytesConfig = pathname === "/max-body-bytes-config";
     // WR-599: live relay-level inbound JSON depth limit.
@@ -16244,8 +16248,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // unconfigured by returning `undefined`, so no getter needs
       // mounting on the WR-450 enable. Read-only, no audit event.
       // The config snapshot carries the two knobs only — pure
-      // numbers, no per-endpoint merge rows (those stay on
-      // `getBatchStats`, a separate item).
+      // numbers, no per-endpoint merge rows (those are on
+      // `GET /batch-stats`, WR-613).
       const config = server.getBatchConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "batching is not configured" });
@@ -17447,6 +17451,27 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // is not exposed and the failover thresholds are not read
       // back. Read-only, no audit event.
       respondJson(res, 200, { stats: queue.getFailoverStats() });
+      return;
+    }
+    if (isBatchStats) {
+      // WR-613: live per-endpoint batch merge rows — the same rows
+      // `queue.getBatchStats()` returns (endpoint, cumulative
+      // `batches` flushed, cumulative `events` merged into them, and
+      // the `buffered` count still sitting inside a merge window),
+      // wrapped as `{ stats }` so the operator can see out of
+      // process how much traffic each endpoint's merge window is
+      // holding; the WR-539 `GET /batch-config` route reads back
+      // only the window/cap knobs, so the runtime merge counters
+      // were invisible without in-process access or waiting for a
+      // flush. Same operator-token guard as the other operator
+      // endpoints (404 when no operatorToken — fail closed). No
+      // query parameters. Like the WR-606/610/611/612 getters, this
+      // getter never signals unconfigured: it returns `[]` when
+      // batching is not configured, so there is no 404 branch — off
+      // reads as `{ stats: [] }`. Counters only — the delivery
+      // payload is not exposed and the batch knobs are not read
+      // back. Read-only, no audit event.
+      respondJson(res, 200, { stats: queue.getBatchStats() });
       return;
     }
     if (isMaxBodyBytesConfig) {

@@ -1197,6 +1197,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON failover stats snapshot (stats).",
   },
   {
+    path: "/batch-stats",
+    pattern: exact("/batch-stats"),
+    methods: ["GET"],
+    summary: "Live batch stats",
+    description:
+      "WR-613: the live per-endpoint batch merge rows (the rows queue.getBatchStats() returns — endpoint, the cumulative batches flushed, the cumulative events merged into them, and the buffered count still sitting inside a merge window), wrapped as { stats }; no query parameters; no unconfigured 404 — the getter returns an empty array when batching is not configured (like the WR-606/610/611/612 stats routes), so how much traffic the merge window is currently holding per endpoint is confirmable out of process instead of only waiting for a flush (the WR-539 GET /batch-config route reads back only the window/cap knobs, not these runtime counters); read-only, no audit event; counters only — the delivery payload is not exposed and the batch knobs are not read back.",
+    okDescription: "JSON batch stats snapshot (stats).",
+  },
+  {
     path: "/max-body-bytes-config",
     pattern: exact("/max-body-bytes-config"),
     methods: ["GET"],
