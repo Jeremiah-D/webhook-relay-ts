@@ -710,6 +710,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON latency phases config (one numeric knob).",
   },
   {
+    path: "/latency-phases",
+    pattern: exact("/latency-phases"),
+    methods: ["GET"],
+    summary: "Live latency phase stats",
+    description:
+      "WR-617: the live per-(tenant, endpoint) latency phase distribution rows (the rows queue.getLatencyPhaseStats() returns — endpoint, tenant when set, the per-phase count/p50/p95/latest over the rolling window, and lastSampleAt), wrapped as { stats }; no query parameters; 404 when latency phase tracking is not configured (the getter returns undefined then, like the WR-587 global-rate-limit stats route and the WR-548 config read-back, with the same error wording), while a configured tracker with no samples yet reads as { stats: [] }, so which phase (connect/tls/firstByte/body) is slow is confirmable out of process instead of only after an slo_missed audit attribution (the WR-548 GET /latency-phases-config route reads back only the sample-window knob, not this distribution); phases the sender could not measure are absent from a row, never fabricated; read-only, no audit event; phase distributions only — the delivery payload is not exposed and the maxSamplesPerEndpoint knob is not read back here.",
+    okDescription: "JSON latency phase stats snapshot (stats).",
+  },
+  {
     path: "/max-followers-config",
     pattern: exact("/max-followers-config"),
     methods: ["GET"],

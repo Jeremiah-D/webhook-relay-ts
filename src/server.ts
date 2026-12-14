@@ -11584,6 +11584,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/latency-config" ||
     // WR-548: live latency phase sample window (the single knob).
     pathname === "/latency-phases-config" ||
+    // WR-617: live per-endpoint latency phase distribution rows (stats).
+    pathname === "/latency-phases" ||
     // WR-549: live coalescing follower bound (the single knob).
     pathname === "/max-followers-config" ||
     // WR-550: live hedge delay (the single knob).
@@ -15334,6 +15336,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isLatencyConfig = pathname === "/latency-config";
     // WR-548: live latency phase sample window.
     const isLatencyPhasesConfig = pathname === "/latency-phases-config";
+    // WR-617: live per-endpoint latency phase distribution rows.
+    const isLatencyPhases = pathname === "/latency-phases";
     // WR-549: live coalescing follower bound.
     const isMaxFollowersConfig = pathname === "/max-followers-config";
     // WR-550: live hedge delay.
@@ -16310,8 +16314,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // the unconfigured signal. Read-only, no audit event. The response
       // carries the one knob only — pure number, no injected clock
       // function (the getter itself strips `now`, retry.ts:11989-11991)
-      // and no per-endpoint phase distribution rows (those stay on
-      // `getLatencyPhaseStats` / `GET /latency-phases`, a separate item).
+      // and no per-endpoint phase distribution rows (the per-endpoint
+      // phase distribution rows are on `GET /latency-phases`, WR-617).
       // A phases revision (WR-360) moves this read-back; a latency SLO
       // revision never does — the two `maxSamplesPerEndpoint` values live
       // in separate option objects.
@@ -16321,6 +16325,38 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, config);
+      return;
+    }
+    if (isLatencyPhases) {
+      // WR-617: live per-(tenant, endpoint) latency phase distribution
+      // rows — the same rows `queue.getLatencyPhaseStats()` returns
+      // (endpoint, `tenant` when set, the per-phase
+      // count/p50/p95/latest over the rolling window, and
+      // `lastSampleAt`), wrapped as `{ stats }` so the operator can
+      // see out of process whether a slow delivery is slow in connect,
+      // tls, firstByte, or body; the WR-548
+      // `GET /latency-phases-config` route reads back only the
+      // sample-window knob, and otherwise the distribution was
+      // in-process only (or visible after the fact in an `slo_missed`
+      // audit attribution). Same operator-token guard as the other
+      // operator endpoints (404 when no operatorToken — fail closed).
+      // No query parameters. Unlike the WR-606/610/611/612/613/614/615
+      // getters, this getter signals unconfigured with `undefined`
+      // (like WR-587's global-rate-limit stats and WR-616's outbound
+      // rate-limit stats), so unconfigured phase tracking 404s with
+      // the same error as the WR-548 config read-back, while a
+      // configured tracker with no samples yet reads as
+      // `{ stats: [] }`. Phases the sender could not measure are
+      // absent from a row, never fabricated (WR-95). Phase
+      // distributions only — the delivery payload is not exposed and
+      // the `maxSamplesPerEndpoint` knob is not read back here (that
+      // stays on WR-548). Read-only, no audit event.
+      const stats = queue.getLatencyPhaseStats();
+      if (stats === undefined) {
+        respondJson(res, 404, { error: "latency phase tracking is not configured" });
+        return;
+      }
+      respondJson(res, 200, { stats });
       return;
     }
     if (isMaxFollowersConfig) {

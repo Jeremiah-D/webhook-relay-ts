@@ -692,7 +692,15 @@ reliability primitives that matter for any signed-payload pipeline.
   Operator read-back (WR-548): `GET /latency-phases-config` returns
   that one knob verbatim (404 when phase tracking was never
   configured); read-only, no audit event, and no per-endpoint phase
-  distribution rows.
+  distribution rows. The rows themselves are served read-only at
+  `GET /latency-phases` (WR-617, operator-token guarded): the same
+  per-(tenant, endpoint) distributions `getLatencyPhaseStats()`
+  returns, wrapped as `{ stats }` — 404 with the same error as the
+  config read-back when phase tracking was never configured, and
+  `{ stats: [] }` when configured but no delivery has been sampled
+  yet; unmeasurable phases stay absent from a row, never fabricated,
+  and neither the delivery payload nor the sample-window knob is
+  exposed there.
 - `src/slo-risk.ts` — SLO-breach prediction and early warning
   (`SloRiskPredictor`), opt-in under `retry.latency.sloRisk` (disabled by
   default, but live-enableable via `reviseSloRisk` once latency tracking
