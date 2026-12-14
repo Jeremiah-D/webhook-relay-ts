@@ -11682,6 +11682,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/batch-stats" ||
     // WR-614: live per-(tenant, endpoint) circuit-breaker rows (stats).
     pathname === "/circuit-stats" ||
+    // WR-615: live per-endpoint auto-disable rows (stats).
+    pathname === "/endpoint-disable-stats" ||
     // WR-598: live relay-level inbound body size limit (maxBodyBytes).
     pathname === "/max-body-bytes-config" ||
     // WR-599: live relay-level inbound JSON depth limit (maxJsonDepth).
@@ -15430,6 +15432,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isBatchStats = pathname === "/batch-stats";
     // WR-614: live per-(tenant, endpoint) circuit-breaker rows.
     const isCircuitStats = pathname === "/circuit-stats";
+    // WR-615: live per-endpoint auto-disable rows.
+    const isEndpointDisableStats = pathname === "/endpoint-disable-stats";
     // WR-598: live relay-level inbound body size limit.
     const isMaxBodyBytesConfig = pathname === "/max-body-bytes-config";
     // WR-599: live relay-level inbound JSON depth limit.
@@ -16228,8 +16232,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // the WR-461 `reviseEndpointAutoDisable` enable), so an absent
       // getter is the unconfigured signal. Read-only, no audit event.
       // The config snapshot carries the two knobs only — pure numbers,
-      // no per-endpoint disable rows (those stay on
-      // `getEndpointDisableStats`, a separate item).
+      // no per-endpoint disable rows (those are on
+      // `GET /endpoint-disable-stats`, WR-615).
       const config = server.getEndpointAutoDisableConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "endpoint auto-disable is not configured" });
@@ -17499,6 +17503,30 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // the delivery payload is not exposed and the breaker
       // thresholds are not read back. Read-only, no audit event.
       respondJson(res, 200, { stats: queue.getCircuitStats() });
+      return;
+    }
+    if (isEndpointDisableStats) {
+      // WR-615: live per-endpoint auto-disable state rows — the same
+      // rows `queue.getEndpointDisableStats()` returns (endpoint,
+      // `disabled`, the `consecutiveFailures` streak, `disabledAtMs`
+      // once auto-disabled, cumulative `autoDisables`, and
+      // `lastFailureAtMs` when the endpoint has ever failed), wrapped
+      // as `{ stats }` so the operator can see out of process how far
+      // a streak sits from the threshold, when an endpoint was
+      // disabled, and when it last failed; the WR-538
+      // `GET /endpoint-auto-disable-config` route reads back only the
+      // two gate knobs, and Prometheus carries only the aggregate
+      // auto-disable counter and disabled gauge, so the runtime
+      // streak state was in-process only. Same operator-token guard
+      // as the other operator endpoints (404 when no operatorToken —
+      // fail closed). No query parameters. Like the
+      // WR-606/610/611/612/613/614 getters, this getter never signals
+      // unconfigured: it returns `[]` when auto-disable is not
+      // configured, so there is no 404 branch — off reads as
+      // `{ stats: [] }`. Disable state only — the delivery payload is
+      // not exposed and the gate knobs are not read back. Read-only,
+      // no audit event.
+      respondJson(res, 200, { stats: queue.getEndpointDisableStats() });
       return;
     }
     if (isMaxBodyBytesConfig) {

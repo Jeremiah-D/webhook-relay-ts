@@ -1215,6 +1215,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON circuit stats snapshot (stats).",
   },
   {
+    path: "/endpoint-disable-stats",
+    pattern: exact("/endpoint-disable-stats"),
+    methods: ["GET"],
+    summary: "Live endpoint disable stats",
+    description:
+      "WR-615: the live per-endpoint auto-disable state rows (the rows queue.getEndpointDisableStats() returns — endpoint, whether it is currently disabled, the consecutiveFailures streak, disabledAtMs once auto-disabled, the cumulative autoDisables count, and lastFailureAtMs when it has ever failed), wrapped as { stats }; no query parameters; no unconfigured 404 — the getter returns an empty array when auto-disable is not configured (like the WR-606/610/611/612/613/614 stats routes), so how far an endpoint's streak sits from the threshold and when it was disabled is confirmable out of process instead of only the aggregate Prometheus counters (the WR-538 GET /endpoint-auto-disable-config route reads back only the failureThreshold/windowMs knobs, not this runtime state); read-only, no audit event; disable state only — the delivery payload is not exposed and the gate knobs are not read back.",
+    okDescription: "JSON endpoint disable stats snapshot (stats).",
+  },
+  {
     path: "/max-body-bytes-config",
     pattern: exact("/max-body-bytes-config"),
     methods: ["GET"],

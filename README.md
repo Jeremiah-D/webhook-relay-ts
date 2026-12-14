@@ -3252,7 +3252,17 @@ curl -X POST http://127.0.0.1:PORT/endpoints/enable \
   persistence: a restart returns to unconfigured. Operator read-back
   (WR-538): `GET /endpoint-auto-disable-config` returns those two
   knobs verbatim (404 when auto-disable was never configured);
-  read-only, no audit event, and no per-endpoint disable rows.
+  read-only, no audit event, and no per-endpoint disable rows. The
+  rows themselves — per-endpoint `disabled`, the
+  `consecutiveFailures` streak, `disabledAtMs` once auto-disabled,
+  cumulative `autoDisables`, and `lastFailureAtMs` — are
+  operator-readable via `GET /endpoint-disable-stats` (WR-615),
+  wrapped as `{ stats }` with an empty array (no 404) while
+  auto-disable is not configured, so how far a streak sits from the
+  threshold is visible without in-process access (read-only, no
+  audit event; the delivery payload is not exposed and the gate
+  knobs are not read back — those stay on
+  `GET /endpoint-auto-disable-config`, WR-538).
 - **Off by default** — without the option the tracker is never
   constructed: zero behavior change, zero hot-path cost.
 
