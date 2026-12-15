@@ -728,6 +728,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON max followers config (one numeric knob).",
   },
   {
+    path: "/coalesce-stats",
+    pattern: exact("/coalesce-stats"),
+    methods: ["GET"],
+    summary: "Live coalesce stats",
+    description:
+      "WR-618: the live request-coalescing counters (the scalar snapshot queue.getCoalesceStats() returns — physicalAttempts, mergedDeliveries, inFlightKeys), wrapped as { stats }; no query parameters; 404 when request coalescing is not configured (the getter returns undefined then, like the WR-617 latency-phases stats route and the WR-549 config read-back, with the same error wording), while a configured coalescer with no deliveries yet reads as all-zero counters, so the merged/physical ratio proving coalescing actually absorbs a burst is confirmable out of process (the WR-549 GET /max-followers-config route reads back only the follower-bound knob, not these counters); read-only, no audit event; counters only — no per-key rows (the getter exposes no keys), the delivery payload is not exposed and the maxFollowers knob is not read back here.",
+    okDescription: "JSON coalesce stats snapshot (stats).",
+  },
+  {
     path: "/hedge-delay-config",
     pattern: exact("/hedge-delay-config"),
     methods: ["GET"],

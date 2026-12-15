@@ -78,6 +78,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/latency-phases-config", ["GET"]],
   ["/latency-phases", ["GET"]],
   ["/max-followers-config", ["GET"]],
+  ["/coalesce-stats", ["GET"]],
   ["/hedge-delay-config", ["GET"]],
   ["/inbound-tenant-rate-limit-config", ["GET"]],
   ["/tenant-rate-limit-config", ["GET"]],

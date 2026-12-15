@@ -12841,7 +12841,13 @@ const queue = new RetryQueue({
   followers' bytes only ever travel over a pin-verified socket.
 - **Observability** — `queue.getCoalesceStats()` returns
   `{ physicalAttempts, mergedDeliveries, inFlightKeys }`
-  (`undefined` when disabled).
+  (`undefined` when disabled). The same counters are served
+  read-only at `GET /coalesce-stats` (WR-618, operator-token
+  guarded), wrapped as `{ stats }` — 404 with the same error as
+  the WR-549 config read-back when coalescing was never
+  configured, and all-zero counters when configured but idle;
+  neither the delivery payload nor the `maxFollowers` knob is
+  exposed there.
 - **Fail-fast** — an invalid `maxFollowers` throws `RangeError` at
   construction. Disabled by default: `coalesce: false` (or absent) keeps
   one physical attempt per delivery, exactly the pre-WR-91 behavior.

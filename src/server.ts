@@ -11588,6 +11588,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/latency-phases" ||
     // WR-549: live coalescing follower bound (the single knob).
     pathname === "/max-followers-config" ||
+    // WR-618: live request-coalescing counters (stats).
+    pathname === "/coalesce-stats" ||
     // WR-550: live hedge delay (the single knob).
     pathname === "/hedge-delay-config" ||
     // WR-551: live per-tenant inbound rate limit (the single knob).
@@ -15340,6 +15342,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isLatencyPhases = pathname === "/latency-phases";
     // WR-549: live coalescing follower bound.
     const isMaxFollowersConfig = pathname === "/max-followers-config";
+    // WR-618: live request-coalescing counters.
+    const isCoalesceStats = pathname === "/coalesce-stats";
     // WR-550: live hedge delay.
     const isHedgeDelayConfig = pathname === "/hedge-delay-config";
     // WR-551: live per-tenant inbound rate limit.
@@ -16372,8 +16376,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // WR-475 `reviseMaxFollowers` enable), so an absent getter is
       // the unconfigured signal. Read-only, no audit event. The
       // response carries the one knob only — a plain number, no
-      // per-key merge rows (those stay on `queue.getCoalesceStats()`,
-      // a separate item). The unbounded construction default is
+      // per-key merge rows (the coalescing counters are on
+      // `GET /coalesce-stats`, WR-618). The unbounded construction default is
       // `Infinity` (coalesce.ts:126); JSON has no Infinity, so on the
       // wire it reads as `null` (JSON.stringify turns Infinity into
       // null) — a 200 with null can only mean unbounded here, since
@@ -16385,6 +16389,34 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { maxFollowers });
+      return;
+    }
+    if (isCoalesceStats) {
+      // WR-618: live request-coalescing counters — the same scalar
+      // snapshot `queue.getCoalesceStats()` returns
+      // (`physicalAttempts` / `mergedDeliveries` / `inFlightKeys`),
+      // wrapped as `{ stats }` so the operator can confirm out of
+      // process that coalescing is actually absorbing a burst (the
+      // merged/physical ratio); the WR-549
+      // `GET /max-followers-config` route reads back only the
+      // follower-bound knob, and otherwise the counters were
+      // in-process only. Same operator-token guard as the other
+      // operator endpoints (404 when no operatorToken — fail
+      // closed). No query parameters. Like WR-617's latency-phases
+      // stats, this getter signals unconfigured with `undefined`,
+      // so unconfigured coalescing 404s with the same error as the
+      // WR-549 config read-back, while a configured coalescer with
+      // no deliveries yet reads as all-zero counters. Counters only
+      // — no per-key rows (the getter exposes no keys, none are
+      // fabricated), the delivery payload is not exposed and the
+      // `maxFollowers` knob is not read back here (that stays on
+      // WR-549). Read-only, no audit event.
+      const stats = queue.getCoalesceStats();
+      if (stats === undefined) {
+        respondJson(res, 404, { error: "request coalescing is not configured" });
+        return;
+      }
+      respondJson(res, 200, { stats });
       return;
     }
     if (isHedgeDelayConfig) {
