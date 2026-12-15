@@ -4525,7 +4525,16 @@ const queue = new RetryQueue({
   as a `rate_limited` event carrying `relay.retry_after_ms`.
   `getTenantRateLimitStats()` exposes per-scope denial counts plus the
   override-resolved `burst` / `refillPerSecond`, read live — a runtime
-  revision below is reflected in the next row immediately. Invalid
+  revision below is reflected in the next row immediately. That scope
+  table itself is served read-only at `GET /tenant-rate-limit-stats`
+  (WR-623, operator-token guarded), wrapped as `{ stats }` — one row
+  per (tenant, endpoint) scope that has taken at least once
+  (`endpoint`, `tenant` when set, `limited`, and the effective
+  `burst` / `refillPerSecond`), `{ stats: [] }` with no 404 when
+  configured but no scope has taken yet, and 404
+  `tenant rate limit is not configured` when the limit is
+  unconfigured; denial counts and effective knobs only — no
+  token-bucket balances are exposed there. Invalid
   options throw `RangeError` at construction; the clock is injectable
   for deterministic tests.
 - **Runtime revision (WR-329)** — the defaults, the mode, and the

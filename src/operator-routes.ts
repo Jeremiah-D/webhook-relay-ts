@@ -791,6 +791,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON tenant rate limit config (three knobs).",
   },
   {
+    path: "/tenant-rate-limit-stats",
+    pattern: exact("/tenant-rate-limit-stats"),
+    methods: ["GET"],
+    summary: "Live tenant rate limit stats",
+    description:
+      "WR-623: the live per-(tenant, endpoint) outbound rate-limit scope table (the rows queue.getTenantRateLimitStats() returns — endpoint, tenant when set, limited, and the override-resolved burst / refillPerSecond currently in effect for that scope — one row per scope that has taken at least once, in first-take order), wrapped as { stats }; no query parameters; 404 { error: \"tenant rate limit is not configured\" } when tenant rate limiting is unconfigured (the getter returns undefined then — the same signal and wording as the WR-554 GET /tenant-rate-limit-config read-back), while a configured relay where no scope has taken yet reads as { stats: [] } with no 404, so which scopes are being denied, how often, and whether the default knobs or a per-endpoint override are in effect is confirmable out of process when a tenant is throttled (the WR-554 route reads back only the three default knobs, and the Prometheus relay_tenant_ratelimited_total series appears only for scopes already denied); read-only, no audit event; denial counts and effective knobs only — no token-bucket balances are exposed.",
+    okDescription: "JSON tenant rate limit scope stats rows (stats).",
+  },
+  {
     path: "/circuit-breaker-config",
     pattern: exact("/circuit-breaker-config"),
     methods: ["GET"],

@@ -11596,6 +11596,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/inbound-tenant-rate-limit-config" ||
     // WR-554: live per-tenant outbound rate limit (the three knobs).
     pathname === "/tenant-rate-limit-config" ||
+    // WR-623: live per-(tenant, endpoint) rate-limit scope rows (stats).
+    pathname === "/tenant-rate-limit-stats" ||
     // WR-555: live fleet-wide circuit-breaker defaults (the six fields).
     pathname === "/circuit-breaker-config" ||
     // WR-559: live fleet-wide half-open probe defaults (the two fields).
@@ -15359,6 +15361,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       pathname === "/inbound-tenant-rate-limit-config";
     // WR-554: live per-tenant outbound rate limit.
     const isTenantRateLimitConfig = pathname === "/tenant-rate-limit-config";
+    // WR-623: live per-(tenant, endpoint) rate-limit scope rows.
+    const isTenantRateLimitStats = pathname === "/tenant-rate-limit-stats";
     // WR-555: live fleet-wide circuit-breaker defaults.
     const isCircuitBreakerConfig = pathname === "/circuit-breaker-config";
     // WR-559: live fleet-wide half-open probe defaults.
@@ -16499,9 +16503,10 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // `tenantRateLimit`) or enabled live (WR-463), so an absent
       // getter is the unconfigured signal. Read-only, no audit event.
       // The response carries the three knobs only — no per-endpoint
-      // override rows (those stay on reviseTenantRateLimitEndpoint, a
-      // separate item). A revision (WR-329) or a live enable (WR-463)
-      // moves this read-back immediately.
+      // override rows (the per-scope denial counts and
+      // override-resolved knobs are on
+      // `GET /tenant-rate-limit-stats`, WR-623). A revision (WR-329)
+      // or a live enable (WR-463) moves this read-back immediately.
       const snapshot = server.getTenantRateLimit?.();
       if (snapshot === undefined) {
         respondJson(res, 404, {
@@ -16511,6 +16516,38 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       }
       const { burst, refillPerSecond, mode } = snapshot;
       respondJson(res, 200, { burst, refillPerSecond, mode });
+      return;
+    }
+    if (isTenantRateLimitStats) {
+      // WR-623: live per-(tenant, endpoint) outbound rate-limit
+      // scope rows — the same table
+      // `queue.getTenantRateLimitStats()` returns (`endpoint` /
+      // `tenant` when set / `limited` / the override-resolved
+      // `burst` and `refillPerSecond` in effect, one row per scope
+      // that has taken at least once), wrapped as `{ stats }` so
+      // the operator can see out of process which scopes are being
+      // denied, how often, and whether the default knobs or a
+      // per-endpoint override are in effect, when a tenant is
+      // throttled; the WR-554 `GET /tenant-rate-limit-config`
+      // route reads back only the three default knobs, and the
+      // Prometheus `relay_tenant_ratelimited_total` series appears
+      // only for scopes already denied. Same operator-token guard
+      // as the other operator endpoints (404 when no operatorToken
+      // — fail closed). No query parameters. The getter returns
+      // `undefined` when tenant rate limiting is unconfigured,
+      // which reads as the same 404 wording as WR-554; a
+      // configured relay where no scope has taken yet returns
+      // `[]`, which reads as `{ stats: [] }` with no 404. Denial
+      // counts and effective knobs only — no token-bucket
+      // balances are exposed. Read-only, no audit event.
+      const stats = queue.getTenantRateLimitStats();
+      if (stats === undefined) {
+        respondJson(res, 404, {
+          error: "tenant rate limit is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, { stats });
       return;
     }
     if (isCircuitBreakerConfig) {
