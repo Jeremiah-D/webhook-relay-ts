@@ -3825,7 +3825,14 @@ live values). The live two are also operator-readable via
 `GET /stale-pause` (WR-531) — the same two knobs
 `server.getStalePauseConfig()` returns (404 when stale pause is not
 configured; two knobs only, no per-endpoint activity table; read-only,
-no audit event). A tightened threshold pauses endpoints already past it on
+no audit event). The per-endpoint activity table itself is served
+read-only at `GET /stale-pause-stats` (WR-619, operator-token guarded),
+wrapped as `{ stats }` — one row per known endpoint (`idleDays`,
+`lastSuccessfulDeliveryAt` when it has ever delivered, `pending`,
+`paused`, `autoPauses`, first-seen order), and `{ stats: [] }` with no
+404 whether stale pause is unconfigured or no endpoint has been seen
+yet; neither the delivery payload nor the two knobs is exposed there.
+A tightened threshold pauses endpoints already past it on
 the next sweep; a widened one leaves them unpaused. Revising
 `sweepIntervalMs` while the sweeper is running clears the pending timer
 and re-arms immediately at the new interval. An already-paused endpoint

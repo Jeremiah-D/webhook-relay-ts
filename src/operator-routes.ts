@@ -620,6 +620,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON stale pause config (two numeric knobs).",
   },
   {
+    path: "/stale-pause-stats",
+    pattern: exact("/stale-pause-stats"),
+    methods: ["GET"],
+    summary: "Live stale pause stats",
+    description:
+      "WR-619: the live per-endpoint stale-pause activity table (the rows queue.getStalePauseStats() returns — endpoint, idleDays, lastSuccessfulDeliveryAt when the endpoint has ever delivered, pending, paused, autoPauses — in first-seen order), wrapped as { stats }; no query parameters; an empty table reads as { stats: [] } with no 404 whether stale pause is unconfigured or configured with no endpoint seen yet (the getter returns [] in both cases, unlike the WR-531 GET /stale-pause config read-back, which 404s when unconfigured — the asymmetry is the getter's own signal), so how close each endpoint is to the stale threshold, and whether it is already paused and how often the sweep paused it, is confirmable out of process before the sweep stops a live endpoint (the WR-531 route reads back only the two knobs, and the metrics auto-pause counter carries no idle/pending/paused state); read-only, no audit event; activity rows only — the delivery payload is not exposed and the staleAfterDays/sweepIntervalMs knobs are not read back here.",
+    okDescription: "JSON stale pause stats rows (stats).",
+  },
+  {
     path: "/auto-replay-schedule",
     pattern: exact("/auto-replay-schedule"),
     methods: ["GET"],

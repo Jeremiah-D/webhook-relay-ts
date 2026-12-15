@@ -11778,6 +11778,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/weight-tuning" ||
     // WR-531: live stale-endpoint auto-pause config.
     pathname === "/stale-pause" ||
+    // WR-619: live per-endpoint stale-pause activity rows (stats).
+    pathname === "/stale-pause-stats" ||
     // WR-532: live dead-letter auto-replay schedule config.
     pathname === "/auto-replay-schedule" ||
     // WR-533: live dead-letter replay idempotency guard config.
@@ -15544,6 +15546,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isProbeEndpointsConfig = pathname === "/probe-endpoints-config";
     const isWeightTuning = pathname === "/weight-tuning";
     const isStalePause = pathname === "/stale-pause";
+    const isStalePauseStats = pathname === "/stale-pause-stats";
     const isAutoReplaySchedule = pathname === "/auto-replay-schedule";
     const isReplayIdempotency = pathname === "/replay-idempotency";
     const isReplayEgress = pathname === "/replay-egress";
@@ -19147,14 +19150,38 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // WR-445 `reviseStalePause` enable), so an absent getter is the
       // unconfigured signal. Read-only, no audit event. The config
       // snapshot carries the two knobs only — pure numbers, no secret
-      // material, no per-endpoint activity table (that table stays
-      // behind `getStalePauseStats`, a separate item).
+      // material, no per-endpoint activity table (that table is on
+      // `GET /stale-pause-stats`, WR-619).
       const config = server.getStalePauseConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "stale pause is not configured" });
         return;
       }
       respondJson(res, 200, config);
+      return;
+    }
+    if (isStalePauseStats) {
+      // WR-619: live per-endpoint stale-pause activity rows — the
+      // same table `queue.getStalePauseStats()` returns (`endpoint` /
+      // `idleDays` / `lastSuccessfulDeliveryAt` when the endpoint has
+      // ever delivered / `pending` / `paused` / `autoPauses`, in
+      // first-seen order), wrapped as `{ stats }` so the operator can
+      // see out of process how close each endpoint is to the stale
+      // threshold and why it was paused, before the sweep stops a
+      // live endpoint; the WR-531 `GET /stale-pause` route reads back
+      // only the two knobs, and the metrics auto-pause counter
+      // carries no idle/pending/paused state. Same operator-token
+      // guard as the other operator endpoints (404 when no
+      // operatorToken — fail closed). No query parameters. Unlike
+      // the WR-531 config read-back, this getter never signals
+      // unconfigured with `undefined` — it returns `[]` both when
+      // stale pause is off and when it is on with no endpoint seen
+      // yet — so both read as `{ stats: [] }` with no 404 (the
+      // asymmetry is the getter's own signal, kept verbatim).
+      // Activity rows only — the delivery payload is not exposed and
+      // the `staleAfterDays` / `sweepIntervalMs` knobs are not read
+      // back here (those stay on WR-531). Read-only, no audit event.
+      respondJson(res, 200, { stats: queue.getStalePauseStats() });
       return;
     }
     if (isAutoReplaySchedule) {
