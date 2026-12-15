@@ -4987,7 +4987,14 @@ const server = createRelayServer({
   / `canary_promoted`, and counted in
   `relay_canary_rollout_events_total{endpoint,candidate,event}`.
   `queue.getCanaryStats()` shows each endpoint's state, step,
-  percent, and step budget counters. The observer is live-revisable
+  percent, and step budget counters. That state table itself is
+  served read-only at `GET /canary-stats` (WR-620, operator-token
+  guarded), wrapped as `{ stats }` — one row per configured endpoint
+  (`endpoint`, `candidate`, `state`, `step`, `percent`,
+  `stepSamples`, `stepFailures`, `candidateDispatched`, configuration
+  order), and `{ stats: [] }` with no 404 when no canary rollout is
+  configured; the `steps`/`dwellMs`/threshold knobs are not exposed
+  there. The observer is live-revisable
   (WR-393) via `reviseCanaryRolloutEventCallback` on the queue and the
   server (`null` clears back to audit-only); a revision never
   re-delivers a transition already reported.

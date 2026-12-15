@@ -11644,6 +11644,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/response-assertions-config" ||
     // WR-580: live per-endpoint canary ramp tuning (the five fields).
     pathname === "/canary-rollout-config" ||
+    // WR-620: live per-endpoint canary rollout state rows (stats).
+    pathname === "/canary-stats" ||
     // WR-581: live chaos drill rule table (endpoint → fault rule).
     pathname === "/chaos-rules-config" ||
     // WR-582: live per-endpoint payload transform rule table (endpoint → rules).
@@ -15397,6 +15399,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       pathname === "/response-assertions-config";
     // WR-580: live per-endpoint canary ramp tuning.
     const isCanaryRolloutConfig = pathname === "/canary-rollout-config";
+    // WR-620: live per-endpoint canary rollout state rows.
+    const isCanaryStats = pathname === "/canary-stats";
     // WR-581: live chaos drill rule table.
     const isChaosRulesConfig = pathname === "/chaos-rules-config";
     // WR-582: live per-endpoint payload transform rule table.
@@ -17069,8 +17073,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // verbatim — the five fields, construction values plus the
       // defaults for the unset gates — and carries no per-endpoint live
       // rollout state (no `state`, `step`, `percent`, or step budget
-      // counters — those stay on `getCanaryStats`). Read-only, no audit
-      // event. A revision (WR-351) moves this read-back immediately.
+      // counters — those are on `GET /canary-stats`, WR-620).
+      // Read-only, no audit event. A revision (WR-351) moves this read-back immediately.
       const params = new URL(
         req.url ?? "/canary-rollout-config",
         "http://internal"
@@ -17088,6 +17092,29 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, tuning);
+      return;
+    }
+    if (isCanaryStats) {
+      // WR-620: live per-endpoint canary rollout state rows — the
+      // same table `queue.getCanaryStats()` returns (`endpoint` /
+      // `candidate` / `state` / `step` / `percent` / `stepSamples` /
+      // `stepFailures` / `candidateDispatched`, in configuration
+      // order), wrapped as `{ stats }` so the operator can see out of
+      // process where each ramp stands and how much of the current
+      // step's error budget it has spent, while traffic is still
+      // ramping; the WR-580 `GET /canary-rollout-config` route reads
+      // back only the five tuning knobs, and the metrics transition
+      // counter carries no step budget state. Same operator-token
+      // guard as the other operator endpoints (404 when no
+      // operatorToken — fail closed). No query parameters. Unlike
+      // the WR-580 config read-back, this getter never signals
+      // unconfigured with `undefined` — it returns `[]` when no
+      // canary rollout is configured — so that reads as
+      // `{ stats: [] }` with no 404 (the asymmetry is the getter's
+      // own signal, kept verbatim). State rows only — the
+      // `steps` / `dwellMs` / threshold knobs are not read back here
+      // (those stay on WR-580). Read-only, no audit event.
+      respondJson(res, 200, { stats: queue.getCanaryStats() });
       return;
     }
     if (isChaosRulesConfig) {

@@ -1410,6 +1410,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/canary-stats",
+    pattern: exact("/canary-stats"),
+    methods: ["GET"],
+    summary: "Live canary stats",
+    description:
+      "WR-620: the live per-endpoint canary rollout state table (the rows queue.getCanaryStats() returns — endpoint, candidate, state, step, percent, stepSamples, stepFailures, candidateDispatched — in configuration order), wrapped as { stats }; no query parameters; an empty table reads as { stats: [] } with no 404 when no canary rollout is configured (the getter returns [] then, unlike the WR-580 GET /canary-rollout-config read-back, which 404s for an endpoint with no rollout configured — the asymmetry is the getter's own signal), so where each ramp stands — rolling at which step and percent, promoted, or rolled back — and how much of the current step's error budget it has spent is confirmable out of process while traffic is still ramping (the WR-580 route reads back only the five tuning knobs, and the metrics transition counter carries no step budget state); read-only, no audit event; state rows only — the steps/dwellMs/threshold knobs are not read back here.",
+    okDescription: "JSON canary rollout stats rows (stats).",
+  },
+  {
     path: "/chaos-rules-config",
     pattern: exact("/chaos-rules-config"),
     methods: ["GET"],

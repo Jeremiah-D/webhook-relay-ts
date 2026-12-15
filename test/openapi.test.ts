@@ -136,6 +136,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/endpoint-body-limits-config", ["GET"]],
   ["/response-assertions-config", ["GET"]],
   ["/canary-rollout-config", ["GET"]],
+  ["/canary-stats", ["GET"]],
   ["/chaos-rules-config", ["GET"]],
   ["/payload-transforms-config", ["GET"]],
   ["/endpoint-quota-config", ["GET"]],
