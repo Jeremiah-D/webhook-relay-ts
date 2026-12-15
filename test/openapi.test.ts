@@ -92,6 +92,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/tenant-retry-budget-config", ["GET"]],
   ["/tenant-budget-config", ["GET"]],
   ["/tenant-concurrency-config", ["GET"]],
+  ["/tenant-concurrency-stats", ["GET"]],
   ["/endpoint-bulkhead-config", ["GET"]],
   ["/endpoint-circuit-breaker-config", ["GET"]],
   ["/circuit-breakers-config", ["GET"]],

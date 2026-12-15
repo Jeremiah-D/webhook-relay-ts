@@ -875,6 +875,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/tenant-concurrency-stats",
+    pattern: exact("/tenant-concurrency-stats"),
+    methods: ["GET"],
+    summary: "Live tenant concurrency stats",
+    description:
+      "WR-624: the live per-tenant outbound concurrency gate table (the rows queue.getTenantConcurrencyStats() returns — tenant, maxConcurrent, inFlight, queuedDepth, waitsTotal — one row per tenant that has dispatched through the gate, in first-seen order; tenant-less deliveries never touch the gate and produce no row), wrapped as { stats }; no query parameters; the tenant gates are always constructed, so there is no unconfigured 404 state — no tenant dispatched yet reads as { stats: [] }, and a tenant with no cap set (maxConcurrent Infinity) reads as null on the wire, since JSON has no Infinity (the WR-565 precedent), so whether a slow tenant is queued on its own cap, and how deep, is confirmable out of process (the WR-565 GET /tenant-concurrency-config route reads back only one tenant's cap snapshot, and the Prometheus relay_tenant_concurrency_wait_total series appears only for tenants that already waited and carries only the wait count); read-only, no audit event.",
+    okDescription: "JSON tenant concurrency gate stats rows (stats).",
+  },
+  {
     path: "/endpoint-bulkhead-config",
     pattern: exact("/endpoint-bulkhead-config"),
     methods: ["GET"],

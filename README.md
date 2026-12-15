@@ -4172,7 +4172,16 @@ queue.getTenantConcurrencyStats();
   tenant in first-seen order; tenants that actually waited also export
   `relay_tenant_concurrency_wait_total{tenant}` (activity-gated —
   absent until a tenant waits, and only when the cap is configured).
-  Invalid values throw `RangeError` at construction.
+  That gate table itself is served read-only at
+  `GET /tenant-concurrency-stats` (WR-624, operator-token guarded),
+  wrapped as `{ stats }` — one row per tenant that has dispatched
+  through the gate (`tenant`, `maxConcurrent`, `inFlight`,
+  `queuedDepth`, `waitsTotal`; tenant-less deliveries produce no row),
+  `{ stats: [] }` with no 404 when no tenant has dispatched yet (the
+  gates are always constructed, so there is no unconfigured state),
+  and an uncapped tenant's `Infinity` cap reads as `null` on the wire,
+  since JSON has no Infinity. Invalid values throw `RangeError` at
+  construction.
 - **Live revision (WR-328)** — `server.reviseTenantConcurrency(tenant, maxConcurrent)`
   revises one tenant's cap at runtime (a positive integer, or `Infinity`
   for "no cap"), so a bursting tenant can be widened — or a noisy one

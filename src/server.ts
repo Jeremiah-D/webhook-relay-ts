@@ -11626,6 +11626,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/tenant-budget-config" ||
     // WR-565: live per-tenant concurrency snapshot (the four fields).
     pathname === "/tenant-concurrency-config" ||
+    // WR-624: live per-tenant concurrency gate rows (stats).
+    pathname === "/tenant-concurrency-stats" ||
     // WR-562: live per-endpoint retry-budget snapshot (the three fields).
     pathname === "/endpoint-retry-budget-config" ||
     // WR-563: live delivery-window table (endpoint, window, timezone?, open).
@@ -15378,6 +15380,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-565: live per-tenant concurrency snapshot.
     const isTenantConcurrencyConfig =
       pathname === "/tenant-concurrency-config";
+    // WR-624: live per-tenant concurrency gate rows.
+    const isTenantConcurrencyStats =
+      pathname === "/tenant-concurrency-stats";
     // WR-562: live per-endpoint retry-budget snapshot.
     const isEndpointRetryBudgetConfig =
       pathname === "/endpoint-retry-budget-config";
@@ -16759,8 +16764,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // 200 with null can only mean unbounded here. The response is
       // the snapshot verbatim — `previous` equals the live cap on a
       // read. Read-only, no audit event. A revision (WR-328) or a
-      // removal moves this read-back immediately; no per-tenant
-      // in-flight concurrency rows are reported here.
+      // removal moves this read-back immediately; the per-tenant
+      // in-flight concurrency rows are on
+      // `GET /tenant-concurrency-stats` (WR-624).
       const params = new URL(
         req.url ?? "/tenant-concurrency-config",
         "http://internal"
@@ -16770,6 +16776,33 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         tenantParam === null || tenantParam.length === 0 ? "" : tenantParam
       );
       respondJson(res, 200, snapshot);
+      return;
+    }
+    if (isTenantConcurrencyStats) {
+      // WR-624: live per-tenant outbound concurrency gate rows —
+      // the same table `queue.getTenantConcurrencyStats()` returns
+      // (`tenant` / `maxConcurrent` / `inFlight` / `queuedDepth` /
+      // `waitsTotal`, one row per tenant that has dispatched
+      // through the gate, in first-seen order; tenant-less
+      // deliveries never touch the gate and produce no row),
+      // wrapped as `{ stats }` so the operator can see out of
+      // process whether a slow tenant is queued on its own cap and
+      // how deep, instead of guessing between the tenant cap, the
+      // global gate, and endpoint rate limiting; the WR-565
+      // `GET /tenant-concurrency-config` route reads back only one
+      // tenant's cap snapshot, and the Prometheus
+      // `relay_tenant_concurrency_wait_total` series appears only
+      // for tenants that already waited and carries only the wait
+      // count. Same operator-token guard as the other operator
+      // endpoints (404 when no operatorToken — fail closed). No
+      // query parameters. The tenant gates are always constructed
+      // (even with no cap configured), so the getter never returns
+      // undefined and there is no unconfigured 404 state — no
+      // tenant dispatched yet reads as `{ stats: [] }`. A tenant
+      // with no cap set carries `maxConcurrent: Infinity`, which
+      // JSON encodes as `null` on the wire (the WR-565 precedent).
+      // Read-only, no audit event.
+      respondJson(res, 200, { stats: queue.getTenantConcurrencyStats() });
       return;
     }
     if (isEndpointRetryBudgetConfig) {
