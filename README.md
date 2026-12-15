@@ -4434,8 +4434,14 @@ const queue = new RetryQueue({
   complete no-op.
 - **Observability** — `getSlowStartStats()` exposes each mid-ramp
   endpoint's current limit, floor, ceiling, and curve (`tenant` only
-  when set; absent rows run at the full limit). Invalid options throw
-  `RangeError` at construction.
+  when set; absent rows run at the full limit). That ramp table itself
+  is served read-only at `GET /slow-start-stats` (WR-621,
+  operator-token guarded), wrapped as `{ stats }` — one row per
+  mid-ramp endpoint (`endpoint`, `tenant` when set, `limit`, `floor`,
+  `ceiling`, `curve`), `{ stats: [] }` with no 404 when configured but
+  no ramp is in progress, and 404 `slow start is not configured` when
+  slow start is unconfigured; the delivery payload is not exposed
+  there. Invalid options throw `RangeError` at construction.
 - **Live revision (WR-338)** — `queue.reviseSlowStart(patch)` /
   `relay.reviseSlowStart(patch)` retune the three inputs at runtime
   (partial — omitted fields keep their live values;

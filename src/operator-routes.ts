@@ -566,6 +566,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON slow start config (three knobs).",
   },
   {
+    path: "/slow-start-stats",
+    pattern: exact("/slow-start-stats"),
+    methods: ["GET"],
+    summary: "Live slow start stats",
+    description:
+      "WR-621: the live per-(tenant, endpoint) slow-start ramp state table (the rows queue.getSlowStartStats() returns — endpoint, tenant when set, limit, floor, ceiling, curve — one row per endpoint currently mid-ramp, in ramp-start order), wrapped as { stats }; no query parameters; 404 { error: \"slow start is not configured\" } when slow start is unconfigured (the getter returns undefined then — the same signal and wording as the WR-526 GET /slow-start config read-back), while a configured relay with no ramp in progress reads as { stats: [] } with no 404 (absent endpoints run at the full limit), so how far each recovering endpoint's ramp has climbed toward its ceiling is confirmable out of process while traffic is still being paced (the WR-526 route reads back only the three ramp inputs, and no metrics series carries the current limit); read-only, no audit event; ramp rows only — the delivery payload is not exposed.",
+    okDescription: "JSON slow start ramp stats rows (stats).",
+  },
+  {
     path: "/delivery-deadline",
     pattern: exact("/delivery-deadline"),
     methods: ["GET"],

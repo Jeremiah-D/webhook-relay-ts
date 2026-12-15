@@ -60,6 +60,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/adaptive-timeout", ["GET"]],
   ["/adaptive-max-delay", ["GET"]],
   ["/slow-start", ["GET"]],
+  ["/slow-start-stats", ["GET"]],
   ["/delivery-deadline", ["GET"]],
   ["/error-budget", ["GET"]],
   ["/probe", ["GET"]],

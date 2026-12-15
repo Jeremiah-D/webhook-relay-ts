@@ -11768,6 +11768,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/adaptive-max-delay" ||
     // WR-526: live slow-start config.
     pathname === "/slow-start" ||
+    // WR-621: live per-endpoint slow-start ramp state rows (stats).
+    pathname === "/slow-start-stats" ||
     // WR-527: live delivery-deadline config.
     pathname === "/delivery-deadline" ||
     // WR-528: live error-budget config.
@@ -15544,6 +15546,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isAdaptiveTimeout = pathname === "/adaptive-timeout";
     const isAdaptiveMaxDelay = pathname === "/adaptive-max-delay";
     const isSlowStart = pathname === "/slow-start";
+    const isSlowStartStats = pathname === "/slow-start-stats";
     const isDeliveryDeadline = pathname === "/delivery-deadline";
     const isErrorBudget = pathname === "/error-budget";
     const isProbe = pathname === "/probe";
@@ -19031,13 +19034,41 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // `reviseSlowStart` enable), so an absent getter is the
       // unconfigured signal. Read-only, no audit event. The config
       // snapshot carries the three knobs only — no secret material,
-      // no per-endpoint ramp statistics.
+      // no per-endpoint ramp statistics (those are on
+      // `GET /slow-start-stats`, WR-621).
       const config = server.getSlowStartConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "slow start is not configured" });
         return;
       }
       respondJson(res, 200, config);
+      return;
+    }
+    if (isSlowStartStats) {
+      // WR-621: live per-(tenant, endpoint) slow-start ramp state
+      // rows — the same table `queue.getSlowStartStats()` returns
+      // (`endpoint` / `tenant` when set / `limit` / `floor` /
+      // `ceiling` / `curve`, one row per endpoint currently
+      // mid-ramp), wrapped as `{ stats }` so the operator can see
+      // out of process how far each recovering endpoint's ramp has
+      // climbed toward its ceiling while traffic is still being
+      // paced; the WR-526 `GET /slow-start` route reads back only
+      // the three ramp inputs, and no metrics series carries the
+      // current limit. Same operator-token guard as the other
+      // operator endpoints (404 when no operatorToken — fail
+      // closed). No query parameters. The getter returns
+      // `undefined` when slow start is unconfigured, which reads
+      // as the same 404 wording as WR-526; a configured relay with
+      // no ramp in progress returns `[]` (absent endpoints run at
+      // the full limit), which reads as `{ stats: [] }` with no
+      // 404. Ramp rows only — the delivery payload is not exposed.
+      // Read-only, no audit event.
+      const stats = queue.getSlowStartStats();
+      if (stats === undefined) {
+        respondJson(res, 404, { error: "slow start is not configured" });
+        return;
+      }
+      respondJson(res, 200, { stats });
       return;
     }
     if (isDeliveryDeadline) {
