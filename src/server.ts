@@ -11788,6 +11788,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/auto-replay-schedule" ||
     // WR-533: live dead-letter replay idempotency guard config.
     pathname === "/replay-idempotency" ||
+    // WR-622: live per-tenant replay-idempotency index rows (stats).
+    pathname === "/replay-idempotency-stats" ||
     // WR-534: live dead-letter replay egress rate config.
     pathname === "/replay-egress" ||
     // WR-517: live per-endpoint failover config snapshot.
@@ -15556,6 +15558,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isStalePauseStats = pathname === "/stale-pause-stats";
     const isAutoReplaySchedule = pathname === "/auto-replay-schedule";
     const isReplayIdempotency = pathname === "/replay-idempotency";
+    const isReplayIdempotencyStats = pathname === "/replay-idempotency-stats";
     const isReplayEgress = pathname === "/replay-egress";
     const isFailover = pathname === "/failover";
     const isProxyHealth = pathname === "/proxy-health";
@@ -19281,14 +19284,44 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // `reviseReplayIdempotency` enable), so an absent getter is the
       // unconfigured signal. Read-only, no audit event. The config
       // snapshot carries the two knobs only — pure numbers, no secret
-      // material, no delivered records (those stay behind the guard
-      // index, a separate item).
+      // material, no delivered records (the index size and oldest
+      // record are on `GET /replay-idempotency-stats`, WR-622).
       const config = server.getReplayIdempotencyConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "replay idempotency is not configured" });
         return;
       }
       respondJson(res, 200, config);
+      return;
+    }
+    if (isReplayIdempotencyStats) {
+      // WR-622: live per-tenant replay-idempotency guard index rows —
+      // the same table `queue.getReplayIdempotencyStats()` returns
+      // (`trackedPairs` / `oldestRecordAtMs` when the index is
+      // non-empty / `tenant` when set, one row per tenant whose guard
+      // has indexed a delivery), wrapped as `{ stats }` so the
+      // operator can see out of process how many (endpoint, payload)
+      // pairs the index actually holds, how old the oldest record
+      // is, and whether `maxEntries` eviction is already trimming
+      // it, when a dead-letter replay is suppressed; the WR-533
+      // `GET /replay-idempotency` route reads back only the two
+      // knobs, and no metrics series carries the index size. Same
+      // operator-token guard as the other operator endpoints (404
+      // when no operatorToken — fail closed). No query parameters.
+      // The getter returns `undefined` when the guard is
+      // unconfigured, which reads as the same 404 wording as WR-533;
+      // a configured relay whose guard has indexed no delivery yet
+      // returns `[]` (activity-gated: guards that never indexed a
+      // delivery are absent), which reads as `{ stats: [] }` with no
+      // 404. Counts and the oldest timestamp only — no payload, no
+      // payload hash, and no endpoint detail is exposed. Read-only,
+      // no audit event.
+      const stats = queue.getReplayIdempotencyStats();
+      if (stats === undefined) {
+        respondJson(res, 404, { error: "replay idempotency is not configured" });
+        return;
+      }
+      respondJson(res, 200, { stats });
       return;
     }
     if (isReplayEgress) {

@@ -70,6 +70,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/stale-pause-stats", ["GET"]],
   ["/auto-replay-schedule", ["GET"]],
   ["/replay-idempotency", ["GET"]],
+  ["/replay-idempotency-stats", ["GET"]],
   ["/replay-egress", ["GET"]],
   ["/slo-risk-config", ["GET"]],
   ["/endpoint-health-config", ["GET"]],

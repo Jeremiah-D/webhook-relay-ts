@@ -14869,7 +14869,15 @@ const queue = new RetryQueue({
   only, no delivered records; read-only, no audit event).
 - **Observability** — `getReplayIdempotencyStats()` exposes each
   tenant's indexed pair count and oldest record (activity-gated; absent
-  rows never delivered anything).
+  rows never delivered anything). That index table itself is served
+  read-only at `GET /replay-idempotency-stats` (WR-622,
+  operator-token guarded), wrapped as `{ stats }` — one row per tenant
+  whose guard has indexed a delivery (`trackedPairs`,
+  `oldestRecordAtMs`, `tenant` when set), `{ stats: [] }` with no 404
+  when configured but nothing has been indexed yet, and 404
+  `replay idempotency is not configured` when the guard is
+  unconfigured; counts and the oldest timestamp only — no payload, no
+  payload hash, and no endpoint detail is exposed there.
 - **Failure semantics** — the index is in-memory and bounded, so a
   restart clears it: after a crash the guard degrades to plain replay
   (fail-open by design — a missing record never *blocks* a replay, it

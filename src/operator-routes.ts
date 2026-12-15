@@ -656,6 +656,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON replay idempotency config (two numeric knobs).",
   },
   {
+    path: "/replay-idempotency-stats",
+    pattern: exact("/replay-idempotency-stats"),
+    methods: ["GET"],
+    summary: "Live replay idempotency stats",
+    description:
+      "WR-622: the live per-tenant replay-idempotency guard index table (the rows queue.getReplayIdempotencyStats() returns — trackedPairs, oldestRecordAtMs when the index is non-empty, tenant when set — one row per tenant whose guard has indexed a delivery, in first-delivery order), wrapped as { stats }; no query parameters; 404 { error: \"replay idempotency is not configured\" } when the guard is unconfigured (the getter returns undefined then — the same signal and wording as the WR-533 GET /replay-idempotency config read-back), while a configured relay whose guard has indexed no delivery yet reads as { stats: [] } with no 404 (the getter is activity-gated: guards that never indexed a delivery are absent), so how many (endpoint, payload) pairs the index actually holds, how old the oldest record is, and whether maxEntries eviction is already trimming it is confirmable out of process when a dead-letter replay is suppressed (the WR-533 route reads back only the two knobs, and no metrics series carries the index size); read-only, no audit event; counts and the oldest timestamp only — no payload, no payload hash, and no endpoint detail is exposed.",
+    okDescription: "JSON replay idempotency index stats rows (stats).",
+  },
+  {
     path: "/replay-egress",
     pattern: exact("/replay-egress"),
     methods: ["GET"],
