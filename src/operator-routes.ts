@@ -893,6 +893,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON bulkhead occupancy stats rows (stats).",
   },
   {
+    path: "/scheduled-stats",
+    pattern: exact("/scheduled-stats"),
+    methods: ["GET"],
+    summary: "Live scheduled-delivery stats",
+    description:
+      "WR-627: the live scheduled-delivery counters (the snapshot queue.getScheduledStats() returns \u2014 pending currently parked, cumulative scheduled / due / canceled, recurring cron schedules currently registered, cumulative fired cron occurrences), returned verbatim as a scalar snapshot (the WR-588 precedent, not wrapped in { stats }); no query parameters; the scheduler is always constructed, so there is no unconfigured 404 state \u2014 an idle relay reads as the all-zero snapshot, so delayed-delivery backlog depth and the registered cron plan count are confirmable out of process (the WR-57 GET /scheduled route lists only the parked detail rows, and the Prometheus scheduled/due/canceled/fired counters are activity-gated and carry neither the current pending depth nor the recurring count); read-only, no audit event; parking, canceling, and cron registration still go through the intake headers and the programmatic queue methods.",
+    okDescription: "JSON scheduled-delivery counters (pending, scheduled, due, canceled, recurring, fired).",
+  },
+  {
     path: "/endpoint-bulkhead-config",
     pattern: exact("/endpoint-bulkhead-config"),
     methods: ["GET"],

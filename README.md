@@ -3916,7 +3916,7 @@ curl -X POST http://127.0.0.1:PORT/ \
 queue.cancelScheduled("evt_123"); // → true: parked item dropped, never delivered
 queue.cancelScheduled("unknown"); // → false
 queue.getScheduled();             // pending items, earliest deliverAt first
-queue.getScheduledStats();        // { pending, scheduled, due, canceled }
+queue.getScheduledStats();        // { pending, scheduled, due, canceled, recurring, fired }
 ```
 
 ```sh
@@ -3925,6 +3925,15 @@ curl http://127.0.0.1:PORT/scheduled \
 # → 200 [{ id, targetUrl, deliverAt, deliverAtIso, traceId, tenant?, priority? }]
 # 403 without the token · 404 when operator endpoints are disabled (fail closed)
 ```
+
+Operator read-back (WR-627): `GET /scheduled-stats` returns the
+`getScheduledStats()` counters verbatim \u2014 `{ pending, scheduled, due,
+canceled, recurring, fired }` \u2014 so the current parked backlog depth
+(`pending`) and the registered cron plan count (`recurring`), which
+neither the `/scheduled` detail list nor the activity-gated Prometheus
+counters carry, are visible out of process; the scheduler is always
+constructed, so an idle relay reads as the all-zero snapshot rather
+than a 404.
 
 - **Parking consumes nothing** — a parked delivery is not attempted and
   costs no attempt, no retry-budget token (WR-38), no quota token (WR-15),

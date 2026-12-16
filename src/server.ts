@@ -11606,6 +11606,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/endpoint-bulkhead-config" ||
     // WR-626: live per-(tenant, endpoint) bulkhead occupancy rows (stats).
     pathname === "/bulkhead-stats" ||
+    // WR-627: live scheduled-delivery counters (pending/recurring/...).
+    pathname === "/scheduled-stats" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15500,6 +15502,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       pathname === "/endpoint-bulkhead-config";
     // WR-626: live per-(tenant, endpoint) bulkhead occupancy rows.
     const isBulkheadStats = pathname === "/bulkhead-stats";
+    // WR-627: live scheduled-delivery counters.
+    const isScheduledStats = pathname === "/scheduled-stats";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -18182,6 +18186,30 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { stats: queue.getBulkheadStats() });
+      return;
+    }
+    if (isScheduledStats) {
+      // WR-627: live scheduled-delivery counters \u2014 the same
+      // snapshot `queue.getScheduledStats()` returns (`pending`
+      // currently parked, cumulative `scheduled` / `due` /
+      // `canceled`, `recurring` cron schedules currently
+      // registered, cumulative `fired` cron occurrences), returned
+      // verbatim as a scalar snapshot (the WR-588 precedent, not
+      // wrapped in `{ stats }`) so the operator can see out of
+      // process how deep the delayed-delivery backlog is and how
+      // many cron plans are registered; the WR-57 `GET /scheduled`
+      // route lists only the parked detail rows (counting them by
+      // hand is the only way to get the depth), and the Prometheus
+      // scheduled/due/canceled/fired counters are activity-gated
+      // and carry neither the current `pending` depth nor the
+      // `recurring` count. Same operator-token guard as the other
+      // operator endpoints (404 when no operatorToken \u2014 fail
+      // closed). No query parameters. The scheduler is always
+      // constructed, so there is no unconfigured 404 state \u2014 an
+      // idle relay reads as the all-zero snapshot. Counters only
+      // \u2014 no payloads and no parked detail rows (those stay on
+      // `GET /scheduled`). Read-only, no audit event.
+      respondJson(res, 200, queue.getScheduledStats());
       return;
     }
     if (isEndpointBulkheadConfig) {
