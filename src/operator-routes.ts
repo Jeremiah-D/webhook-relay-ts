@@ -832,7 +832,7 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     methods: ["GET"],
     summary: "Live tenant retry budget config",
     description:
-      "WR-561: the live per-tenant retry-budget snapshot (the TenantRetryBudgetRevision server.getTenantRetryBudget(tenant?) returns — retriesPerMinute, previous, scope, overridden); the tenant query parameter is optional and reads the default domain when omitted, a tenant without an override reads back the default rate with overridden false; 404 when the tenant retry budget is not configured; read-only, no audit event; revisions still go through the programmatic reviseTenantRetryBudget.",
+      "WR-561: the live per-tenant retry-budget snapshot (the TenantRetryBudgetRevision server.getTenantRetryBudget(tenant?) returns — retriesPerMinute, previous, scope, overridden); the tenant query parameter is optional and reads the default domain when omitted, a tenant without an override reads back the default rate with overridden false; 404 when the tenant retry budget is not configured; read-only, no audit event; the parked-tenant rows and effective rates are on GET /tenant-retry-budget-stats (WR-629); revisions still go through the programmatic reviseTenantRetryBudget.",
     okDescription: "JSON tenant retry budget snapshot (five fields).",
     queryParams: [
       {
@@ -909,6 +909,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     description:
       "WR-628: the live per-endpoint lane-scheduler table (the rows queue.getLaneStats() returns \u2014 endpoint, minNormalShare, normalTurns, urgentTurns, guardActivations \u2014 one row per endpoint that has taken a dispatch turn or been revised, in first-seen order), wrapped as { stats }; no query parameters; the lane scheduler is always constructed, so there is no unconfigured 404 state \u2014 no delivery has taken a turn yet reads as { stats: [] }, so how many dispatch turns each lane has actually been granted and how often the starvation guard engaged are confirmable out of process (the WR-571 / WR-574 share-config routes read back only the configured floor, and the Prometheus relay_starvation_guard_activations series carries only the activation count, never the normal/urgent turn counts); no tenant parameter \u2014 one shared scheduler per queue, so rows are per endpoint, never per tenant; read-only, no audit event; revisions still go through the programmatic reviseEndpointMinNormalShare / removeEndpointMinNormalShare.",
     okDescription: "JSON lane scheduler stats rows (stats).",
+  },
+  {
+    path: "/tenant-retry-budget-stats",
+    pattern: exact("/tenant-retry-budget-stats"),
+    methods: ["GET"],
+    summary: "Live tenant retry budget stats",
+    description:
+      "WR-629: the live per-tenant retry-budget snapshot (the snapshot queue.getTenantRetryBudgetStats() returns -- defaultRetriesPerMinute plus one activity-gated row per tenant that actually had a retry parked, each row carrying tenant (omitted for the tenant-less default tenant), the effective retriesPerMinute (per-tenant override or the default), and the cumulative depleted park count), returned verbatim; no query parameters; 404 { error: \"tenant retry budget is not configured\" } when the per-tenant budget was never configured (the WR-561 wording), while a configured budget with no tenant parked yet reads as { defaultRetriesPerMinute, tenants: [] }, so whether a parked tenant is gated by the default budget or a per-tenant override, and at what effective rate, is confirmable out of process (the WR-561 GET /tenant-retry-budget-config route reads back only one tenant's config snapshot, and the Prometheus relay_tenant_retry_budget_depleted_total series is activity-gated and carries only the park count, never the effective rate); read-only, no audit event; revisions and live enable still go through the programmatic reviseTenantRetryBudget.",
+    okDescription: "JSON tenant retry budget stats (defaultRetriesPerMinute, tenants).",
   },
   {
     path: "/endpoint-bulkhead-config",

@@ -467,7 +467,15 @@ reliability primitives that matter for any signed-payload pipeline.
   `GET /tenant-retry-budget-config?tenant=<tenant>` (WR-561), which
   answers the same five fields — the default domain when the tenant
   parameter is omitted, `overridden: false` for a tenant without an
-  override — and 404s while the budget is unconfigured.
+  override — and 404s while the budget is unconfigured. The operator
+  read-back of the parked-tenant table is
+  `GET /tenant-retry-budget-stats` (WR-629): the
+  `getTenantRetryBudgetStats()` snapshot verbatim —
+  `defaultRetriesPerMinute` plus one activity-gated row per parked
+  tenant (`tenant` omitted for the tenant-less default tenant, the
+  effective `retriesPerMinute`, cumulative `depleted`) — 404ing with
+  the same wording while unconfigured and reading
+  `{ defaultRetriesPerMinute, tenants: [] }` before any tenant parks.
   `removeTenantRetryBudget(tenant)` drops an override so the
   tenant falls back to the live default (its bucket retuned in place,
   token state kept). Check order is tenant id, then rate, then apply —

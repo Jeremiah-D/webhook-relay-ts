@@ -11610,6 +11610,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/scheduled-stats" ||
     // WR-628: live per-endpoint lane-scheduler rows (stats).
     pathname === "/lane-stats" ||
+    // WR-629: live per-tenant retry-budget rows (defaultRetriesPerMinute + tenants).
+    pathname === "/tenant-retry-budget-stats" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15508,6 +15510,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isScheduledStats = pathname === "/scheduled-stats";
     // WR-628: live per-endpoint lane-scheduler rows.
     const isLaneStats = pathname === "/lane-stats";
+    // WR-629: live per-tenant retry-budget rows.
+    const isTenantRetryBudgetStats =
+      pathname === "/tenant-retry-budget-stats";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -16704,7 +16709,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // throwing). The response is the snapshot verbatim — `previous`
       // equals the live rate on a read. Read-only, no audit event. A
       // revision (WR-326) or a removal moves this read-back
-      // immediately; no per-tenant delivery rows are reported here.
+      // immediately; the parked-tenant rows and effective rates
+      // are on `GET /tenant-retry-budget-stats` (WR-629).
       const params = new URL(
         req.url ?? "/tenant-retry-budget-config",
         "http://internal"
@@ -18240,6 +18246,39 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // revisions still go through the programmatic
       // reviseEndpointMinNormalShare / removeEndpointMinNormalShare.
       respondJson(res, 200, { stats: queue.getLaneStats() });
+      return;
+    }
+    if (isTenantRetryBudgetStats) {
+      // WR-629: live per-tenant retry-budget snapshot -- the same
+      // snapshot `queue.getTenantRetryBudgetStats()` returns
+      // (`defaultRetriesPerMinute` plus one activity-gated row per
+      // tenant that actually had a retry parked: `tenant` omitted
+      // for the tenant-less default tenant, the effective
+      // `retriesPerMinute` -- per-tenant override or the default --
+      // and the cumulative `depleted` park count), returned
+      // verbatim so the operator can see out of process whether a
+      // parked tenant is gated by the default budget or an
+      // override, and at what rate; the WR-561 config route reads
+      // back only one tenant's snapshot, and the Prometheus
+      // `relay_tenant_retry_budget_depleted_total` series carries
+      // only the park count, never the effective rate. Same
+      // operator-token guard as the other operator endpoints (404
+      // when no operatorToken -- fail closed). No query
+      // parameters. The getter returns `undefined` while the
+      // per-tenant budget was never configured, which 404s with
+      // the WR-561 wording; a configured budget with no tenant
+      // parked yet reads as `{ defaultRetriesPerMinute, tenants:
+      // [] }`. Counters only -- no payloads. Read-only, no audit
+      // event; revisions and the WR-454 live enable still go
+      // through the programmatic reviseTenantRetryBudget.
+      const snapshot = queue.getTenantRetryBudgetStats();
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "tenant retry budget is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, snapshot);
       return;
     }
     if (isEndpointBulkheadConfig) {
