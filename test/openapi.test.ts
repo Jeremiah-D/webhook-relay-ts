@@ -117,6 +117,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/otlp-stats", ["GET"]],
   ["/endpoint-dependency-stats", ["GET"]],
   ["/weighted-stats", ["GET"]],
+  ["/consistent-hash-stats", ["GET"]],
   ["/adaptive-timeout-stats", ["GET"]],
   ["/adaptive-max-delay-stats", ["GET"]],
   ["/adaptive-concurrency-stats", ["GET"]],

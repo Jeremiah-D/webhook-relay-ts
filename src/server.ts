@@ -11674,6 +11674,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/endpoint-dependency-stats" ||
     // WR-605: live per-endpoint weighted dispatch rows (stats).
     pathname === "/weighted-stats" ||
+    // WR-625: live per-endpoint consistent-hash dispatch rows (stats).
+    pathname === "/consistent-hash-stats" ||
     // WR-606: live per-endpoint adaptive timeout rows (stats).
     pathname === "/adaptive-timeout-stats" ||
     // WR-607: live per-endpoint adaptive max-delay rows (stats).
@@ -15442,6 +15444,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isEndpointDependencyStats = pathname === "/endpoint-dependency-stats";
     // WR-605: live per-endpoint weighted dispatch rows.
     const isWeightedStats = pathname === "/weighted-stats";
+    // WR-625: live per-endpoint consistent-hash dispatch rows.
+    const isConsistentHashStats = pathname === "/consistent-hash-stats";
     // WR-606: live per-endpoint adaptive timeout rows.
     const isAdaptiveTimeoutStats = pathname === "/adaptive-timeout-stats";
     // WR-607: live per-endpoint adaptive max-delay rows.
@@ -17467,6 +17471,26 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // the configured weight table itself is not read back here.
       // Read-only, no audit event.
       respondJson(res, 200, { stats: queue.getWeightedStats() });
+      return;
+    }
+    if (isConsistentHashStats) {
+      // WR-625: live per-endpoint consistent-hash dispatch rows — the
+      // same rows `queue.getConsistentHashStats()` returns (endpoint,
+      // `ringVersion`, `migrations`, plus its targets in config order,
+      // each with `targetUrl` / `virtualNodes` / `dispatched` /
+      // `consecutiveFailures` / `healthy`), wrapped as `{ stats }` so
+      // the operator can tell whether a stickiness complaint predates
+      // the latest ring membership change and whether a target was
+      // kicked out of the ring after consecutive failures — metrics
+      // expose only the `dispatched` counter. Same operator-token
+      // guard as the other operator endpoints (404 when no
+      // operatorToken — fail closed). No query parameters. With no
+      // consistent-hash dispatch configured the array is simply empty,
+      // so there is no unconfigured state and no 404 branch (WR-520
+      // empty-table precedent). Live ring and health state only — the
+      // sticky-key composition and the configured ring table itself
+      // are not read back here. Read-only, no audit event.
+      respondJson(res, 200, { stats: queue.getConsistentHashStats() });
       return;
     }
     if (isAdaptiveTimeoutStats) {

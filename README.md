@@ -5271,6 +5271,13 @@ const server = createRelayServer({
   `queue.getConsistentHashStats()` shows per-endpoint
   `{ ringVersion, migrations, targets: [{ targetUrl, virtualNodes,
   dispatched, consecutiveFailures, healthy }] }`.
+  Operator read-back (WR-625): `GET /consistent-hash-stats` returns those
+  same rows wrapped as `{ stats }` (empty when consistent-hash dispatch
+  is not configured), so whether a stickiness complaint predates the
+  latest ring membership change — and whether a target was excluded
+  after consecutive failures — is distinguishable without in-process
+  access; the sticky-key composition and the configured ring table
+  itself are not read back there.
 - **Invalid configs throw `RangeError` at startup** — empty target
   lists, empty/duplicate `targetUrl`s, `virtualNodes` outside 1..4096, and
   empty/duplicate/unknown `stickyKey` parts.

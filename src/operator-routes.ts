@@ -1197,6 +1197,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON weighted dispatch stats snapshot (stats).",
   },
   {
+    path: "/consistent-hash-stats",
+    pattern: exact("/consistent-hash-stats"),
+    methods: ["GET"],
+    summary: "Live consistent-hash dispatch stats",
+    description:
+      "WR-625: the live per-endpoint consistent-hash dispatch rows (the rows queue.getConsistentHashStats() returns — endpoint, ringVersion, migrations, plus its targets in config order, each with targetUrl, virtualNodes, dispatched, consecutiveFailures and healthy), wrapped as { stats }; no query parameters; with no consistent-hash dispatch configured the array is simply empty, so there is no unconfigured state and no 404; read-only, no audit event; live ring and health state only — the sticky-key composition and the configured ring table itself are not read back here, and metrics still expose only the dispatched counter.",
+    okDescription: "JSON consistent-hash dispatch stats snapshot (stats).",
+  },
+  {
     path: "/adaptive-timeout-stats",
     pattern: exact("/adaptive-timeout-stats"),
     methods: ["GET"],
