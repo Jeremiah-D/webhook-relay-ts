@@ -4390,7 +4390,13 @@ const queue = new RetryQueue({
   the read to that tenant's bulkhead instance.
 - **Observability** — `getBulkheadStats()` reports one row per
   (tenant, endpoint) seen (cap, queue bound, in-flight, queued depth,
-  waits, rejections); `getBulkheadRejections()` returns the audited
+  waits, rejections); operator read-back (WR-626): `GET /bulkhead-stats`
+  returns those same rows wrapped as `{ stats }` (404
+  `bulkhead is not configured` when the bulkhead was never configured,
+  `{ stats: [] }` when configured but nothing has acquired yet), so
+  whether a slow downstream is saturating its isolation slots, queueing
+  behind them, or being rejected outright is distinguishable without
+  in-process access; `getBulkheadRejections()` returns the audited
   trail (oldest first, capped at the 1000 most recent per endpoint);
   `relay_bulkhead_rejected_total{endpoint,reason}` counts rejections
   in Prometheus exposition (activity-gated — absent until the first

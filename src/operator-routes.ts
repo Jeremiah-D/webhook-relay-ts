@@ -884,6 +884,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON tenant concurrency gate stats rows (stats).",
   },
   {
+    path: "/bulkhead-stats",
+    pattern: exact("/bulkhead-stats"),
+    methods: ["GET"],
+    summary: "Live bulkhead stats",
+    description:
+      "WR-626: the live per-(tenant, endpoint) bulkhead occupancy table (the rows queue.getBulkheadStats() returns — endpoint, maxConcurrent, maxQueue, inFlight, queuedDepth, waitsTotal, rejectionsTotal, plus tenant only when set — one row per (tenant, endpoint) that has acquired, in first-seen order), wrapped as { stats }; no query parameters; 404 { error: \"bulkhead is not configured\" } when the bulkhead was never configured (the WR-570 wording — the getter alone cannot tell unconfigured from configured-but-nothing-acquired, which reads as { stats: [] }), so whether a slow downstream is saturating its isolation slots, queueing behind them, or being rejected outright is confirmable out of process (the WR-570 GET /endpoint-bulkhead-config route reads back only one endpoint's limits, and the Prometheus relay_bulkhead_rejected_total series is activity-gated and carries only the rejection count); read-only, no audit event; revisions still go through the programmatic reviseEndpointBulkhead / removeEndpointBulkhead, and the rejection trail stays in-process.",
+    okDescription: "JSON bulkhead occupancy stats rows (stats).",
+  },
+  {
     path: "/endpoint-bulkhead-config",
     pattern: exact("/endpoint-bulkhead-config"),
     methods: ["GET"],

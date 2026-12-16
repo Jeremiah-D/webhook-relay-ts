@@ -11604,6 +11604,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/circuit-breaker-probe-config" ||
     // WR-570: live per-endpoint bulkhead snapshot (options + overridden).
     pathname === "/endpoint-bulkhead-config" ||
+    // WR-626: live per-(tenant, endpoint) bulkhead occupancy rows (stats).
+    pathname === "/bulkhead-stats" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15496,6 +15498,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-570: live per-endpoint bulkhead snapshot.
     const isEndpointBulkheadConfig =
       pathname === "/endpoint-bulkhead-config";
+    // WR-626: live per-(tenant, endpoint) bulkhead occupancy rows.
+    const isBulkheadStats = pathname === "/bulkhead-stats";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -18145,6 +18149,41 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       respondJson(res, 200, snapshot);
       return;
     }
+    if (isBulkheadStats) {
+      // WR-626: live per-(tenant, endpoint) bulkhead occupancy rows
+      // — the same table `queue.getBulkheadStats()` returns
+      // (`endpoint` / `maxConcurrent` / `maxQueue` / `inFlight` /
+      // `queuedDepth` / `waitsTotal` / `rejectionsTotal`, plus
+      // `tenant` only when set, one row per (tenant, endpoint)
+      // that has acquired, in first-seen order), wrapped as
+      // `{ stats }` so the operator can see out of process whether
+      // a slow downstream is saturating its isolation slots,
+      // queueing behind them, or being rejected outright; the
+      // WR-570 `GET /endpoint-bulkhead-config` route reads back
+      // only one endpoint's limits, and the Prometheus
+      // `relay_bulkhead_rejected_total` series is activity-gated
+      // and carries only the rejection count. Same operator-token
+      // guard as the other operator endpoints (404 when no
+      // operatorToken — fail closed). No query parameters. The
+      // getter alone cannot tell unconfigured from
+      // configured-but-nothing-acquired (both read empty), so
+      // `queue.bulkheadConfigured()` splits the two: never
+      // configured 404s with the WR-570 wording (the bare phrase
+      // from the reviseEndpointBulkhead "must restart" Error —
+      // enabling it still needs a restart), while configured but
+      // nothing acquired yet reads as `{ stats: [] }`. Occupancy
+      // rows only — no payloads and no rejection trail
+      // (`getBulkheadRejections()` stays in-process). Read-only,
+      // no audit event.
+      if (!queue.bulkheadConfigured()) {
+        respondJson(res, 404, {
+          error: "bulkhead is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, { stats: queue.getBulkheadStats() });
+      return;
+    }
     if (isEndpointBulkheadConfig) {
       // WR-570: live per-endpoint bulkhead snapshot — the same
       // `{ options, overridden }`
@@ -18167,8 +18206,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // reviseEndpointBulkhead "must restart" Error (WR-541 precedent —
       // revise has no live enable path). The response is the snapshot
       // verbatim — the three option fields plus the override flag —
-      // and carries no per-endpoint bulkhead occupancy rows (in-flight /
-      // queued depth stay on `getBulkheadStats()`). Read-only, no audit
+      // and carries no per-endpoint bulkhead occupancy rows — those
+      // are on `GET /bulkhead-stats` (WR-626). Read-only, no audit
       // event. A revision (WR-325) or a removal moves this read-back
       // immediately.
       const params = new URL(
