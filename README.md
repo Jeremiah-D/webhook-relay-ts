@@ -282,7 +282,11 @@ reliability primitives that matter for any signed-payload pipeline.
   double rate-limiting. Guard activations are counted in
   `relay_starvation_guard_activations{endpoint}` and audited as
   `starvation_guard_activated`; `getLaneStats()` reports per-endpoint
-  turns granted per lane. The activation observer is also
+  turns granted per lane. The operator read-back is `GET /lane-stats`
+  (WR-628): the full per-endpoint table (`endpoint`, `minNormalShare`,
+  `normalTurns`, `urgentTurns`, `guardActivations`, first-seen order)
+  wrapped as `{ stats }` — the scheduler is always constructed, so
+  before any delivery takes a turn it reads `{ stats: [] }`, never 404. The activation observer is also
   live-revisable (WR-406, no restart): `reviseStarvationGuardAuditCallback`
   swaps only who receives the activation episode — the lane scheduling
   itself still runs WR-35/WR-323 — and a real revision is audited as
@@ -3927,8 +3931,8 @@ curl http://127.0.0.1:PORT/scheduled \
 ```
 
 Operator read-back (WR-627): `GET /scheduled-stats` returns the
-`getScheduledStats()` counters verbatim \u2014 `{ pending, scheduled, due,
-canceled, recurring, fired }` \u2014 so the current parked backlog depth
+`getScheduledStats()` counters verbatim — `{ pending, scheduled, due,
+canceled, recurring, fired }` — so the current parked backlog depth
 (`pending`) and the registered cron plan count (`recurring`), which
 neither the `/scheduled` detail list nor the activity-gated Prometheus
 counters carry, are visible out of process; the scheduler is always

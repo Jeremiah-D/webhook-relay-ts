@@ -11608,6 +11608,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/bulkhead-stats" ||
     // WR-627: live scheduled-delivery counters (pending/recurring/...).
     pathname === "/scheduled-stats" ||
+    // WR-628: live per-endpoint lane-scheduler rows (stats).
+    pathname === "/lane-stats" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15504,6 +15506,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isBulkheadStats = pathname === "/bulkhead-stats";
     // WR-627: live scheduled-delivery counters.
     const isScheduledStats = pathname === "/scheduled-stats";
+    // WR-628: live per-endpoint lane-scheduler rows.
+    const isLaneStats = pathname === "/lane-stats";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -18189,7 +18193,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       return;
     }
     if (isScheduledStats) {
-      // WR-627: live scheduled-delivery counters \u2014 the same
+      // WR-627: live scheduled-delivery counters — the same
       // snapshot `queue.getScheduledStats()` returns (`pending`
       // currently parked, cumulative `scheduled` / `due` /
       // `canceled`, `recurring` cron schedules currently
@@ -18203,13 +18207,39 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // scheduled/due/canceled/fired counters are activity-gated
       // and carry neither the current `pending` depth nor the
       // `recurring` count. Same operator-token guard as the other
-      // operator endpoints (404 when no operatorToken \u2014 fail
+      // operator endpoints (404 when no operatorToken — fail
       // closed). No query parameters. The scheduler is always
-      // constructed, so there is no unconfigured 404 state \u2014 an
+      // constructed, so there is no unconfigured 404 state — an
       // idle relay reads as the all-zero snapshot. Counters only
-      // \u2014 no payloads and no parked detail rows (those stay on
+      // — no payloads and no parked detail rows (those stay on
       // `GET /scheduled`). Read-only, no audit event.
       respondJson(res, 200, queue.getScheduledStats());
+      return;
+    }
+    if (isLaneStats) {
+      // WR-628: live per-endpoint lane-scheduler table — the same
+      // rows `queue.getLaneStats()` returns (`endpoint`, effective
+      // `minNormalShare`, `normalTurns` / `urgentTurns` dispatch
+      // turns granted to each lane, `guardActivations` starvation-
+      // guard episodes; one row per endpoint that has taken a turn
+      // or been revised, in first-seen order), wrapped as
+      // `{ stats }` so the operator can see out of process whether
+      // the normal lane is actually keeping its guaranteed share
+      // under urgent load; the WR-571 / WR-574 share-config routes
+      // read back only the configured floor, and the Prometheus
+      // `relay_starvation_guard_activations` series carries only
+      // the activation count, never the turn counts. Same
+      // operator-token guard as the other operator endpoints (404
+      // when no operatorToken — fail closed). No query
+      // parameters and no tenant parameter: the scheduler is one
+      // shared instance per queue, so rows are per endpoint, never
+      // per tenant. The lane scheduler is always constructed, so
+      // there is no unconfigured 404 state — no delivery has
+      // taken a turn yet reads as `{ stats: [] }`. Counters only
+      // — no payloads. Read-only, no audit event; share
+      // revisions still go through the programmatic
+      // reviseEndpointMinNormalShare / removeEndpointMinNormalShare.
+      respondJson(res, 200, { stats: queue.getLaneStats() });
       return;
     }
     if (isEndpointBulkheadConfig) {
@@ -18506,10 +18536,11 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // parameter: the scheduler is one shared instance per queue, not
       // sharded per tenant. The response is the snapshot verbatim — the
       // two fields only — and carries no per-endpoint lane scheduling
-      // detail rows (turns granted, in-flight / queued depth stay on
-      // `getLaneStats()`). Read-only, no audit event. A revision
-      // (WR-323) or a removal moves this read-back immediately; the
-      // full listing stays on GET /min-normal-shares-config (WR-574).
+      // detail rows (turns granted and guard activations are on
+      // `GET /lane-stats`, WR-628). Read-only, no audit event. A
+      // revision (WR-323) or a removal moves this read-back
+      // immediately; the full listing stays on GET
+      // /min-normal-shares-config (WR-574).
       const params = new URL(
         req.url ?? "/endpoint-min-normal-share-config",
         "http://internal"
@@ -18539,9 +18570,10 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // the scheduler has seen (revised or merely observed, in
       // first-seen order), each with the effective share plus the
       // override flag — and carries no per-endpoint lane scheduling
-      // detail rows (turns granted, in-flight / queued depth stay on
-      // `getLaneStats()`). Read-only, no audit event. A revision
-      // (WR-323) or a removal moves this read-back immediately — a
+      // detail rows (turns granted and guard activations are on
+      // `GET /lane-stats`, WR-628). Read-only, no audit event. A
+      // revision (WR-323) or a removal moves this read-back
+      // immediately — a
       // removed endpoint's row stays in the table with `overridden:
       // false` (clear never deletes scheduler state); the
       // single-endpoint shape stays on GET

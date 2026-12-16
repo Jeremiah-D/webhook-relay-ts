@@ -902,6 +902,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON scheduled-delivery counters (pending, scheduled, due, canceled, recurring, fired).",
   },
   {
+    path: "/lane-stats",
+    pattern: exact("/lane-stats"),
+    methods: ["GET"],
+    summary: "Live lane scheduler stats",
+    description:
+      "WR-628: the live per-endpoint lane-scheduler table (the rows queue.getLaneStats() returns \u2014 endpoint, minNormalShare, normalTurns, urgentTurns, guardActivations \u2014 one row per endpoint that has taken a dispatch turn or been revised, in first-seen order), wrapped as { stats }; no query parameters; the lane scheduler is always constructed, so there is no unconfigured 404 state \u2014 no delivery has taken a turn yet reads as { stats: [] }, so how many dispatch turns each lane has actually been granted and how often the starvation guard engaged are confirmable out of process (the WR-571 / WR-574 share-config routes read back only the configured floor, and the Prometheus relay_starvation_guard_activations series carries only the activation count, never the normal/urgent turn counts); no tenant parameter \u2014 one shared scheduler per queue, so rows are per endpoint, never per tenant; read-only, no audit event; revisions still go through the programmatic reviseEndpointMinNormalShare / removeEndpointMinNormalShare.",
+    okDescription: "JSON lane scheduler stats rows (stats).",
+  },
+  {
     path: "/endpoint-bulkhead-config",
     pattern: exact("/endpoint-bulkhead-config"),
     methods: ["GET"],
