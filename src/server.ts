@@ -11622,6 +11622,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/retry-budget-stats" ||
     // WR-634: live OTel tracing snapshot (enabled + liveTraces/buffered/dropped/exportedSpans).
     pathname === "/otel-tracing-stats" ||
+    // WR-635: live per-endpoint queue-depth rows (stats).
+    pathname === "/queue-depth-stats" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15533,6 +15535,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isRetryBudgetStats = pathname === "/retry-budget-stats";
     // WR-634: live OTel tracing snapshot.
     const isOtelTracingStats = pathname === "/otel-tracing-stats";
+    // WR-635: live per-endpoint queue-depth rows.
+    const isQueueDepthStats = pathname === "/queue-depth-stats";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -18459,6 +18463,33 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // reported. Read-only, no audit event; tracing configuration
       // still goes through the startup `otelTracing` option.
       respondJson(res, 200, queue.getOtelTracingStats());
+      return;
+    }
+    if (isQueueDepthStats) {
+      // WR-635: live per-endpoint queue-depth table -- the rows
+      // `queue.getQueueDepthStats()` returns (`endpoint`, `depth`
+      // counting queued + in-flight + backoff-waiting deliveries,
+      // `threshold` only when a queue-depth alert threshold is
+      // configured for that endpoint, `breached` -- one row per
+      // endpoint with at least one live queued delivery, in
+      // first-seen order), wrapped as `{ stats }` so the operator
+      // can see out of process how deep each downstream backlog
+      // is, how far it sits from its alert threshold, and whether
+      // it has breached, in one read; the health summary fans the
+      // same rows out into per-(tenant, endpoint) health rows
+      // (repeating an endpoint once per tenant, omitting idle
+      // endpoints), and Prometheus carries only the
+      // activity-gated `relay_queue_depth_breach_total` breach
+      // counter, never the current depth/threshold/breached
+      // state. Same operator-token guard as the other operator
+      // endpoints (404 when no operatorToken -- fail closed). No
+      // query parameters. The getter never returns `undefined`,
+      // so there is no unconfigured 404 state -- nothing queued
+      // reads as `{ stats: [] }` (the WR-624/628/630 empty-table
+      // shape). Counters only -- no payloads. Read-only, no audit
+      // event; alert thresholds still go through the startup
+      // `queueDepthAlert` option and its programmatic revisions.
+      respondJson(res, 200, { stats: queue.getQueueDepthStats() });
       return;
     }
     if (isEndpointBulkheadConfig) {

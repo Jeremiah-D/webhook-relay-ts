@@ -967,6 +967,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "JSON OTel tracing stats (enabled, liveTraces, buffered, dropped, exportedSpans, lastError?).",
   },
   {
+    path: "/queue-depth-stats",
+    pattern: exact("/queue-depth-stats"),
+    methods: ["GET"],
+    summary: "Live queue depth stats",
+    description:
+      "WR-635: the live per-endpoint queue-depth table (the rows queue.getQueueDepthStats() returns -- endpoint, depth (queued + in-flight + backoff-waiting deliveries), threshold only when a queue-depth alert threshold is configured for that endpoint, breached -- one row per endpoint with at least one live queued delivery, in first-seen order), wrapped as { stats }; no query parameters; the getter never returns undefined, so there is no unconfigured 404 state -- nothing queued reads as { stats: [] } (the WR-624/628/630 empty-table shape), so how deep each downstream backlog is, how far it sits from its alert threshold, and whether it has breached are confirmable out of process in one read (the health summary fans the same rows out into per-(tenant, endpoint) health rows, repeating an endpoint once per tenant and omitting idle endpoints, and Prometheus carries only the activity-gated relay_queue_depth_breach_total breach counter, never the current depth, threshold, or breached state); counters only -- no payloads; read-only, no audit event; alert thresholds still go through the startup queueDepthAlert option and its programmatic revisions.",
+    okDescription: "JSON queue depth stats rows (stats).",
+  },
+  {
     path: "/endpoint-bulkhead-config",
     pattern: exact("/endpoint-bulkhead-config"),
     methods: ["GET"],

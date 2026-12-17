@@ -3451,6 +3451,12 @@ curl http://127.0.0.1:PORT/health/summary -H "Authorization: Bearer $OPERATOR_TO
 # → [{ endpoint, queueDepth: { depth: 512, threshold: 500, breached: true }, ... }]
 ```
 
+Operator read-back (WR-635): `GET /queue-depth-stats` returns the clean
+per-endpoint table as `{ stats: [...] }` — one row per endpoint with a
+live queued delivery (`endpoint`, `depth`, `threshold` only when an
+alert threshold is configured, `breached`), `{ stats: [] }` when idle
+(no unconfigured 404 state); read-only, no audit event.
+
 - **Edge-triggered, self re-arming** — reaching the threshold fires exactly
   once; staying above it fires nothing more. The gate re-arms only after
   the depth drops back below the threshold, so the next episode fires
