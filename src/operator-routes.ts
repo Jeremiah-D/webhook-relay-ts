@@ -948,6 +948,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "JSON durable queue counters (enabled, liveItems, deadLetters, journalAppends, journalWriteErrors, restoredItems, restoredDeadLetters, skippedLines).",
   },
   {
+    path: "/retry-budget-stats",
+    pattern: exact("/retry-budget-stats"),
+    methods: ["GET"],
+    summary: "Live retry budget stats",
+    description:
+      "WR-633: the live global retry-budget snapshot (the snapshot queue.getRetryBudgetStats() returns -- retriesPerMinute plus the cumulative depleted park count, and, only when per-endpoint overrides are configured, one endpoints row per overridden endpoint in first-configured order, each row carrying endpoint, its own retriesPerMinute, its depleted park count, and remainingTokens, the live refill snapshot of that endpoint bucket), returned verbatim (not wrapped in { stats }); no query parameters; 404 { error: \"retry budget is not configured\" } when the retry budget was never configured (the WR-562 wording), while a configured budget with no per-endpoint overrides reads as { retriesPerMinute, depleted } with no endpoints key, so the global rate, how many retries have parked, and how much headroom each overridden endpoint bucket has left are confirmable out of process in one read (the WR-562 GET /endpoint-retry-budget-config route reads back only one endpoint's config snapshot and reports no park count or remaining tokens, and the Prometheus relay_retry_budget_depleted_total series carries only the park count, never the configured rates or remainingTokens); read-only, no audit event; revisions and live enable still go through the programmatic setRetryBudget / reviseEndpointRetryBudget.",
+    okDescription: "JSON retry budget stats (retriesPerMinute, depleted, endpoints?).",
+  },
+  {
     path: "/endpoint-bulkhead-config",
     pattern: exact("/endpoint-bulkhead-config"),
     methods: ["GET"],

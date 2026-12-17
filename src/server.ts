@@ -11618,6 +11618,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/delivery-window-stats" ||
     // WR-632: live durable-queue journal counters (scalar snapshot).
     pathname === "/durable-queue-stats" ||
+    // WR-633: live global retry-budget snapshot (retriesPerMinute + depleted + endpoints?).
+    pathname === "/retry-budget-stats" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15525,6 +15527,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDeliveryWindowStats = pathname === "/delivery-window-stats";
     // WR-632: live durable-queue journal counters.
     const isDurableQueueStats = pathname === "/durable-queue-stats";
+    // WR-633: live global retry-budget snapshot.
+    const isRetryBudgetStats = pathname === "/retry-budget-stats";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -16861,7 +16865,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // WR-454 tenant budget). The response is the snapshot verbatim.
       // Read-only, no audit event. A revision (WR-327) or a removal
       // moves this read-back immediately; no per-endpoint delivery
-      // rows are reported here.
+      // rows are reported here -- the per-endpoint override rows
+      // (budget, park count, remaining tokens) are on
+      // `GET /retry-budget-stats` (WR-633).
       const params = new URL(
         req.url ?? "/endpoint-retry-budget-config",
         "http://internal"
@@ -18387,6 +18393,43 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         restoredDeadLetters: snapshot.restoredDeadLetters,
         skippedLines: snapshot.skippedLines,
       });
+      return;
+    }
+    if (isRetryBudgetStats) {
+      // WR-633: live global retry-budget snapshot -- the same
+      // snapshot `queue.getRetryBudgetStats()` returns
+      // (`retriesPerMinute`, the cumulative `depleted` park count,
+      // and, only when per-endpoint overrides are configured, one
+      // `endpoints` row per overridden endpoint in
+      // first-configured order carrying `endpoint`, its own
+      // `retriesPerMinute`, its `depleted` park count, and
+      // `remainingTokens`, the live refill snapshot of that
+      // endpoint bucket), returned verbatim (not wrapped in
+      // `{ stats }`) so the operator can see out of process the
+      // global rate, how many retries have parked, and how much
+      // headroom each overridden endpoint bucket has left; the
+      // WR-562 config route reads back only one endpoint's config
+      // snapshot with no park count or remaining tokens, and the
+      // Prometheus `relay_retry_budget_depleted_total` series
+      // carries only the park count, never the configured rates
+      // or `remainingTokens`. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken --
+      // fail closed). No query parameters. The getter returns
+      // `undefined` while the retry budget was never configured,
+      // which 404s with the WR-562 wording; a configured budget
+      // with no per-endpoint overrides reads as
+      // `{ retriesPerMinute, depleted }` with no `endpoints` key.
+      // Counters only -- no payloads. Read-only, no audit event;
+      // revisions and the WR-453 live enable still go through the
+      // programmatic setRetryBudget / reviseEndpointRetryBudget.
+      const snapshot = queue.getRetryBudgetStats();
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "retry budget is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, snapshot);
       return;
     }
     if (isEndpointBulkheadConfig) {

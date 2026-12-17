@@ -381,7 +381,12 @@ reliability primitives that matter for any signed-payload pipeline.
   one `{endpoint}`-labeled series per parked endpoint (the unlabeled
   global row is retained), and the `retry_budget_depleted` audit event
   records which budget parked the retry (`budgetScope:
-  "endpoint" | "global"`). Illegal values throw `RangeError` at
+  "endpoint" | "global"`). The operator read-back is
+  `GET /retry-budget-stats` (WR-633): the `getRetryBudgetStats()`
+  snapshot verbatim — `retriesPerMinute`, cumulative `depleted`, and
+  the `endpoints` override rows (each with `remainingTokens`) only
+  when overrides are configured — 404ing with the WR-562 wording
+  while the budget is unconfigured. Illegal values throw `RangeError` at
   construction; without overrides the relay is byte-identical to before.
   WR-314: the global budget is revisable live via
   `server.setRetryBudget(retriesPerMinute)` — tightening clamps the
