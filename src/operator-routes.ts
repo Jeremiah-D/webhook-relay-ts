@@ -938,6 +938,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON delivery window stats rows (stats).",
   },
   {
+    path: "/durable-queue-stats",
+    pattern: exact("/durable-queue-stats"),
+    methods: ["GET"],
+    summary: "Live durable queue stats",
+    description:
+      "WR-632: the live durable delivery queue (WR-49 journal) counters (the snapshot queue.getDurableQueueStats() returns — enabled, liveItems, deadLetters, journalAppends, journalWriteErrors, restoredItems, restoredDeadLetters, skippedLines), returned as a scalar snapshot (the WR-627 precedent, not wrapped in { stats }) with the journal dir stripped — the filesystem path never leaves the process; no query parameters; there is no unconfigured 404 state — with no journal configured the snapshot reads enabled: false while liveItems / deadLetters still report the in-memory counts and the journal counters read zero, so whether crash recovery is on, how deep the live queue and dead-letter list are, whether journal writes are failing, and what the last boot restored (including corrupt lines skipped) are confirmable out of process in one read (Prometheus has no durable-queue series, and the queue_restored audit event is a boot-time record, not a live read); counters only — no journal path, no item or dead-letter detail rows, and no compaction trigger; read-only, no audit event; journal configuration still goes through the startup durableQueueDir option.",
+    okDescription:
+      "JSON durable queue counters (enabled, liveItems, deadLetters, journalAppends, journalWriteErrors, restoredItems, restoredDeadLetters, skippedLines).",
+  },
+  {
     path: "/endpoint-bulkhead-config",
     pattern: exact("/endpoint-bulkhead-config"),
     methods: ["GET"],

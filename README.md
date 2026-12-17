@@ -2618,7 +2618,12 @@ const server = createRelayServer({
   when you don't need crash recovery.
 - `queue.getDurableQueueStats()` reports the journal (`enabled`, `dir`,
   `liveItems`, `deadLetters`, `journalAppends`, `journalWriteErrors`,
-  restore counts). Batch-buffered items (inside a `batch` window) are not
+  restore counts); the operator route `GET /durable-queue-stats`
+  (WR-632) reads the same counters back out of process as a scalar
+  snapshot, with `dir` stripped — the journal path never leaves the
+  process — and reads `enabled: false` (with live in-memory counts)
+  rather than 404ing when no journal is configured. Batch-buffered
+  items (inside a `batch` window) are not
   journaled — the window is sub-second by default and `shutdown()` flushes
   it into the queue first.
 

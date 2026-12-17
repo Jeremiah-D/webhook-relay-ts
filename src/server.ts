@@ -11616,6 +11616,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/concurrency-stats" ||
     // WR-631: live per-(tenant, endpoint) delivery-window rows (stats).
     pathname === "/delivery-window-stats" ||
+    // WR-632: live durable-queue journal counters (scalar snapshot).
+    pathname === "/durable-queue-stats" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15521,6 +15523,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isConcurrencyStats = pathname === "/concurrency-stats";
     // WR-631: live per-(tenant, endpoint) delivery-window rows.
     const isDeliveryWindowStats = pathname === "/delivery-window-stats";
+    // WR-632: live durable-queue journal counters.
+    const isDurableQueueStats = pathname === "/durable-queue-stats";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -18344,6 +18348,45 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // through the programmatic reviseDeliveryWindow /
       // reviseTzDeliveryWindow / removeDeliveryWindow.
       respondJson(res, 200, { stats: queue.getDeliveryWindowStats() });
+      return;
+    }
+    if (isDurableQueueStats) {
+      // WR-632: live durable delivery queue (WR-49 journal)
+      // counters -- the snapshot `queue.getDurableQueueStats()`
+      // returns (`enabled`, `liveItems`, `deadLetters`,
+      // `journalAppends`, `journalWriteErrors`, `restoredItems`,
+      // `restoredDeadLetters`, `skippedLines`), returned as a
+      // scalar snapshot (the WR-627 precedent, not wrapped in
+      // `{ stats }`) so the operator can confirm out of process
+      // whether crash recovery is on, how deep the live queue and
+      // dead-letter list are, whether journal writes are failing,
+      // and what the last boot restored; Prometheus has no
+      // durable-queue series, and the `queue_restored` audit event
+      // is a boot-time record, not a live read. The getter's `dir`
+      // field is deliberately stripped -- the journal filesystem
+      // path never leaves the process -- by building the response
+      // from the eight counter fields explicitly. Same
+      // operator-token guard as the other operator endpoints (404
+      // when no operatorToken -- fail closed). No query
+      // parameters. There is no unconfigured 404 state: with no
+      // journal configured the snapshot reads `enabled: false`
+      // while `liveItems` / `deadLetters` still report the
+      // in-memory counts and the journal counters read zero.
+      // Counters only -- no item or dead-letter detail rows and
+      // no compaction trigger. Read-only, no audit event; journal
+      // configuration still goes through the startup
+      // `durableQueueDir` option.
+      const snapshot = queue.getDurableQueueStats();
+      respondJson(res, 200, {
+        enabled: snapshot.enabled,
+        liveItems: snapshot.liveItems,
+        deadLetters: snapshot.deadLetters,
+        journalAppends: snapshot.journalAppends,
+        journalWriteErrors: snapshot.journalWriteErrors,
+        restoredItems: snapshot.restoredItems,
+        restoredDeadLetters: snapshot.restoredDeadLetters,
+        skippedLines: snapshot.skippedLines,
+      });
       return;
     }
     if (isEndpointBulkheadConfig) {
