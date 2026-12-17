@@ -243,6 +243,10 @@ reliability primitives that matter for any signed-payload pipeline.
   is capped with `maxConcurrentPerEndpoint` (default unlimited): at most N
   deliveries in flight to the same `targetUrl`, excess waits FIFO for a slot,
   and `getConcurrencyStats()` reports in-flight/queued counts per endpoint.
+  The operator read-back is `GET /concurrency-stats` (WR-630): the live
+  `{ stats }` rows per (tenant, endpoint) — the limiter is always
+  constructed, so there is no 404 state; with nothing in flight or queued
+  the array is simply empty.
   Urgent deliveries (`priority: "urgent"`, mapped from the inbound
   `x-priority: urgent` header) take an independent fast lane: they skip the
   exponential backoff (a fixed `urgent.retryDelayMs`, default 0) and bypass

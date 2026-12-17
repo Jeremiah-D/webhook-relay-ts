@@ -920,6 +920,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON tenant retry budget stats (defaultRetriesPerMinute, tenants).",
   },
   {
+    path: "/concurrency-stats",
+    pattern: exact("/concurrency-stats"),
+    methods: ["GET"],
+    summary: "Live concurrency stats",
+    description:
+      "WR-630: the live per-(tenant, endpoint) concurrency table (the rows queue.getConcurrencyStats() returns \u2014 endpoint, tenant (omitted for the tenant-less default tenant), inFlight, queued \u2014 one row per (tenant, endpoint) with a delivery in flight or queued behind the per-endpoint limiter), wrapped as { stats }; no query parameters; the limiter is always constructed, so there is no unconfigured 404 state \u2014 nothing in flight or queued reads as { stats: [] }, so which (tenant, endpoint) pairs are queueing behind a slow downstream is confirmable out of process in one read (the WR-569 GET /endpoint-concurrency-config route reads back only one endpoint's cap snapshot and carries no per-tenant breakdown, and Prometheus has no per-endpoint in-flight/queued series); configured/effective limits stay on GET /endpoint-concurrency-config (WR-569); read-only, no audit event; revisions still go through the programmatic reviseEndpointConcurrency / removeEndpointConcurrency.",
+    okDescription: "JSON concurrency stats rows (stats).",
+  },
+  {
     path: "/endpoint-bulkhead-config",
     pattern: exact("/endpoint-bulkhead-config"),
     methods: ["GET"],
@@ -1020,7 +1029,7 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     methods: ["GET"],
     summary: "Live endpoint concurrency config",
     description:
-      "WR-569: the live per-endpoint concurrency snapshot (the { configuredLimit, effectiveLimit, inFlight, queued } snapshot server.getEndpointConcurrency(endpoint, tenant?) returns — the fixed limit, the folded effective limit actually enforced, and the live in-flight / queued counts); 400 when the endpoint query parameter is missing, an endpoint without an override reads back the queue default (there is no unconfigured state — the limiter is always constructed); the tenant query parameter is optional and reads that tenant's limiter when given, the default tenant when omitted; read-only, no audit event; revisions still go through the programmatic reviseEndpointConcurrency / removeEndpointConcurrency.",
+      "WR-569: the live per-endpoint concurrency snapshot (the { configuredLimit, effectiveLimit, inFlight, queued } snapshot server.getEndpointConcurrency(endpoint, tenant?) returns — the fixed limit, the folded effective limit actually enforced, and the live in-flight / queued counts); 400 when the endpoint query parameter is missing, an endpoint without an override reads back the queue default (there is no unconfigured state — the limiter is always constructed); the tenant query parameter is optional and reads that tenant's limiter when given, the default tenant when omitted; the fleet-wide (tenant, endpoint) in-flight/queued table is on GET /concurrency-stats (WR-630); read-only, no audit event; revisions still go through the programmatic reviseEndpointConcurrency / removeEndpointConcurrency.",
     okDescription: "JSON per-endpoint concurrency snapshot (four fields).",
     queryParams: [
       {

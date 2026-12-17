@@ -11612,6 +11612,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/lane-stats" ||
     // WR-629: live per-tenant retry-budget rows (defaultRetriesPerMinute + tenants).
     pathname === "/tenant-retry-budget-stats" ||
+    // WR-630: live per-(tenant, endpoint) concurrency rows (stats).
+    pathname === "/concurrency-stats" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15513,6 +15515,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-629: live per-tenant retry-budget rows.
     const isTenantRetryBudgetStats =
       pathname === "/tenant-retry-budget-stats";
+    // WR-630: live per-(tenant, endpoint) concurrency rows.
+    const isConcurrencyStats = pathname === "/concurrency-stats";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -18281,6 +18285,32 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       respondJson(res, 200, snapshot);
       return;
     }
+    if (isConcurrencyStats) {
+      // WR-630: live per-(tenant, endpoint) concurrency table -- the
+      // rows `queue.getConcurrencyStats()` returns (`endpoint`,
+      // `tenant` omitted for the tenant-less default tenant,
+      // `inFlight`, `queued` -- one row per (tenant, endpoint) with
+      // a delivery in flight or queued behind the per-endpoint
+      // limiter), wrapped as `{ stats }` so the operator can see
+      // out of process which pairs are queueing behind a slow
+      // downstream in one read; the WR-569 config route reads back
+      // only one endpoint's cap snapshot with no per-tenant
+      // breakdown, and Prometheus has no per-endpoint
+      // in-flight/queued series. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken --
+      // fail closed). No query parameters. The limiter is always
+      // constructed, so there is no unconfigured 404 state --
+      // nothing in flight or queued reads as `{ stats: [] }`
+      // (the WR-624/WR-628 empty-table shape, consistent with
+      // WR-569 having no 404 state either). Counters only -- no
+      // payloads, and no configured/effective limits (those stay
+      // on GET /endpoint-concurrency-config, WR-569). Read-only,
+      // no audit event; revisions still go through the
+      // programmatic reviseEndpointConcurrency /
+      // removeEndpointConcurrency.
+      respondJson(res, 200, { stats: queue.getConcurrencyStats() });
+      return;
+    }
     if (isEndpointBulkheadConfig) {
       // WR-570: live per-endpoint bulkhead snapshot — the same
       // `{ options, overridden }`
@@ -18535,7 +18565,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // tenant's limiter (omitted reads the default tenant, along the
       // getter signature). The response is the snapshot verbatim — the
       // four fields only — and carries no per-tenant concurrency
-      // breakdown. Read-only, no audit event. A revision (WR-321) or a
+      // breakdown -- the fleet-wide (tenant, endpoint)
+      // in-flight/queued table is on `GET /concurrency-stats`
+      // (WR-630). Read-only, no audit event. A revision (WR-321) or a
       // removal moves this read-back immediately; the tenant-level cap
       // stays on GET /tenant-concurrency-config (WR-565).
       const params = new URL(
