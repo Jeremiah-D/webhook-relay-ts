@@ -929,6 +929,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON concurrency stats rows (stats).",
   },
   {
+    path: "/delivery-window-stats",
+    pattern: exact("/delivery-window-stats"),
+    methods: ["GET"],
+    summary: "Live delivery window stats",
+    description:
+      "WR-631: the live per-(tenant, endpoint) delivery-window table (the rows queue.getDeliveryWindowStats() returns \u2014 endpoint, tenant (omitted for the tenant-less default tenant), window, timezone when set, holidayRegion / holidayStrategy when a holiday calendar is set, delayed (deliveries parked outside the window), open \u2014 one activity-gated row per (tenant, endpoint) that actually had a delivery parked), wrapped as { stats }; no query parameters; the getter cannot distinguish unconfigured from configured-but-never-parked (both read as the empty table), so there is no unconfigured 404 state \u2014 either state reads as { stats: [] } (unlike the WR-563 GET /delivery-windows-config table, which 404s while unconfigured and reports only the configured spec + open flag, never the delayed park count or holiday fields), so how often each endpoint's quiet-hours window has parked a delivery, whether it is open now, and which holiday strategy applies are confirmable out of process in one read (Prometheus has no delivery-window series); configured specs stay on GET /delivery-windows-config (WR-563) and GET /endpoint-delivery-window-config (WR-585); read-only, no audit event; revisions still go through the programmatic reviseDeliveryWindow / reviseTzDeliveryWindow / removeDeliveryWindow.",
+    okDescription: "JSON delivery window stats rows (stats).",
+  },
+  {
     path: "/endpoint-bulkhead-config",
     pattern: exact("/endpoint-bulkhead-config"),
     methods: ["GET"],

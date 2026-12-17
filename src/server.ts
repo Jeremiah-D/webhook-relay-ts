@@ -11614,6 +11614,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/tenant-retry-budget-stats" ||
     // WR-630: live per-(tenant, endpoint) concurrency rows (stats).
     pathname === "/concurrency-stats" ||
+    // WR-631: live per-(tenant, endpoint) delivery-window rows (stats).
+    pathname === "/delivery-window-stats" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15517,6 +15519,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       pathname === "/tenant-retry-budget-stats";
     // WR-630: live per-(tenant, endpoint) concurrency rows.
     const isConcurrencyStats = pathname === "/concurrency-stats";
+    // WR-631: live per-(tenant, endpoint) delivery-window rows.
+    const isDeliveryWindowStats = pathname === "/delivery-window-stats";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -16887,8 +16891,10 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // phrase from the reviseDeliveryWindow "must restart" Error
       // (WR-541 precedent — revise has no live enable path). The
       // response is the table verbatim — UTC and timezone rows alike,
-      // each with its live `open` flag; no per-endpoint delivery rows
-      // are reported here. Read-only, no audit event. A revision
+      // each with its live `open` flag; the per-(tenant, endpoint)
+      // delayed park counts and holiday fields are on
+      // `GET /delivery-window-stats` (WR-631). Read-only, no audit
+      // event. A revision
       // (WR-317) or a removal moves this read-back immediately.
       const windows = server.getDeliveryWindows?.();
       if (windows === undefined) {
@@ -18309,6 +18315,35 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // programmatic reviseEndpointConcurrency /
       // removeEndpointConcurrency.
       respondJson(res, 200, { stats: queue.getConcurrencyStats() });
+      return;
+    }
+    if (isDeliveryWindowStats) {
+      // WR-631: live per-(tenant, endpoint) delivery-window table --
+      // the rows `queue.getDeliveryWindowStats()` returns
+      // (`endpoint`, `tenant` omitted for the tenant-less default
+      // tenant, `window`, `timezone` when set, `holidayRegion` /
+      // `holidayStrategy` when a holiday calendar is set,
+      // `delayed` park count, `open` -- one activity-gated row per
+      // (tenant, endpoint) that actually had a delivery parked
+      // outside its quiet-hours window), wrapped as `{ stats }` so
+      // the operator can see out of process why a delivery has not
+      // gone out yet -- window still closed, holiday closure, or
+      // something else -- in one read; the WR-563 config table
+      // reports only the configured spec + open flag and never the
+      // delayed count or holiday fields, and Prometheus has no
+      // delivery-window series. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken --
+      // fail closed). No query parameters. The getter cannot
+      // distinguish unconfigured from configured-but-never-parked
+      // (both are the empty table), so there is no unconfigured
+      // 404 state -- either state reads as `{ stats: [] }` (the
+      // WR-620/WR-625 empty-table shape, unlike WR-563's config
+      // table, which does 404 while unconfigured). Counters and
+      // window specs only -- no payloads, and no parked-delivery
+      // detail rows. Read-only, no audit event; revisions still go
+      // through the programmatic reviseDeliveryWindow /
+      // reviseTzDeliveryWindow / removeDeliveryWindow.
+      respondJson(res, 200, { stats: queue.getDeliveryWindowStats() });
       return;
     }
     if (isEndpointBulkheadConfig) {

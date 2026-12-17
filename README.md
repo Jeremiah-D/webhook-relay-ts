@@ -555,7 +555,12 @@ reliability primitives that matter for any signed-payload pipeline.
   delivery windows are unconfigured. The single-endpoint read-back
   `GET /endpoint-delivery-window-config?endpoint=<url>` (WR-585)
   answers the same snapshot for one endpoint verbatim and 404s when
-  the endpoint carries no window. Effect timing: the delivery
+  the endpoint carries no window. The per-(tenant, endpoint)
+  `getDeliveryWindowStats()` rows — `delayed` park counts, `open`,
+  and the holiday fields — are likewise operator-readable via
+  `GET /delivery-window-stats` (WR-631), wrapped as `{ stats }`;
+  unconfigured and configured-but-never-parked both read as
+  `{ stats: [] }` (no 404, unlike the WR-563 config table). Effect timing: the delivery
   gate re-reads the live window on every trigger and already-armed
   timers are never re-armed — widening never flushes a parked delivery
   early (it goes out when its old timer fires and the gate finds the
