@@ -7455,6 +7455,11 @@ const queue = new RetryQueue({
   `maxBuffered`/`maxTraces` below 1 throws `RangeError` at construction.
 - **Observability** — `queue.getOtelTracingStats()` returns
   `{ enabled, liveTraces, buffered, dropped, exportedSpans, lastError? }`.
+  Operator read-back (WR-634): `GET /otel-tracing-stats` returns that
+  snapshot verbatim — `enabled: false` with zero counters when tracing
+  was never configured (no 404 state, unlike `GET /otlp-stats`);
+  read-only, no audit event, and the collector endpoint and export auth
+  headers are never exposed.
 
 ## Audit event webhook sink (opt-in)
 

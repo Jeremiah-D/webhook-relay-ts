@@ -957,6 +957,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON retry budget stats (retriesPerMinute, depleted, endpoints?).",
   },
   {
+    path: "/otel-tracing-stats",
+    pattern: exact("/otel-tracing-stats"),
+    methods: ["GET"],
+    summary: "Live OTel tracing stats",
+    description:
+      "WR-634: the live OpenTelemetry span-export snapshot (the snapshot queue.getOtelTracingStats() returns -- enabled, liveTraces, buffered, dropped, exportedSpans, and lastError only while the last export failed), returned verbatim (not wrapped in { stats }); no query parameters; there is no unconfigured 404 state -- with otelTracing never configured the snapshot reads enabled: false with every counter zero (the WR-627/632 always-return shape, unlike the WR-603 GET /otlp-stats log-export read, which 404s while unconfigured), so whether tracing is on, how many traces are live, whether finished traces are piling up in the export buffer, how many were dropped by buffer overflow, how many spans the collector has acknowledged, and whether exports are currently failing are confirmable out of process in one read (Prometheus has no tracing series, and the collector endpoint and export auth headers are never exposed); counters and the last error message only -- no span detail; read-only, no audit event; tracing configuration still goes through the startup otelTracing option.",
+    okDescription:
+      "JSON OTel tracing stats (enabled, liveTraces, buffered, dropped, exportedSpans, lastError?).",
+  },
+  {
     path: "/endpoint-bulkhead-config",
     pattern: exact("/endpoint-bulkhead-config"),
     methods: ["GET"],

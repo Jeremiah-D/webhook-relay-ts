@@ -11620,6 +11620,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/durable-queue-stats" ||
     // WR-633: live global retry-budget snapshot (retriesPerMinute + depleted + endpoints?).
     pathname === "/retry-budget-stats" ||
+    // WR-634: live OTel tracing snapshot (enabled + liveTraces/buffered/dropped/exportedSpans).
+    pathname === "/otel-tracing-stats" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15529,6 +15531,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDurableQueueStats = pathname === "/durable-queue-stats";
     // WR-633: live global retry-budget snapshot.
     const isRetryBudgetStats = pathname === "/retry-budget-stats";
+    // WR-634: live OTel tracing snapshot.
+    const isOtelTracingStats = pathname === "/otel-tracing-stats";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -18430,6 +18434,31 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, snapshot);
+      return;
+    }
+    if (isOtelTracingStats) {
+      // WR-634: live OpenTelemetry span-export snapshot -- the same
+      // snapshot `queue.getOtelTracingStats()` returns (`enabled`,
+      // `liveTraces`, `buffered`, `dropped`, `exportedSpans`, and
+      // `lastError` only while the last export failed), returned
+      // verbatim (not wrapped in `{ stats }`) so the operator can
+      // confirm out of process that the tracing eye is still open:
+      // traces piling up in the export buffer, drop-oldest overflow
+      // (`dropped`), or a collector that keeps failing (`lastError`)
+      // are otherwise invisible outside the process, and Prometheus
+      // carries no tracing series. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken -- fail
+      // closed). No query parameters. The getter never returns
+      // `undefined`: with `otelTracing` never configured it reads
+      // `enabled: false` with every counter zero, so there is no
+      // unconfigured 404 state here (the WR-627/632 always-return
+      // shape, unlike the WR-603 `GET /otlp-stats` log-export read,
+      // which 404s while unconfigured). Counters and the last error
+      // message only -- the collector endpoint and export auth
+      // headers never leave the process, and no span detail is
+      // reported. Read-only, no audit event; tracing configuration
+      // still goes through the startup `otelTracing` option.
+      respondJson(res, 200, queue.getOtelTracingStats());
       return;
     }
     if (isEndpointBulkheadConfig) {
