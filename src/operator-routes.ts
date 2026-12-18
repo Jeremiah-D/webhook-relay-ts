@@ -1021,6 +1021,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON learned source baseline rows plus writeErrors (baselines, writeErrors).",
   },
   {
+    path: "/chaos-stats",
+    pattern: exact("/chaos-stats"),
+    methods: ["GET"],
+    summary: "Chaos drill injection counts",
+    description:
+      "WR-641: the live chaos drill injection tally (the Record<endpoint, Record<kind, count>> chaosMetrics.getStats() returns -- one row per endpoint that has actually had a fault injected, keyed by endpoint, each row carrying only the kinds injected so far (latency, reset, status) with their cumulative counts), wrapped as { stats }; no query parameters; 404 { error: \"chaos is not configured\" } when no chaos drill is configured (the metrics object itself is undefined then -- the WR-608 getter-returns-undefined shape -- and a custom or shadow sender never carries chaos, so it 404s too), while a configured drill that has injected nothing yet reads as { stats: {} }, so how many faults of each kind a drill has actually injected into each endpoint is confirmable out of process mid-drill (the WR-581 GET /chaos-rules-config route reads back only the live rule table, and the Prometheus relay_chaos_injected_total series is activity-gated -- a configured-but-never-injected drill exposes no series at all, and after a reviseChaosRules clear the rule table is empty while the tally of what was done remains only in metrics); counts only -- the rule table stays on WR-581 and no chaos_injected audit history is carried; read-only, no audit event; the tally cannot be reset over HTTP and revisions still go through the programmatic reviseChaosRules (enabling a drill still requires a restart).",
+    okDescription: "JSON chaos injection tally by endpoint and kind (stats).",
+  },
+  {
     path: "/endpoint-bulkhead-config",
     pattern: exact("/endpoint-bulkhead-config"),
     methods: ["GET"],

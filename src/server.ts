@@ -11634,6 +11634,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/bulkhead-rejections" ||
     // WR-640: learned inbound source baselines (baselines + writeErrors).
     pathname === "/source-baselines" ||
+    // WR-641: chaos drill injection counts (stats).
+    pathname === "/chaos-stats" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15557,6 +15559,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isBulkheadRejections = pathname === "/bulkhead-rejections";
     // WR-640: learned inbound source baselines.
     const isSourceBaselines = pathname === "/source-baselines";
+    // WR-641: chaos drill injection counts.
+    const isChaosStats = pathname === "/chaos-stats";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -17276,7 +17280,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // precedent). The response is the rule table verbatim — one
       // rule per endpoint, keyed by endpoint, each with exactly the
       // fault fields configured — and carries no per-endpoint
-      // injection counts (those stay on `relay_chaos_injected_total`).
+      // injection counts (those are on `GET /chaos-stats`, WR-641,
+      // and the `relay_chaos_injected_total` counter).
       // The getter already returns a defensive copy, so mutating the
       // response never moves the live rules. Read-only, no audit
       // event. A revision (WR-431) moves this read-back immediately —
@@ -18675,6 +18680,46 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         baselines: sourceBaseline.learned(),
         writeErrors: sourceBaseline.writeErrors,
       });
+      return;
+    }
+    if (isChaosStats) {
+      // WR-641: chaos drill injection tally -- the
+      // `Record<endpoint, Record<kind, count>>`
+      // `chaosMetrics.getStats()` returns (one row per endpoint
+      // that has actually had a fault injected, each row carrying
+      // only the kinds injected so far -- latency / reset /
+      // status -- with cumulative counts), wrapped as `{ stats }`
+      // so the operator can confirm out of process, mid-drill,
+      // how many faults of each kind the drill has actually
+      // injected into each endpoint. The WR-581
+      // `GET /chaos-rules-config` route reads back only the live
+      // rule table, and the Prometheus
+      // `relay_chaos_injected_total` series is activity-gated --
+      // a configured-but-never-injected drill exposes no series
+      // at all, and after a `reviseChaosRules` clear the rule
+      // table is empty while the tally of what was done remains
+      // only in metrics. Same operator-token guard as the other
+      // operator endpoints (404 when no operatorToken -- fail
+      // closed). No query parameters. Unlike the WR-581 config
+      // route (always mounted, idle `{}`), here the metrics
+      // object itself is `undefined` exactly when no chaos drill
+      // is configured -- the WR-608 getter-returns-undefined
+      // shape -- so that 404s with the bare phrase from the
+      // `reviseChaosRules` "must restart" Error; a custom or
+      // shadow sender never carries chaos (`defaultSender` is
+      // undefined or its `chaosMetrics` is), so it 404s too,
+      // while a configured drill that has injected nothing yet
+      // reads as `{ stats: {} }`. Counts only -- the rule table
+      // stays on WR-581, no `chaos_injected` audit history is
+      // carried, and the tally cannot be reset over HTTP.
+      // Read-only, no audit event.
+      if (defaultSender?.chaosMetrics === undefined) {
+        respondJson(res, 404, {
+          error: "chaos is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, { stats: defaultSender.chaosMetrics.getStats() });
       return;
     }
     if (isEndpointBulkheadConfig) {

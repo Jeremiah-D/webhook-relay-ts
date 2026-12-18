@@ -3819,6 +3819,13 @@ createRelayServer({
   restart. `getChaosRules()` returns a defensive copy of the live rules.
   The full rule table reads back on `GET /chaos-rules-config` (WR-581) —
   one rule per endpoint, keyed by endpoint, `{}` when no drill is live.
+  The injection tally reads back on `GET /chaos-stats` (WR-641) —
+  `{ stats }` keyed by endpoint, each row carrying only the kinds
+  injected so far (`latency` / `reset` / `status`) with cumulative
+  counts, `{ stats: {} }` when a configured drill has injected
+  nothing yet, and 404 when no chaos drill is configured; the tally
+  survives a rule clear, so what a finished drill actually did stays
+  confirmable after the rule table is empty.
 
 ## Dynamic endpoint registry (opt-in)
 
