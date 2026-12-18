@@ -104,6 +104,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/otel-tracing-stats", ["GET"]],
   ["/queue-depth-stats", ["GET"]],
   ["/paused-endpoints", ["GET"]],
+  ["/dry-run-endpoints", ["GET"]],
   ["/endpoint-bulkhead-config", ["GET"]],
   ["/endpoint-circuit-breaker-config", ["GET"]],
   ["/circuit-breakers-config", ["GET"]],

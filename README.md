@@ -3548,8 +3548,15 @@ curl -X POST http://127.0.0.1:PORT/endpoints/dry-run \
   as `{ stats }`, `tenant` included when set, and an empty array (no
   404) while no drill has run yet, so a rehearsal's outcome
   distribution is confirmable without in-process access (read-only,
-  no audit event; the drill payload is not exposed and the drill
-  configuration is not read back).
+  no audit event; the drill payload is not exposed). The installed
+  configurations themselves are operator-readable via
+  `GET /dry-run-endpoints` (WR-637) — `{ endpoints: [...] }` rows of
+  `{ endpoint, enabled, canned: { status, body, delayMs } }` in
+  install order, `{ endpoints: [] }` (no 404) while no drill is
+  installed — so a rehearsal config forgotten after the drill is
+  visible in one read instead of silently swallowing real
+  deliveries while the outcome counters look normal (read-only, no
+  audit event; configuration only, no drill payloads).
 
 WR-403: the drill observer is revisable live via
 `server.reviseDryRunDeliveryCallback(cb)` (and

@@ -11626,6 +11626,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/queue-depth-stats" ||
     // WR-636: live manual-pause table (endpoints).
     pathname === "/paused-endpoints" ||
+    // WR-637: installed dry-run drill configurations (endpoints).
+    pathname === "/dry-run-endpoints" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15541,6 +15543,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isQueueDepthStats = pathname === "/queue-depth-stats";
     // WR-636: live manual-pause table.
     const isPausedEndpoints = pathname === "/paused-endpoints";
+    // WR-637: installed dry-run drill configurations.
+    const isDryRunEndpoints = pathname === "/dry-run-endpoints";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -18517,6 +18521,38 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // event; pausing/resuming still go through
       // `POST /endpoints/pause` and `POST /endpoints/resume`.
       respondJson(res, 200, { endpoints: queue.getPausedEndpoints() });
+      return;
+    }
+    if (isDryRunEndpoints) {
+      // WR-637: installed dry-run drill configuration table -- one
+      // `{ endpoint, enabled, canned }` row per endpoint with a
+      // drill config installed (`queue.dryRunEndpoints()` in
+      // install order, each row's normalized config from
+      // `queue.getEndpointDryRun(endpoint)`), wrapped as
+      // `{ endpoints }` so the operator can confirm out of process
+      // which endpoints still carry a rehearsal config and with
+      // what canned status/body/delay, in one read. The outcome
+      // side (`GET /dry-run-stats`, WR-611, and the
+      // `relay_dry_run_deliveries_total` counter) never shows the
+      // installed configuration, so a drill forgotten after a
+      // rehearsal would keep swallowing real deliveries while the
+      // counters look normal. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken --
+      // fail closed). No query parameters. There is no
+      // unconfigured 404 state -- no drill installed reads as
+      // `{ endpoints: [] }`. Configuration only -- no drill
+      // delivery payloads. Read-only, no audit event; installing
+      // and removing drills still go through
+      // `POST /endpoints/dry-run`.
+      const endpoints = queue.dryRunEndpoints().map((endpoint) => {
+        const config = queue.getEndpointDryRun(endpoint)!;
+        return {
+          endpoint,
+          enabled: config.enabled,
+          canned: { ...config.canned },
+        };
+      });
+      respondJson(res, 200, { endpoints });
       return;
     }
     if (isEndpointBulkheadConfig) {

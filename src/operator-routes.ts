@@ -985,6 +985,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON paused endpoint URLs (endpoints).",
   },
   {
+    path: "/dry-run-endpoints",
+    pattern: exact("/dry-run-endpoints"),
+    methods: ["GET"],
+    summary: "Installed dry-run drill configurations",
+    description:
+      "WR-637: the live per-endpoint dry-run drill configuration table (one row per endpoint with a drill config installed -- endpoint, enabled, and the normalized canned { status, body, delayMs } -- in install order, from queue.dryRunEndpoints() + queue.getEndpointDryRun(endpoint)), wrapped as { endpoints }; no query parameters; the getters never return undefined for the table as a whole, so there is no unconfigured 404 state -- no drill installed reads as { endpoints: [] }, so which endpoints still carry a rehearsal config, and with what canned status/body/delay, is confirmable out of process in one read (GET /dry-run-stats, WR-611, carries only the delivered/retried/exhausted/failed outcome counters and Prometheus only the relay_dry_run_deliveries_total outcome counter, neither of which shows the installed configuration), so a drill forgotten after a rehearsal cannot keep swallowing real deliveries unnoticed while the outcome counters look normal; configuration only -- no drill delivery payloads; read-only, no audit event; installing and removing drills still go through POST /endpoints/dry-run.",
+    okDescription: "JSON dry-run drill configuration rows (endpoints).",
+  },
+  {
     path: "/endpoint-bulkhead-config",
     pattern: exact("/endpoint-bulkhead-config"),
     methods: ["GET"],
