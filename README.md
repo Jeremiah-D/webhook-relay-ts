@@ -3129,6 +3129,13 @@ queue.resumeEndpoint("https://downstream/hook");  // parked items resume automat
 queue.getPausedEndpoints();                        // currently paused, in pause order
 ```
 
+Operators can read the same table back over HTTP with
+`GET /paused-endpoints` (operator token required), which answers
+`{ endpoints: [...] }` in pause order — `{ endpoints: [] }` when
+nothing is paused, with no unconfigured state — so a hold left on
+after a maintenance window is visible in one read instead of by
+replaying `endpoint_paused`/`endpoint_resumed` audit events.
+
 ```sh
 curl -X POST http://127.0.0.1:PORT/endpoints/pause \
   -H "Authorization: Bearer $OPERATOR_TOKEN" \

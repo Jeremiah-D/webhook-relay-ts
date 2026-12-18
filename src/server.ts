@@ -11624,6 +11624,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/otel-tracing-stats" ||
     // WR-635: live per-endpoint queue-depth rows (stats).
     pathname === "/queue-depth-stats" ||
+    // WR-636: live manual-pause table (endpoints).
+    pathname === "/paused-endpoints" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15537,6 +15539,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isOtelTracingStats = pathname === "/otel-tracing-stats";
     // WR-635: live per-endpoint queue-depth rows.
     const isQueueDepthStats = pathname === "/queue-depth-stats";
+    // WR-636: live manual-pause table.
+    const isPausedEndpoints = pathname === "/paused-endpoints";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -18490,6 +18494,29 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // event; alert thresholds still go through the startup
       // `queueDepthAlert` option and its programmatic revisions.
       respondJson(res, 200, { stats: queue.getQueueDepthStats() });
+      return;
+    }
+    if (isPausedEndpoints) {
+      // WR-636: live manual-pause table -- the endpoint URLs
+      // `queue.getPausedEndpoints()` returns, in pause order,
+      // wrapped as `{ endpoints }` so the operator can confirm
+      // out of process which downstreams are currently held
+      // parked in one read, instead of replaying
+      // `endpoint_paused`/`endpoint_resumed` audit events; the
+      // stale-pause stats table only carries a `paused` flag per
+      // row and reads `[]` while stale-pause is unconfigured, and
+      // Prometheus carries only auto-pause counters, never the
+      // manual pause set -- a forgotten resume would otherwise
+      // park deliveries indefinitely unnoticed. Same
+      // operator-token guard as the other operator endpoints
+      // (404 when no operatorToken -- fail closed). No query
+      // parameters. The getter never returns `undefined`, so
+      // there is no unconfigured 404 state -- nothing paused
+      // reads as `{ endpoints: [] }`. Endpoint URLs only -- no
+      // parked delivery detail or payloads. Read-only, no audit
+      // event; pausing/resuming still go through
+      // `POST /endpoints/pause` and `POST /endpoints/resume`.
+      respondJson(res, 200, { endpoints: queue.getPausedEndpoints() });
       return;
     }
     if (isEndpointBulkheadConfig) {

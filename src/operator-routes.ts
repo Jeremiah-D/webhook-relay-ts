@@ -976,6 +976,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON queue depth stats rows (stats).",
   },
   {
+    path: "/paused-endpoints",
+    pattern: exact("/paused-endpoints"),
+    methods: ["GET"],
+    summary: "Currently paused endpoints",
+    description:
+      "WR-636: the live manual-pause table (the endpoint URLs queue.getPausedEndpoints() returns, in pause order), wrapped as { endpoints }; no query parameters; the getter never returns undefined, so there is no unconfigured 404 state -- nothing paused reads as { endpoints: [] }, so which downstreams an operator currently holds parked is confirmable out of process in one read instead of replaying endpoint_paused/endpoint_resumed audit events (the stale-pause stats table only carries a paused flag per row and reads [] while stale-pause is unconfigured, and Prometheus carries only auto-pause counters, never the manual pause set), so a forgotten resume cannot silently park deliveries indefinitely unnoticed; endpoint URLs only -- no parked delivery detail or payloads; read-only, no audit event; pausing and resuming still go through POST /endpoints/pause and POST /endpoints/resume.",
+    okDescription: "JSON paused endpoint URLs (endpoints).",
+  },
+  {
     path: "/endpoint-bulkhead-config",
     pattern: exact("/endpoint-bulkhead-config"),
     methods: ["GET"],
