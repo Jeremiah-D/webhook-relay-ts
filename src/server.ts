@@ -11630,6 +11630,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/dry-run-endpoints" ||
     // WR-638: per-tenant inbound HMAC key rotation state (stats).
     pathname === "/tenant-key-stats" ||
+    // WR-639: audited bulkhead rejection trail (rejections).
+    pathname === "/bulkhead-rejections" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15549,6 +15551,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDryRunEndpoints = pathname === "/dry-run-endpoints";
     // WR-638: per-tenant inbound HMAC key rotation state.
     const isTenantKeyStats = pathname === "/tenant-key-stats";
+    // WR-639: audited bulkhead rejection trail.
+    const isBulkheadRejections = pathname === "/bulkhead-rejections";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -18226,8 +18230,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // from the reviseEndpointBulkhead "must restart" Error —
       // enabling it still needs a restart), while configured but
       // nothing acquired yet reads as `{ stats: [] }`. Occupancy
-      // rows only — no payloads and no rejection trail
-      // (`getBulkheadRejections()` stays in-process). Read-only,
+      // rows only — no payloads and no rejection trail (that is
+      // on `GET /bulkhead-rejections`, WR-639). Read-only,
       // no audit event.
       if (!queue.bulkheadConfigured()) {
         respondJson(res, 404, {
@@ -18593,6 +18597,40 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         rotationComplete: store.rotationComplete(tenant),
       }));
       respondJson(res, 200, { stats });
+      return;
+    }
+    if (isBulkheadRejections) {
+      // WR-639: audited bulkhead rejection trail -- the rows
+      // `queue.getBulkheadRejections()` returns (`endpoint`,
+      // `reason` queue_full|queue_timeout, `queuedMs`, `atMs`,
+      // plus `tenant` only when set; combined across tenants and
+      // endpoints, oldest first, each endpoint's trail capped at
+      // the 1000 most recent by the module), wrapped as
+      // `{ rejections }` so the operator can tell out of process
+      // whether a rising `rejectionsTotal` is queue-full
+      // saturation or queue-timeout starvation, how long each
+      // rejected acquisition queued, when, and for which tenant.
+      // The WR-626 `GET /bulkhead-stats` route carries only the
+      // occupancy rows and the cumulative count, and the
+      // Prometheus `relay_bulkhead_rejected_total` series is
+      // activity-gated and carries only the rejection count.
+      // Same operator-token guard as the other operator
+      // endpoints (404 when no operatorToken -- fail closed). No
+      // query parameters. The getter alone cannot tell
+      // unconfigured from configured-but-nothing-rejected (both
+      // read empty), so `queue.bulkheadConfigured()` splits the
+      // two (the WR-626 shape): never configured 404s with the
+      // WR-626 wording, while configured but nothing rejected
+      // yet reads as `{ rejections: [] }`. Trail rows only -- no
+      // payloads, and the trail cannot be cleared or filtered
+      // over HTTP. Read-only, no audit event.
+      if (!queue.bulkheadConfigured()) {
+        respondJson(res, 404, {
+          error: "bulkhead is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, { rejections: queue.getBulkheadRejections() });
       return;
     }
     if (isEndpointBulkheadConfig) {

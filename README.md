@@ -4469,8 +4469,15 @@ const queue = new RetryQueue({
   `{ stats: [] }` when configured but nothing has acquired yet), so
   whether a slow downstream is saturating its isolation slots, queueing
   behind them, or being rejected outright is distinguishable without
-  in-process access; `getBulkheadRejections()` returns the audited
-  trail (oldest first, capped at the 1000 most recent per endpoint);
+  in-process access; the audited rejection trail itself is
+  operator-readable via `GET /bulkhead-rejections` (WR-639) —
+  `{ rejections }` rows of `{ endpoint, reason, queuedMs, atMs }`
+  (plus `tenant` only when set, `reason` `queue_full` or
+  `queue_timeout`, oldest first, capped at the 1000 most recent per
+  endpoint; 404 `bulkhead is not configured` when never configured,
+  `{ rejections: [] }` when configured but nothing has been rejected
+  yet), so queue-full saturation is distinguishable from
+  queue-timeout starvation without in-process access;
   `relay_bulkhead_rejected_total{endpoint,reason}` counts rejections
   in Prometheus exposition (activity-gated — absent until the first
   rejection). The standalone module (`src/bulkhead.ts`,
