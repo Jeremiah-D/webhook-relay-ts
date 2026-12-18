@@ -1012,6 +1012,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON bulkhead rejection trail rows (rejections).",
   },
   {
+    path: "/source-baselines",
+    pattern: exact("/source-baselines"),
+    methods: ["GET"],
+    summary: "Learned inbound source baselines",
+    description:
+      "WR-640: the learned inbound source baseline table (the rows sourceBaseline.learned() returns -- endpoint (the matched pattern), sourceIp, fingerprint (\"plain\" for the plain-HTTP listener, or protocol:cipher for a TLS-like socket), at (ISO-8601 first sighting) -- in learning order, from the same SourceBaselineDetector intake observe() feeds), wrapped as { baselines, writeErrors } where writeErrors counts failed JSONL persistence appends; no query parameters; 404 { error: \"source baseline is not configured\" } when no sourceBaseline detector is configured, and { baselines: [], writeErrors: 0 } when configured but nothing has been learned yet (including sourceBaseline: { endpoints: [] }, which still constructs a detector), so which sender (source IP, fingerprint) triples each guarded endpoint has absorbed -- and whether baseline persistence is silently degrading to memory-only -- is confirmable out of process in one read instead of inferring it from source_anomaly audit events, which disclose only the deviating triple and never the rest of the baseline (Prometheus carries no source baseline series at all); source IPs appear only on this operator plane, behind the same operator guard; read-only, no audit event; the configured pattern list and persistence dir are not read back, no anomaly history is carried, and baselines cannot be forgotten, reset, or deleted over HTTP.",
+    okDescription: "JSON learned source baseline rows plus writeErrors (baselines, writeErrors).",
+  },
+  {
     path: "/endpoint-bulkhead-config",
     pattern: exact("/endpoint-bulkhead-config"),
     methods: ["GET"],

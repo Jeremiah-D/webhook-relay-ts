@@ -11632,6 +11632,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/tenant-key-stats" ||
     // WR-639: audited bulkhead rejection trail (rejections).
     pathname === "/bulkhead-rejections" ||
+    // WR-640: learned inbound source baselines (baselines + writeErrors).
+    pathname === "/source-baselines" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15553,6 +15555,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isTenantKeyStats = pathname === "/tenant-key-stats";
     // WR-639: audited bulkhead rejection trail.
     const isBulkheadRejections = pathname === "/bulkhead-rejections";
+    // WR-640: learned inbound source baselines.
+    const isSourceBaselines = pathname === "/source-baselines";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -18631,6 +18635,46 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { rejections: queue.getBulkheadRejections() });
+      return;
+    }
+    if (isSourceBaselines) {
+      // WR-640: learned inbound source baseline table -- the rows
+      // `sourceBaseline.learned()` returns (`endpoint` the matched
+      // pattern, `sourceIp`, `fingerprint` -- "plain" for the
+      // plain-HTTP listener, protocol:cipher for a TLS-like socket
+      // -- and `at`, the ISO-8601 first sighting; in learning
+      // order), wrapped as `{ baselines, writeErrors }` where
+      // `writeErrors` counts failed JSONL persistence appends, so
+      // the operator can confirm out of process which sender
+      // triples each guarded endpoint has absorbed and whether
+      // persistence is silently degrading to memory-only. The
+      // `source_anomaly` audit events disclose only the deviating
+      // triple, never the rest of the baseline, and Prometheus
+      // carries no source baseline series. Reads the same
+      // `sourceBaseline` closure intake `observe()` feeds. Same
+      // operator-token guard as the other operator endpoints (404
+      // when no operatorToken -- fail closed); source IPs appear
+      // only on this operator plane, behind that guard. No query
+      // parameters. No detector configured reads as 404
+      // `source baseline is not configured`; a configured detector
+      // that has learned nothing yet -- including
+      // `sourceBaseline: { endpoints: [] }`, which still
+      // constructs one -- reads as
+      // `{ baselines: [], writeErrors: 0 }`. The configured
+      // pattern list and persistence dir are not read back, no
+      // anomaly history is carried, and baselines cannot be
+      // forgotten, reset, or deleted over HTTP. Read-only, no
+      // audit event.
+      if (sourceBaseline === undefined) {
+        respondJson(res, 404, {
+          error: "source baseline is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, {
+        baselines: sourceBaseline.learned(),
+        writeErrors: sourceBaseline.writeErrors,
+      });
       return;
     }
     if (isEndpointBulkheadConfig) {

@@ -1097,7 +1097,18 @@ reliability primitives that matter for any signed-payload pipeline.
   full disk degrades to memory-only, never fails intake). Wired into the
   server via `sourceBaseline: { endpoints, dir? }` (off by default);
   invalid config throws `RangeError` at startup; injectable clock for
-  deterministic tests.
+  deterministic tests. The learned baseline itself is operator-readable
+  via `GET /source-baselines` (WR-640) — `{ baselines, writeErrors }`
+  rows of `{ endpoint, sourceIp, fingerprint, at }` in learning order
+  (`writeErrors` counts failed JSONL persistence appends; 404
+  `source baseline is not configured` when never configured,
+  `{ baselines: [], writeErrors: 0 }` when configured but nothing has
+  been learned yet, including `endpoints: []`), so which sender triples
+  each guarded endpoint has absorbed is confirmable without in-process
+  access; source IPs appear only on the operator plane, behind the same
+  operator guard, the configured pattern list and persistence dir are
+  not read back, and baselines cannot be forgotten, reset, or deleted
+  over HTTP.
 - `src/api-key.ts` — inbound per-endpoint API key authentication
   (`InboundApiKeyAuth`, WR-65): a bearer-key admission gate for senders
   that cannot do HMAC. Rules match the inbound request path (exact

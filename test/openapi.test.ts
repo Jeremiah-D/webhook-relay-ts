@@ -107,6 +107,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/dry-run-endpoints", ["GET"]],
   ["/tenant-key-stats", ["GET"]],
   ["/bulkhead-rejections", ["GET"]],
+  ["/source-baselines", ["GET"]],
   ["/endpoint-bulkhead-config", ["GET"]],
   ["/endpoint-circuit-breaker-config", ["GET"]],
   ["/circuit-breakers-config", ["GET"]],
