@@ -11628,6 +11628,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/paused-endpoints" ||
     // WR-637: installed dry-run drill configurations (endpoints).
     pathname === "/dry-run-endpoints" ||
+    // WR-638: per-tenant inbound HMAC key rotation state (stats).
+    pathname === "/tenant-key-stats" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15545,6 +15547,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isPausedEndpoints = pathname === "/paused-endpoints";
     // WR-637: installed dry-run drill configurations.
     const isDryRunEndpoints = pathname === "/dry-run-endpoints";
+    // WR-638: per-tenant inbound HMAC key rotation state.
+    const isTenantKeyStats = pathname === "/tenant-key-stats";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -18553,6 +18557,42 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         };
       });
       respondJson(res, 200, { endpoints });
+      return;
+    }
+    if (isTenantKeyStats) {
+      // WR-638: per-tenant inbound HMAC key rotation table -- one
+      // `{ tenant, currentKeyId, keyIds, previousInGrace,
+      // rotationComplete }` row per tenant with a configured key
+      // (`opts.tenantKeys.tenantIds()` in insertion order, the same
+      // store inbound verification reads), wrapped as `{ stats }`
+      // so the operator can confirm out of process which key id
+      // each tenant currently signs with and whether a rotation's
+      // grace window has drained, in one read. Without it the only
+      // signals are the `tenant_key_previous_used` audit events
+      // (old-key traffic, never the configured state) and 401s
+      // after grace expiry -- Prometheus carries no tenant key
+      // series. Same operator-token guard as the other operator
+      // endpoints (404 when no operatorToken -- fail closed). No
+      // query parameters. No store configured reads as 404
+      // `tenant keys are not configured`; a configured store with
+      // no tenant key reads as `{ stats: [] }`. Key ids and
+      // rotation flags only -- secret material never leaves the
+      // store. Read-only, no audit event; setting, rotating, and
+      // removing tenant keys still go through the in-process
+      // TenantKeyStore API.
+      if (opts.tenantKeys === undefined) {
+        respondJson(res, 404, { error: "tenant keys are not configured" });
+        return;
+      }
+      const store = opts.tenantKeys;
+      const stats = store.tenantIds().map((tenant) => ({
+        tenant,
+        currentKeyId: store.getCurrentKeyId(tenant),
+        keyIds: store.getKeyIds(tenant),
+        previousInGrace: store.previousInGrace(tenant),
+        rotationComplete: store.rotationComplete(tenant),
+      }));
+      respondJson(res, 200, { stats });
       return;
     }
     if (isEndpointBulkheadConfig) {

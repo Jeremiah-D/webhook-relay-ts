@@ -994,6 +994,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON dry-run drill configuration rows (endpoints).",
   },
   {
+    path: "/tenant-key-stats",
+    pattern: exact("/tenant-key-stats"),
+    methods: ["GET"],
+    summary: "Per-tenant inbound HMAC key rotation state",
+    description:
+      "WR-638: the live per-tenant inbound HMAC key table (one row per tenant with a configured key -- tenant, currentKeyId, keyIds (retired previous first, then current), previousInGrace, rotationComplete -- in tenant insertion order, from the same TenantKeyStore inbound verification reads), wrapped as { stats }; no query parameters; 404 { error: tenant keys are not configured } when no tenantKeys store is configured, and { stats: [] } when a store is configured but holds no tenant key, so which key id each tenant currently signs with and whether a rotation's grace window has drained are confirmable out of process in one read instead of replaying tenant_key_previous_used audit events and guessing whether old-key traffic has stopped (Prometheus carries no tenant key series at all), so a grace expiry cannot silently start rejecting a tenant's old-key webhooks with 401s unnoticed; key ids and rotation flags only -- secret material never leaves the store and never appears in the response; read-only, no audit event; setting, rotating, and removing tenant keys still go through the in-process TenantKeyStore API.",
+    okDescription: "JSON per-tenant key rotation rows (stats).",
+  },
+  {
     path: "/endpoint-bulkhead-config",
     pattern: exact("/endpoint-bulkhead-config"),
     methods: ["GET"],

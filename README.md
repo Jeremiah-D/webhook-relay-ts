@@ -2511,6 +2511,19 @@ the negotiated/global verifier. Orthogonal to WR-65 endpoint API keys
 both can be required at once) and to WR-48 tenant isolation (same
 namespace, different axis).
 
+The configured state itself is operator-readable via
+`GET /tenant-key-stats` (WR-638) — `{ stats: [...] }` rows of
+`{ tenant, currentKeyId, keyIds, previousInGrace, rotationComplete }`
+in tenant insertion order, `{ stats: [] }` while a configured store
+holds no tenant key, and 404 `tenant keys are not configured` when
+no `tenantKeys` store is configured at all — so which key id each
+tenant currently signs with, and whether a rotation's grace window
+has drained, are confirmable in one read instead of replaying
+`tenant_key_previous_used` audit events and guessing (read-only, no
+audit event; key ids and rotation flags only — secret material
+never appears in the response, and setting, rotating, and removing
+keys still go through the in-process `TenantKeyStore` API).
+
 ## Stripe-style webhook signatures
 
 Some upstreams (Stripe-style PSPs) sign with `t=<unix_ts>,v1=<hex>`
