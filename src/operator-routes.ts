@@ -1048,6 +1048,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON keep-alive pool snapshot (endpoints, totals, live cap/idle).",
   },
   {
+    path: "/secret-scan-patterns",
+    pattern: exact("/secret-scan-patterns"),
+    methods: ["GET"],
+    summary: "Inbound secret-scan pattern table",
+    description:
+      "WR-644: the live inbound secret-scan pattern table (the name list SecretScanner.patternNames() returns -- aws_access_key_id / github_token / stripe_secret_key / slack_bot_token / private_key by default, or exactly the custom secretScan.patterns names when a custom table replaced the defaults) plus the construction-time blockMode flag, wrapped as { patterns, blockMode }; no query parameters; 404 { error: \"secret scanning is not enabled\" } when scanning was disabled with secretScan.enabled: false (the scanner itself is undefined then -- the bare phrase from the reviseSecretLeakCallback must-restart Error), while the default-on scanner reads back the default five names with blockMode false, so whether the effective table is the default or a custom replacement -- and whether a hit blocks admission with 400 secret_detected or only alerts -- is confirmable out of process instead of inferring it from secret_leak_suspected audit events, which disclose only the pattern that fired and never the rest of the table (Prometheus carries no secret-scan series at all); pattern names only -- regex bodies and secret values never appear in the response; read-only, no audit event, and reading triggers no scan; the table and blockMode cannot be revised over HTTP and still come from construction-time secretScan (enabling scanning still requires a restart).",
+    okDescription: "JSON secret-scan pattern names plus blockMode (patterns, blockMode).",
+  },
+  {
     path: "/endpoint-bulkhead-config",
     pattern: exact("/endpoint-bulkhead-config"),
     methods: ["GET"],

@@ -11640,6 +11640,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/outbound-schema-stats" ||
     // WR-643: outbound keep-alive pool snapshot (stats).
     pathname === "/keepalive-pool-stats" ||
+    // WR-644: inbound secret-scan pattern table (patterns + blockMode).
+    pathname === "/secret-scan-patterns" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15569,6 +15571,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isOutboundSchemaStats = pathname === "/outbound-schema-stats";
     // WR-643: outbound keep-alive pool snapshot.
     const isKeepalivePoolStats = pathname === "/keepalive-pool-stats";
+    // WR-644: inbound secret-scan pattern table.
+    const isSecretScanPatterns = pathname === "/secret-scan-patterns";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -18810,6 +18814,41 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, defaultSender.pool.getStats());
+      return;
+    }
+    if (isSecretScanPatterns) {
+      // WR-644: inbound secret-scan pattern table -- the name list
+      // `secretScanner.patternNames()` returns from the same scanner
+      // instance intake admission and the AuditLog persisted-payload
+      // scan share, plus the construction-time `blockMode` flag,
+      // wrapped as `{ patterns, blockMode }`, so the operator can
+      // confirm out of process whether the effective table is the
+      // default five shapes or a custom `secretScan.patterns`
+      // replacement, and whether a hit blocks admission (400
+      // `secret_detected`) or only alerts -- until now inferable
+      // only from `secret_leak_suspected` audit events, which
+      // disclose just the pattern that fired and never the rest of
+      // the table (Prometheus carries no secret-scan series). Same
+      // operator-token guard as the other operator endpoints (404
+      // when no operatorToken -- fail closed). No query parameters.
+      // The scanner itself is `undefined` exactly when scanning was
+      // disabled with `secretScan.enabled: false`, so that 404s
+      // with the bare phrase from the `reviseSecretLeakCallback`
+      // must-restart Error, while the default-on scanner reads back
+      // the default five names with `blockMode: false`. Pattern
+      // names only: regex bodies and secret values never appear,
+      // reading triggers no scan, and the table / blockMode cannot
+      // be revised over HTTP. Read-only, no audit event.
+      if (secretScanner === undefined) {
+        respondJson(res, 404, {
+          error: "secret scanning is not enabled",
+        });
+        return;
+      }
+      respondJson(res, 200, {
+        patterns: secretScanner.patternNames(),
+        blockMode: secretScanBlockMode,
+      });
       return;
     }
     if (isEndpointBulkheadConfig) {

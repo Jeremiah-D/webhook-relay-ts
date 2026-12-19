@@ -951,7 +951,10 @@ reliability primitives that matter for any signed-payload pipeline.
   `server.reviseSecretLeakCallback(cb)` swaps the leak-alert recipient at
   runtime (`null` clears back to audit-only); detection, the pattern table,
   and `blockMode` still come from construction-time `secretScan`, and
-  revising throws when scanning was disabled.
+  revising throws when scanning was disabled. The live pattern table and
+  `blockMode` read back on `GET /secret-scan-patterns` (operator token;
+  pattern names only, never the regex bodies; 404 when scanning was
+  disabled).
 - `src/masking.ts` — field-level masking for audit payloads (`FieldMask`):
   opt-in per-endpoint rules like `{ path: "card_number", strategy: "last4" }`
   (`"4111111111111111"` → `"****1111"`, irreversible; `"full"` → `"****"`).
