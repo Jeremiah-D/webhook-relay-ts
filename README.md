@@ -2102,7 +2102,16 @@ reliability primitives that matter for any signed-payload pipeline.
   `relay_websocket_multiplexed_total{origin,direction}` only for
   origins that multiplexed (everyone else stays byte-identical).
   Covered by `test/ws-multiplex.test.ts` (10 tests) against a
-  raw-socket envelope-speaking server.
+  raw-socket envelope-speaking server. The same snapshot reads back on
+  `GET /websocket-pool-stats` (WR-646) — the `wsPool.getStats()` object
+  verbatim (pool-wide `created` / `reused` / `destroyed` /
+  `pingTimeouts` / deflate / multiplex counters, live `idle` / `busy` /
+  `muxInFlight`, and the per-origin `origins` rows), all-zero counters
+  with `origins: []` on a relay that has delivered nothing over
+  `ws:`/`wss:` yet (the pool is always created and has no off switch),
+  and 404 only when a custom sender owns delivery, so connection churn
+  and reuse are confirmable out of process — including the pool-level
+  counts the per-origin Prometheus block never renders.
 - `src/inbound-ws.ts` — inbound WebSocket event intake (WR-130): a
   `ws(s)://` upgrade endpoint (opt-in via `RelayServerOptions.inboundWs`,
   default path `/ingest/ws`) so producers can push events over one

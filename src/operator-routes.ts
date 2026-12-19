@@ -1066,6 +1066,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON HTTP/2 pool snapshot (sessions, established, reused, fallback).",
   },
   {
+    path: "/websocket-pool-stats",
+    pattern: exact("/websocket-pool-stats"),
+    methods: ["GET"],
+    summary: "Outbound WebSocket connection pool stats",
+    description:
+      "WR-646: the live outbound WebSocket connection pool snapshot (the object wsPool.getStats() returns -- pool-wide created / reused / destroyed / pingTimeouts / deflatedOut / deflatedIn / muxOut / muxIn / muxQueued counters, live idle / busy / muxInFlight connection counts, and per-origin rows of origin / activeConnections / messagesOut / messagesIn / created / reused / deflatedOut / deflatedIn sorted by origin, with pingRttMs / compressionRatio / muxOut / muxIn present on a row only once that origin has pinged, compressed, or multiplexed), returned verbatim with no wrapper; no query parameters; the pool is always created with the default sender and has no off switch, so a fresh relay that has delivered nothing over ws:/wss: yet reads as all-zero counters with origins: [] rather than 404, and the only 404 { error: \"websocket pool is not available\" } case is a custom sender owning delivery (no pool exists to read -- hence \"not available\", not \"not configured\"); pool-level idle / busy / destroyed / pingTimeouts / muxQueued / muxInFlight never render into Prometheus (its WebSocket block is per-origin only and empty until the first origin is observed), so connection churn, reuse, and multiplex backlog are confirmable out of process instead of only from in-process getStats() calls; counts and origin identity only -- no payload bytes and no per-connection detail beyond the origin rows appear, and reading opens no connection and triggers no probe; read-only, no audit event; connections cannot be closed over HTTP and the timeout / multiplex configuration is not read back.",
+    okDescription:
+      "JSON WebSocket pool snapshot (created, reused, destroyed, pingTimeouts, deflatedOut, deflatedIn, muxOut, muxIn, muxQueued, idle, busy, muxInFlight, origins).",
+  },
+  {
     path: "/endpoint-bulkhead-config",
     pattern: exact("/endpoint-bulkhead-config"),
     methods: ["GET"],

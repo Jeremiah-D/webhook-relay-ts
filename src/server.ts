@@ -11644,6 +11644,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/secret-scan-patterns" ||
     // WR-645: outbound HTTP/2 session pool snapshot (stats).
     pathname === "/http2-pool-stats" ||
+    // WR-646: outbound WebSocket connection pool snapshot (stats).
+    pathname === "/websocket-pool-stats" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15577,6 +15579,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isSecretScanPatterns = pathname === "/secret-scan-patterns";
     // WR-645: outbound HTTP/2 session pool snapshot.
     const isHttp2PoolStats = pathname === "/http2-pool-stats";
+    // WR-646: outbound WebSocket connection pool snapshot.
+    const isWebsocketPoolStats = pathname === "/websocket-pool-stats";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -18885,6 +18889,42 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, defaultSender.http2Pool.getStats());
+      return;
+    }
+    if (isWebsocketPoolStats) {
+      // WR-646: outbound WebSocket connection pool snapshot -- the
+      // object `wsPool.getStats()` returns (pool-wide created /
+      // reused / destroyed / pingTimeouts / deflate / multiplex
+      // counters, live idle / busy / muxInFlight counts, and the
+      // per-origin rows sorted by origin), returned verbatim with no
+      // wrapper (the WR-643/645 precedent) so the operator can
+      // confirm out of process whether ws:/wss: connections are
+      // being created and reused, how many died, and whether
+      // multiplex deliveries are queueing -- pool-level idle / busy /
+      // destroyed / pingTimeouts / muxQueued / muxInFlight never
+      // render into Prometheus (its WebSocket block is per-origin
+      // only and empty until the first origin is observed, so an
+      // untouched relay and a busy-but-never-WebSocket relay look
+      // identical there). Same operator-token guard as the other
+      // operator endpoints (404 when no operatorToken -- fail
+      // closed). No query parameters. Unlike the keep-alive and
+      // HTTP/2 pools, the WebSocket pool is always created with the
+      // default sender and has no off switch, so a fresh relay
+      // reads as all-zero counters with `origins: []`, never 404;
+      // the only 404 case is a custom sender owning delivery
+      // (`defaultSender` undefined, so no pool exists to read) --
+      // hence "not available", not "not configured". Counts and
+      // origin identity only: no payload bytes and no per-connection
+      // detail beyond the origin rows appear, reading opens no
+      // connection and triggers no probe, and connections cannot be
+      // closed over HTTP. Read-only, no audit event.
+      if (defaultSender === undefined) {
+        respondJson(res, 404, {
+          error: "websocket pool is not available",
+        });
+        return;
+      }
+      respondJson(res, 200, defaultSender.wsPool.getStats());
       return;
     }
     if (isEndpointBulkheadConfig) {
