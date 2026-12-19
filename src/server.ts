@@ -11638,6 +11638,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/chaos-stats" ||
     // WR-642: outbound payload schema validation counts (stats).
     pathname === "/outbound-schema-stats" ||
+    // WR-643: outbound keep-alive pool snapshot (stats).
+    pathname === "/keepalive-pool-stats" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15565,6 +15567,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isChaosStats = pathname === "/chaos-stats";
     // WR-642: outbound payload schema validation counts.
     const isOutboundSchemaStats = pathname === "/outbound-schema-stats";
+    // WR-643: outbound keep-alive pool snapshot.
+    const isKeepalivePoolStats = pathname === "/keepalive-pool-stats";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -18767,6 +18771,45 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       respondJson(res, 200, {
         stats: defaultSender.outboundSchemaMetrics.getStats(),
       });
+      return;
+    }
+    if (isKeepalivePoolStats) {
+      // WR-643: outbound keep-alive pool snapshot -- the object
+      // `pool.getStats()` returns (per-origin endpoints rows of
+      // created / reused / reaped / probeHits / probeMisses plus
+      // live active/free socket counts and currentMaxSockets /
+      // scaleUps / scaleDowns, pool-wide totals, and the live
+      // maxSocketsPerHost / idleTimeoutMs, with adaptive bounds
+      // and happyEyeballs counters only when those features are
+      // on), returned verbatim with no `{ stats }` wrapper (the
+      // WR-632/634 scalar-snapshot precedent) so the operator can
+      // confirm out of process the connection reuse rate, how
+      // many dead sockets the health probe has culled, live
+      // socket pressure per origin, and whether the adaptive cap
+      // has moved -- until now visible only to in-process
+      // `getStats()` callers. Same operator-token guard as the
+      // other operator endpoints (404 when no operatorToken --
+      // fail closed). No query parameters. The pool itself is
+      // `undefined` exactly when pooling was disabled with
+      // `outboundKeepAlive: false` or a custom sender owns
+      // delivery, so that 404s with the bare phrase from the
+      // `setOutboundKeepAlive` custom-sender Error, while the
+      // default-on pool that has delivered nothing yet reads as
+      // an empty endpoints table with all-zero totals and the
+      // live cap / idle timeout. A WR-485 live enable mounts the
+      // pool on the default sender, so the route flips from 404
+      // to the snapshot with no restart. Counts and live limits
+      // only: no socket detail, certificate material, or payload
+      // bytes appear, reading triggers no reap or warmup, and
+      // the cap / idle timeout cannot be revised over HTTP.
+      // Read-only, no audit event.
+      if (defaultSender?.pool === undefined) {
+        respondJson(res, 404, {
+          error: "outbound keep-alive pool is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, defaultSender.pool.getStats());
       return;
     }
     if (isEndpointBulkheadConfig) {

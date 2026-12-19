@@ -1039,6 +1039,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON outbound schema validation counter rows (stats).",
   },
   {
+    path: "/keepalive-pool-stats",
+    pattern: exact("/keepalive-pool-stats"),
+    methods: ["GET"],
+    summary: "Outbound keep-alive pool stats",
+    description:
+      "WR-643: the live outbound keep-alive connection pool snapshot (the object pool.getStats() returns -- endpoints rows of key / scheme / host / port / pinned / clientCert / created / reused / reaped / activeSockets / freeSockets / probeHits / probeMisses / currentMaxSockets / scaleUps / scaleDowns, plus pool-wide created / reused / reaped / probeHits / probeMisses totals and the live maxSocketsPerHost / idleTimeoutMs, with adaptive bounds and happyEyeballs counters only when those features are on), returned verbatim with no { stats } wrapper; no query parameters; 404 { error: \"outbound keep-alive pool is not configured\" } when pooling was disabled with outboundKeepAlive: false or a custom sender owns delivery (the pool itself is undefined then), while the default-on pool that has delivered nothing yet reads as an empty endpoints table with all-zero totals and the live cap / idle timeout, so the connection reuse rate, dead-socket probe culls, live active/free socket counts, and adaptive cap movement are confirmable out of process instead of only from in-process getStats() calls; counts and live limits only -- no socket detail, certificate material, or payload bytes appear, and reading triggers no reap or warmup; read-only, no audit event; the cap and idle timeout cannot be revised over HTTP and revisions (including live-enabling a disabled pool, WR-485) still go through the programmatic setOutboundKeepAlive.",
+    okDescription: "JSON keep-alive pool snapshot (endpoints, totals, live cap/idle).",
+  },
+  {
     path: "/endpoint-bulkhead-config",
     pattern: exact("/endpoint-bulkhead-config"),
     methods: ["GET"],

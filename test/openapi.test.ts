@@ -110,6 +110,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/source-baselines", ["GET"]],
   ["/chaos-stats", ["GET"]],
   ["/outbound-schema-stats", ["GET"]],
+  ["/keepalive-pool-stats", ["GET"]],
   ["/endpoint-bulkhead-config", ["GET"]],
   ["/endpoint-circuit-breaker-config", ["GET"]],
   ["/circuit-breakers-config", ["GET"]],

@@ -1888,6 +1888,16 @@ reliability primitives that matter for any signed-payload pipeline.
   so a death the kernel has not observed yet stays with TCP keep-alives
   and the retry layer. `getStats()` exposes per-origin created / reused /
   reaped / probeHits / probeMisses counters plus live socket counts.
+  The same snapshot reads back on `GET /keepalive-pool-stats`
+  (WR-643) — the `pool.getStats()` object verbatim (per-origin
+  `endpoints` rows, pool-wide totals, live `maxSocketsPerHost` /
+  `idleTimeoutMs`, adaptive / happy-eyeballs fields only when those
+  features are on), an empty `endpoints` table with all-zero totals
+  when the default-on pool has delivered nothing yet, and 404 when
+  pooling was disabled (`outboundKeepAlive: false`) or a custom
+  sender owns delivery, so reuse rate, probe culls, and live socket
+  pressure are confirmable out of process; a WR-485 live enable
+  flips the route from 404 to the snapshot with no restart.
   Enabled by default; `healthProbe: false` hands the agent's free list
   through untouched (`createRelayServer({ outboundKeepAlive })`,
   `createDefaultSender(pins, keepAlive, outboundSigning, proxies)`); pass
