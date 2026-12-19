@@ -11784,6 +11784,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/fail2ban-config" ||
     // WR-546: live DNS cache knobs (three tunables).
     pathname === "/dns-cache-config" ||
+    // WR-647: outbound DNS cache counters (stats).
+    pathname === "/dns-cache-stats" ||
     // WR-547: live quorum retention knobs (two tunables).
     pathname === "/quorum-retention-config" ||
     pathname === "/quorum" ||
@@ -15628,6 +15630,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isFail2BanConfig = pathname === "/fail2ban-config";
     // WR-546: live DNS cache knobs.
     const isDnsCacheConfig = pathname === "/dns-cache-config";
+    // WR-647: outbound DNS cache counters.
+    const isDnsCacheStats = pathname === "/dns-cache-stats";
     // WR-547: live quorum retention knobs.
     const isQuorumRetentionConfig = pathname === "/quorum-retention-config";
     const isQuorum = pathname === "/quorum";
@@ -19599,6 +19603,38 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, config);
+      return;
+    }
+    if (isDnsCacheStats) {
+      // WR-647: outbound DNS resolution cache counters -- the object
+      // `dnsCache.getStats()` returns (hosts / hits / misses /
+      // staleServed / refreshes / refreshFailures / hitRate),
+      // returned verbatim with no wrapper (the WR-643/645/646
+      // precedent) so the operator can confirm out of process
+      // whether the cache is actually absorbing lookups and whether
+      // background refreshes are failing -- the Prometheus
+      // `relay_dns_cache_*` block is activity-gated (empty until the
+      // first lookup, so configured-but-unused and never-configured
+      // look identical there) and carries no refreshes total and no
+      // hitRate. Same operator-token guard as the other operator
+      // endpoints (404 when no operatorToken -- fail closed). No
+      // query parameters. The handler reads
+      // `defaultSender?.dnsCache`: undefined covers dnsCache never
+      // configured (and never enabled via the WR-481
+      // `reviseDnsCache`, which reassigns the same field, so the
+      // 404 flips to a snapshot with no extra wiring) and a custom
+      // sender owning delivery -- both 404 with the WR-546 phrase.
+      // A configured cache that has resolved nothing yet reads as
+      // all-zero counters with `hitRate: 0`, never 404. Counts
+      // only: no hostname and no resolved address appears, reading
+      // triggers no lookup or refresh, and entries cannot be
+      // flushed over HTTP. Read-only, no audit event.
+      const cache = defaultSender?.dnsCache;
+      if (cache === undefined) {
+        respondJson(res, 404, { error: "dns cache is not configured" });
+        return;
+      }
+      respondJson(res, 200, cache.getStats());
       return;
     }
     if (isQuorumRetentionConfig) {

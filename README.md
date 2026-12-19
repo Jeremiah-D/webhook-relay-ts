@@ -13275,7 +13275,16 @@ WR-546: the live config is readable at any time via the operator route
 `server.getDnsCacheConfig()` returns; 404 when the DNS cache is not
 configured. Read-only, no audit event; the response carries the three
 knobs only, never the per-host cache rows (those stay on the stats
-surface).
+surface). The counters read back on `GET /dns-cache-stats` (WR-647) —
+the `dnsCache.getStats()` object verbatim (`hosts` / `hits` / `misses` /
+`staleServed` / `refreshes` / `refreshFailures` / `hitRate`), all-zero
+with `hitRate: 0` on a configured cache that has resolved nothing yet,
+and 404 when the cache is not configured (including a custom sender,
+which never carries the shared cache), so cache effectiveness is
+confirmable out of process — including the `refreshes` total and
+`hitRate` the activity-gated Prometheus block never renders. Counts
+only: no hostname or resolved address appears, and entries cannot be
+flushed over HTTP.
 
 ## DNS resolution pinning (opt-in)
 

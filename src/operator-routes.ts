@@ -1826,6 +1826,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON DNS cache config (three tunables).",
   },
   {
+    path: "/dns-cache-stats",
+    pattern: exact("/dns-cache-stats"),
+    methods: ["GET"],
+    summary: "Outbound DNS cache stats",
+    description:
+      "WR-647: the live outbound DNS resolution cache counters (the object dnsCache.getStats() returns -- hosts currently cached, hits served from a fresh entry, misses resolved on demand, staleServed served from an expired entry while a refresh ran, background refreshes started, refreshFailures that kept serving the stale entry, and hitRate, the share of lookups that avoided a synchronous resolution), returned verbatim with no wrapper; no query parameters; 404 { error: \"dns cache is not configured\" } when no cache was built (dnsCache unconfigured at startup and never enabled via reviseDnsCache, and a custom sender never carries the shared cache, so it 404s too), while a configured cache that has resolved nothing yet reads as all-zero counters with hitRate: 0, so cache effectiveness and refresh health are confirmable out of process instead of only from in-process getStats() calls (the Prometheus relay_dns_cache_* block is activity-gated -- empty until the first lookup, so configured-but-unused and never-configured look identical there -- and it carries no refreshes total and no hitRate); counts only -- no hostname and no resolved address appears, and reading triggers no lookup or refresh; read-only, no audit event; entries cannot be flushed over HTTP and the ttlMs / refreshBackoffMs / maxHosts configuration is not read back here (that stays on GET /dns-cache-config, WR-546).",
+    okDescription:
+      "JSON DNS cache snapshot (hosts, hits, misses, staleServed, refreshes, refreshFailures, hitRate).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

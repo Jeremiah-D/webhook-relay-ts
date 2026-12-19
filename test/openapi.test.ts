@@ -179,6 +179,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/sender-reputation-config", ["GET"]],
   ["/fail2ban-config", ["GET"]],
   ["/dns-cache-config", ["GET"]],
+  ["/dns-cache-stats", ["GET"]],
   ["/failover", ["GET"]],
   ["/proxy-health", ["GET"]],
   ["/phase-timeouts", ["GET"]],
