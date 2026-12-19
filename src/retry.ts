@@ -10356,7 +10356,14 @@ export class RetryQueue {
           retryAfterMs: rlVerdict.retryAfterMs,
         });
         // A little jitter keeps many delayed items from re-checking in lockstep.
-        this.schedule(id, rlVerdict.retryAfterMs + this.random() * 50);
+        // The +1ms guard: `retryAfterMs` is computed against the
+        // floored `Date.now()` the limiter refills by, while the
+        // timer truncates its float delay — without the guard the
+        // re-check can land 1ms before the refill instant, draw a
+        // spurious second denial (tokens 0.99 at 10/s), and bump the
+        // `limited` counter for a wait that was already served (the
+        // 2026-12-19 CI flake: limited 2 !== 1).
+        this.schedule(id, rlVerdict.retryAfterMs + 1 + this.random() * 50);
         return;
       }
     }
@@ -10379,7 +10386,11 @@ export class RetryQueue {
           retryAfterMs: outVerdict.retryAfterMs,
         });
         // A little jitter keeps many delayed items from re-checking in lockstep.
-        this.schedule(id, outVerdict.retryAfterMs + this.random() * 50);
+        // The +1ms guard is the WR-97 gate's: the timer truncates its
+        // float delay while the limiter refills by floored
+        // `Date.now()`, so an unguarded re-check can land 1ms before
+        // the refill instant and draw a spurious second denial.
+        this.schedule(id, outVerdict.retryAfterMs + 1 + this.random() * 50);
         return;
       }
     }
