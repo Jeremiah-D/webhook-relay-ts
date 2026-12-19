@@ -11642,6 +11642,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/keepalive-pool-stats" ||
     // WR-644: inbound secret-scan pattern table (patterns + blockMode).
     pathname === "/secret-scan-patterns" ||
+    // WR-645: outbound HTTP/2 session pool snapshot (stats).
+    pathname === "/http2-pool-stats" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15573,6 +15575,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isKeepalivePoolStats = pathname === "/keepalive-pool-stats";
     // WR-644: inbound secret-scan pattern table.
     const isSecretScanPatterns = pathname === "/secret-scan-patterns";
+    // WR-645: outbound HTTP/2 session pool snapshot.
+    const isHttp2PoolStats = pathname === "/http2-pool-stats";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -18849,6 +18853,38 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         patterns: secretScanner.patternNames(),
         blockMode: secretScanBlockMode,
       });
+      return;
+    }
+    if (isHttp2PoolStats) {
+      // WR-645: outbound HTTP/2 session pool snapshot -- the object
+      // `http2Pool.getStats()` returns (sessions rows for origins
+      // holding a live session object, plus pool-wide established /
+      // reused / fallback counters), returned verbatim with no
+      // wrapper (the WR-643 precedent) so the operator can confirm
+      // out of process whether H2 sessions are being established and
+      // reused, and how many deliveries silently fell back to the
+      // HTTP/1.1 pool -- until now visible only to in-process
+      // `getStats()` callers (Prometheus carries no HTTP/2 series).
+      // Same operator-token guard as the other operator endpoints
+      // (404 when no operatorToken -- fail closed). No query
+      // parameters. The pool itself is `undefined` exactly when no
+      // pool was built (`outboundHttp2` unconfigured, `enabled:
+      // false`, or an empty `hosts` list) or a custom sender owns
+      // delivery, so that 404s with the bare phrase from the
+      // `reviseHttp2FallbackCallback` must-restart Error, while an
+      // enabled pool that has delivered nothing yet reads as an
+      // empty sessions table with all-zero counters. Counts and live
+      // session identity only: `pinned` / `clientCert` are booleans,
+      // no pin or certificate material and no payload bytes appear,
+      // reading establishes no session, and sessions cannot be
+      // closed or drained over HTTP. Read-only, no audit event.
+      if (defaultSender?.http2Pool === undefined) {
+        respondJson(res, 404, {
+          error: "HTTP/2 is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, defaultSender.http2Pool.getStats());
       return;
     }
     if (isEndpointBulkheadConfig) {

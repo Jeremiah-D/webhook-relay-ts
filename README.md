@@ -2010,7 +2010,14 @@ reliability primitives that matter for any signed-payload pipeline.
   `Http2UnavailableError` message); every fallback is audited as
   `http2_fallback` first, `null` clears back to audit-only, and with no
   H2 pool built the revision throws — enabling it needs a restart. Zero
-  dependencies (`node:http2` only).
+  dependencies (`node:http2` only). The same snapshot reads back on
+  `GET /http2-pool-stats` (WR-645) — the `http2Pool.getStats()` object
+  verbatim (live `sessions` rows plus `established` / `reused` /
+  `fallback`), an empty `sessions` table with all-zero counters when
+  an enabled pool has delivered nothing yet, and 404 when no pool was
+  built (`outboundHttp2` unconfigured, `enabled: false`, or empty
+  `hosts`) or a custom sender owns delivery, so session reuse and
+  silent H2-to-HTTP/1.1 fallback are confirmable out of process.
 - `src/websocket.ts` — outbound WebSocket downstream delivery (WR-45):
   `ws:` / `wss:` targets speak RFC 6455 with zero dependencies
   (`node:net` + `node:tls` + `node:crypto` only — no `ws` package, so the

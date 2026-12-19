@@ -1057,6 +1057,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON secret-scan pattern names plus blockMode (patterns, blockMode).",
   },
   {
+    path: "/http2-pool-stats",
+    pattern: exact("/http2-pool-stats"),
+    methods: ["GET"],
+    summary: "Outbound HTTP/2 session pool stats",
+    description:
+      "WR-645: the live outbound HTTP/2 session pool snapshot (the object http2Pool.getStats() returns -- sessions rows of key / scheme / host / port / pinned / clientCert / activeStreams / connected for origins holding a live session object, plus pool-wide established / reused / fallback counters), returned verbatim with no wrapper; no query parameters; 404 { error: \"HTTP/2 is not configured\" } when no pool was built (outboundHttp2 unconfigured, enabled: false, or an empty hosts list, and a custom sender never carries a pool, so it 404s too), while an enabled pool that has delivered nothing yet reads as { sessions: [], established: 0, reused: 0, fallback: 0 }, so session establishment, reuse, and the silent H2-to-HTTP/1.1 fallback count are confirmable out of process instead of only from in-process getStats() calls (Prometheus carries no HTTP/2 series at all); counts and live session identity only -- pinned / clientCert are booleans, no pin or certificate material and no payload bytes appear, and reading establishes no session; read-only, no audit event; sessions cannot be closed or drained over HTTP and the hosts / enabled configuration is not read back (enabling HTTP/2 still requires a restart).",
+    okDescription: "JSON HTTP/2 pool snapshot (sessions, established, reused, fallback).",
+  },
+  {
     path: "/endpoint-bulkhead-config",
     pattern: exact("/endpoint-bulkhead-config"),
     methods: ["GET"],
