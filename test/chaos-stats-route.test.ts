@@ -267,6 +267,22 @@ describe("WR-641 GET /chaos-stats operator route", () => {
   it("is read-only: repeated reads move neither counts nor the audit log", async () => {
     await postHook(port);
     await waitForStats(port, (b) => b.stats[EP1]?.status === 1);
+    // The injection counter moves when the fault fires, before the
+    // attempt settles; the terminal `dead_letter` audit event (the
+    // synthetic 500 with maxAttempts 1) lands after it. Wait for that
+    // event before taking the audit baseline, or under load it
+    // appends between the baseline and the re-read and the length
+    // comparison races the delivery, not the route (the same race
+    // that reddened CI on the WR-642 sibling test, 2026-12-19).
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      const events = ctx.audit.readAll() as Array<{ event?: string }>;
+      if (events.some((e) => e.event === "dead_letter")) break;
+      if (Date.now() > deadline) {
+        throw new Error("timed out waiting for the dead_letter audit event");
+      }
+      await new Promise((r) => setTimeout(r, 10));
+    }
     const auditBefore = (ctx.audit.readAll() as unknown[]).length;
     const first = await fetchStats(port);
     const second = await fetchStats(port);

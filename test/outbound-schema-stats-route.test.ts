@@ -356,6 +356,21 @@ describe("WR-642 GET /outbound-schema-stats operator route", () => {
   it("is read-only: repeated reads move neither counts nor the audit log", async () => {
     await postHook(ctx.port, { amount_cents: 4200 });
     await waitForStats(ctx.port, (b) => b.stats[0]?.valid === 1);
+    // The valid counter moves at validation time, before the delivery
+    // completes; the terminal `delivered` audit event lands after it.
+    // Wait for that event before taking the audit baseline, or under
+    // load it appends between the baseline and the re-read and the
+    // length comparison races the delivery, not the route (the
+    // 2026-12-19 CI failure: 3 !== 2).
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      const events = ctx.audit.readAll() as Array<{ event?: string }>;
+      if (events.some((e) => e.event === "delivered")) break;
+      if (Date.now() > deadline) {
+        throw new Error("timed out waiting for the delivered audit event");
+      }
+      await new Promise((r) => setTimeout(r, 10));
+    }
     const auditBefore = (ctx.audit.readAll() as unknown[]).length;
     const first = await fetchStats(ctx.port);
     const second = await fetchStats(ctx.port);
