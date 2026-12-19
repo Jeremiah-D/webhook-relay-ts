@@ -6870,6 +6870,15 @@ both directions; the built-in `createRequiredFieldsSchema` from
   the exposition renders empty until the first validated delivery, so
   `/metrics` stays byte-identical for relays that never enable the
   feature.
+  The same counters read back on `GET /outbound-schema-stats`
+  (WR-642) — `{ stats }` rows of `schemaName` / `schemaVersion` /
+  `endpoint` / `valid` / `invalid` in insertion order,
+  `{ stats: [] }` when schemas are configured but nothing has been
+  validated yet, and 404 when no `outboundSchemas` were configured,
+  so configured-but-idle is distinguishable from never-configured
+  out of process (the activity-gated exposition cannot tell them
+  apart) and old/new version rows stay inventoryable after a
+  `reviseOutboundSchemas` swap.
 - **Live revision** — `server.reviseOutboundSchemas(patch)` (WR-427)
   swaps, adds, or clears per-endpoint rules at runtime, no restart:
   the patch maps exact `targetUrl` → `PayloadSchema | null` (`null`

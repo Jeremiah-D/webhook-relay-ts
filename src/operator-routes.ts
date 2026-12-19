@@ -1030,6 +1030,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON chaos injection tally by endpoint and kind (stats).",
   },
   {
+    path: "/outbound-schema-stats",
+    pattern: exact("/outbound-schema-stats"),
+    methods: ["GET"],
+    summary: "Outbound payload schema validation counts",
+    description:
+      "WR-642: the per-schema/per-endpoint outbound payload schema validation counters (the rows outboundSchemaMetrics.getStats() returns -- schemaName, schemaVersion, endpoint, valid, invalid -- in insertion order, one row per schema name/version/endpoint triple that has actually validated a delivery), wrapped as { stats }; no query parameters; 404 { error: \"outbound schemas are not configured\" } when no outboundSchemas were configured (the metrics object itself is undefined then, and a custom or shadow sender never carries it, so it 404s too), while configured schemas that have validated nothing yet read as { stats: [] } (including outboundSchemas: {}, which still constructs a registry), so the valid/invalid distribution per schema version and endpoint is confirmable out of process in one read instead of inferring it from schema_violation audit events, which disclose only the failing deliveries (the Prometheus relay_outbound_schema_total exposition is activity-gated -- configured-but-never-validated and never-configured are indistinguishable there, both rendering no series, and after a reviseOutboundSchemas version swap the old and new version rows are otherwise not inventoryable over HTTP); counts only -- the schema rule table and validator bodies are not read back, no schema_violation audit history is carried, and no payload bytes appear; read-only, no audit event; the counters cannot be reset over HTTP and revisions still go through the programmatic reviseOutboundSchemas (enabling schemas still requires a restart).",
+    okDescription: "JSON outbound schema validation counter rows (stats).",
+  },
+  {
     path: "/endpoint-bulkhead-config",
     pattern: exact("/endpoint-bulkhead-config"),
     methods: ["GET"],

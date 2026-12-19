@@ -11636,6 +11636,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/source-baselines" ||
     // WR-641: chaos drill injection counts (stats).
     pathname === "/chaos-stats" ||
+    // WR-642: outbound payload schema validation counts (stats).
+    pathname === "/outbound-schema-stats" ||
     // WR-567: live per-endpoint circuit-breaker thresholds (thresholds + overridden).
     pathname === "/endpoint-circuit-breaker-config" ||
     // WR-572: live circuit-breaker threshold table (endpoint rows).
@@ -15561,6 +15563,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isSourceBaselines = pathname === "/source-baselines";
     // WR-641: chaos drill injection counts.
     const isChaosStats = pathname === "/chaos-stats";
+    // WR-642: outbound payload schema validation counts.
+    const isOutboundSchemaStats = pathname === "/outbound-schema-stats";
     // WR-567: live per-endpoint circuit-breaker thresholds.
     const isEndpointCircuitBreakerConfig =
       pathname === "/endpoint-circuit-breaker-config";
@@ -18720,6 +18724,49 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { stats: defaultSender.chaosMetrics.getStats() });
+      return;
+    }
+    if (isOutboundSchemaStats) {
+      // WR-642: outbound payload schema validation counters -- the
+      // rows `outboundSchemaMetrics.getStats()` returns
+      // (schemaName / schemaVersion / endpoint / valid / invalid,
+      // insertion order, one row per schema name/version/endpoint
+      // triple that has actually validated a delivery), wrapped
+      // as `{ stats }` so the operator can confirm out of
+      // process how the valid/invalid distribution splits per
+      // schema version and endpoint -- the evidence that a
+      // transform field drift is (or is not) feeding poisoned
+      // payloads into the retry budget. `schema_violation` audit
+      // events disclose only the failing deliveries, and the
+      // Prometheus `relay_outbound_schema_total` exposition is
+      // activity-gated: configured-but-never-validated and
+      // never-configured both render no series at all, and after
+      // a `reviseOutboundSchemas` version swap the old and new
+      // version rows are otherwise not inventoryable over HTTP.
+      // Same operator-token guard as the other operator
+      // endpoints (404 when no operatorToken -- fail closed).
+      // No query parameters. The metrics object itself is
+      // `undefined` exactly when no `outboundSchemas` were
+      // configured, so that 404s with the bare phrase from the
+      // `reviseOutboundSchemas` "must restart" Error; a custom
+      // or shadow sender never carries it (`defaultSender` is
+      // undefined or its `outboundSchemaMetrics` is), so it 404s
+      // too, while configured schemas that have validated
+      // nothing yet -- including `outboundSchemas: {}`, which
+      // still constructs a registry -- read as `{ stats: [] }`.
+      // Counts only: the schema rule table and validator bodies
+      // are not read back, no `schema_violation` audit history
+      // is carried, no payload bytes appear, and the counters
+      // cannot be reset over HTTP. Read-only, no audit event.
+      if (defaultSender?.outboundSchemaMetrics === undefined) {
+        respondJson(res, 404, {
+          error: "outbound schemas are not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, {
+        stats: defaultSender.outboundSchemaMetrics.getStats(),
+      });
       return;
     }
     if (isEndpointBulkheadConfig) {
