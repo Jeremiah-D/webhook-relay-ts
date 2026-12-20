@@ -43,6 +43,20 @@ export const PERMESSAGE_DEFLATE_OFFER =
 /** The 4 trailer octets stripped after compression, re-appended before inflation. */
 const DEFLATE_TRAILER = Buffer.from([0x00, 0x00, 0xff, 0xff]);
 
+/**
+ * A final empty stored block (`BFINAL=1, BTYPE=00`, LEN=0), appended
+ * after the trailer at decompression time. The trailer's sync flush
+ * leaves the inflater byte-aligned at a block boundary but the stream
+ * unterminated (`BFINAL=0` everywhere), so the old write+flush form
+ * had to guess completion from the flush callback — and under load a
+ * corrupt frame's zlib error could be delivered after that callback
+ * resolved the promise (CI runs 48344951322, 50622831248). Terminating
+ * the stream with this block lets `end()` drive completion instead:
+ * a good frame emits `end`, a corrupt frame emits `error` first, and
+ * the ordering is the stream's own, not a callback race.
+ */
+const DEFLATE_FINAL_EMPTY_BLOCK = Buffer.from([0x01, 0x00, 0x00, 0xff, 0xff]);
+
 /** Default payload size (bytes) at which permessage-deflate kicks in. */
 export const DEFAULT_DEFLATE_THRESHOLD_BYTES = 1024;
 
@@ -282,12 +296,10 @@ export function decompressMessage(
     const inflate = createInflateRaw();
     const chunks: Buffer[] = [];
     let inflatedBytes = 0;
-    // Settle-once guard (same shape as gunzipCapped in gzip.ts). A zlib
-    // data error may arrive via the 'error' event or via a write/flush
-    // callback, and the delivery order varies under load: CI run
-    // 48344951322 resolved a corrupt frame because the flush callback
-    // ignored its error argument and fell through to resolve. Every
-    // callback error rejects here, and whichever settles first wins.
+    // Settle-once guard (same shape as gunzipCapped in gzip.ts): the
+    // bomb guard can settle from a `data` event while an `error` or
+    // `end` is already queued behind it, and whichever settles first
+    // wins.
     let settled = false;
     const fail = (err: Error): void => {
       if (settled) return;
@@ -305,35 +317,24 @@ export function decompressMessage(
         )
       );
     };
-    const succeed = (): void => {
+    inflate.on("error", fail);
+    // Account each chunk as it lands — the WR-161 bomb guard fires
+    // during accumulation, before the pieces are concatenated.
+    inflate.on("data", (chunk: Buffer) => {
+      inflatedBytes += chunk.length;
+      if (inflatedBytes > maxInflatedBytes) return failBomb();
+      chunks.push(chunk);
+    });
+    inflate.on("end", () => {
       if (settled) return;
       settled = true;
-      inflate.destroy();
       resolve(Buffer.concat(chunks));
-    };
-    inflate.on("error", fail);
-    // write() (not end()): ending the stream would Z_FINISH the inflate
-    // and reject the unterminated sync-flushed stream with Z_BUF_ERROR.
-    inflate.write(payload, (err) => {
-      if (err) return fail(err);
-      inflate.write(DEFLATE_TRAILER, (err) => {
-        if (err) return fail(err);
-        inflate.flush(zlibConstants.Z_SYNC_FLUSH, (err) => {
-          if (err) return fail(err);
-          let chunk: Buffer | null;
-          // Drain synchronously: at flush completion every output byte is
-          // already in the readable buffer, so read() cannot miss any.
-          // Account each chunk as it lands — the WR-161 bomb guard fires
-          // during accumulation, before the pieces are concatenated.
-          while ((chunk = inflate.read()) !== null) {
-            inflatedBytes += chunk.length;
-            if (inflatedBytes > maxInflatedBytes) return failBomb();
-            chunks.push(chunk);
-          }
-          succeed();
-        });
-      });
     });
+    // Terminate the sync-flushed stream with a final empty stored
+    // block (see DEFLATE_FINAL_EMPTY_BLOCK) so `end()` is well-defined:
+    // without it the inflater is unterminated and ending it rejects
+    // with Z_BUF_ERROR even for a good frame.
+    inflate.end(Buffer.concat([payload, DEFLATE_TRAILER, DEFLATE_FINAL_EMPTY_BLOCK]));
   });
 }
 
