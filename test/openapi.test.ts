@@ -183,6 +183,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/outbound-ssrf-guard-stats", ["GET"]],
   ["/egress-residency-stats", ["GET"]],
   ["/doh-cache-stats", ["GET"]],
+  ["/inbound-schema-stats", ["GET"]],
   ["/failover", ["GET"]],
   ["/proxy-health", ["GET"]],
   ["/phase-timeouts", ["GET"]],

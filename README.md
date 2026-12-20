@@ -166,6 +166,17 @@ reliability primitives that matter for any signed-payload pipeline.
   Per-schema gate results (`'passed'` / `'not-tested'`) and corpus sizes
   are exposed via `InboundSchemaRegistry.getStats()` and on `/metrics`
   (`relay_inbound_schema_compat_gate`, `relay_inbound_schema_corpus_size`).
+  The same registry rows read back out of process on
+  `GET /inbound-schema-stats` (WR-651, operator token required) —
+  `{ stats: [{ pattern, schemaName, schemaVersion, compatGate,
+  compatCorpusSize, corpusSize, superseded }] }` in registration order,
+  every row including superseded ones (the `/metrics` exposition renders
+  only active registrations with a corpus configured, so superseded,
+  not-tested-without-corpus, and corpus-less rows are invisible there);
+  `{ stats: [] }` for `payloadSchemas: []`, and 404 when no
+  `payloadSchemas` were configured. Identity, gate outcome, and counts
+  only: no corpus sample payload and no validator logic appears, and
+  schemas cannot be registered or revised over HTTP.
 - `src/retry.ts` — `RetryQueue` with exponential backoff (`base * 2^attempt`)
   plus jitter, a `maxDelay` cap, a dead-letter list after `maxAttempts`, and an
   injectable sender/timer for deterministic testing. Jitter is configurable:

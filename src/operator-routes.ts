@@ -1866,6 +1866,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "JSON per-DoH-URL cache rows ({ stats: [{ dohUrl, hosts, hits, misses, staleServed, refreshes, refreshFailures, hitRate }] }).",
   },
   {
+    path: "/inbound-schema-stats",
+    pattern: exact("/inbound-schema-stats"),
+    methods: ["GET"],
+    summary: "Inbound payload schema registry stats",
+    description:
+      "WR-651: the per-registration inbound payload schema registry rows (the rows InboundSchemaRegistry.getStats() returns -- pattern, schemaName, schemaVersion, compatGate (\"passed\" when the registration-time WR-96 compatibility gate ran against a non-empty corpus, \"not-tested\" when no corpus was supplied), compatCorpusSize (samples the gate ran), corpusSize (manual samples plus auto-accumulated accepted payloads), superseded (whether a newer schema version for the same pattern replaced the row) -- in registration order, every row including superseded ones), wrapped as { stats }; no query parameters; 404 { error: \"payload schemas are not configured\" } when no payloadSchemas were configured at startup (the registry itself is undefined then), while payloadSchemas: [] still constructs a registry and reads as { stats: [] }, so whether each inbound contract's compatibility gate actually ran, how large its corpus has grown, and which older versions have been superseded is confirmable out of process in one read instead of only from in-process getStats() calls (the Prometheus relay_inbound_schema_compat_gate / relay_inbound_schema_corpus_size exposition renders only active registrations with a corpus configured -- superseded rows, not-tested rows without a corpus, and registrations with no corpus at all are invisible there, and configured-but-corpus-less is indistinguishable from never-configured); identity, gate outcome, and counts only -- no corpus sample payload and no validator logic appears, reading triggers no validation, and schemas cannot be registered or revised over HTTP (payloadSchemas is construction-time only, enabling it needs a restart); read-only, no audit event; the outbound validation counters stay on GET /outbound-schema-stats (WR-642).",
+    okDescription:
+      "JSON inbound schema registry rows ({ stats: [{ pattern, schemaName, schemaVersion, compatGate, compatCorpusSize, corpusSize, superseded }] }).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

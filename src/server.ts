@@ -11794,6 +11794,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/egress-residency-stats" ||
     // WR-650: per-DoH-URL DNS cache counters (stats).
     pathname === "/doh-cache-stats" ||
+    // WR-651: inbound payload schema registry rows (stats).
+    pathname === "/inbound-schema-stats" ||
     // WR-547: live quorum retention knobs (two tunables).
     pathname === "/quorum-retention-config" ||
     pathname === "/quorum" ||
@@ -15646,6 +15648,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isEgressResidencyStats = pathname === "/egress-residency-stats";
     // WR-650: per-DoH-URL DNS cache counters.
     const isDohCacheStats = pathname === "/doh-cache-stats";
+    // WR-651: inbound payload schema registry rows.
+    const isInboundSchemaStats = pathname === "/inbound-schema-stats";
     // WR-547: live quorum retention knobs.
     const isQuorumRetentionConfig = pathname === "/quorum-retention-config";
     const isQuorum = pathname === "/quorum";
@@ -19762,6 +19766,46 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
           ...cache.getStats(),
         })),
       });
+      return;
+    }
+    if (isInboundSchemaStats) {
+      // WR-651: inbound payload schema registry rows -- the rows
+      // `schemaRegistry.getStats()` returns (pattern / schemaName /
+      // schemaVersion / compatGate / compatCorpusSize /
+      // corpusSize / superseded, registration order, every row
+      // including superseded ones), wrapped as `{ stats }` (the
+      // WR-641/642 precedent) so the operator can confirm out of
+      // process whether each inbound contract's WR-96
+      // compatibility gate actually ran ('passed' vs
+      // 'not-tested'), how large its corpus has grown, and which
+      // older versions a newer registration superseded -- until
+      // now visible only to in-process getStats() callers. The
+      // Prometheus `relay_inbound_schema_compat_gate` /
+      // `relay_inbound_schema_corpus_size` exposition renders
+      // only active registrations with a corpus configured:
+      // superseded rows, not-tested rows without a corpus, and
+      // registrations with no corpus at all never appear there,
+      // and configured-but-corpus-less is indistinguishable from
+      // never-configured. Same operator-token guard as the other
+      // operator endpoints (404 when no operatorToken -- fail
+      // closed). No query parameters. The registry itself is
+      // `undefined` exactly when no `payloadSchemas` were
+      // configured at startup, so that 404s; `payloadSchemas: []`
+      // still constructs a registry and reads as `{ stats: [] }`.
+      // Identity, gate outcome, and counts only: no corpus sample
+      // payload and no validator logic appears, reading triggers
+      // no validation, and schemas cannot be registered or
+      // revised over HTTP (`payloadSchemas` is construction-time
+      // only). The outbound validation counters stay on
+      // `GET /outbound-schema-stats` (WR-642). Read-only, no
+      // audit event.
+      if (schemaRegistry === undefined) {
+        respondJson(res, 404, {
+          error: "payload schemas are not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, { stats: schemaRegistry.getStats() });
       return;
     }
     if (isQuorumRetentionConfig) {
