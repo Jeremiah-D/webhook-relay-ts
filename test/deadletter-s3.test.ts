@@ -301,4 +301,40 @@ describe("WR-206: dead-letter S3 archive offload", () => {
     assert.equal(doc.encrypted, true);
     assert.deepEqual(JSON.parse(doc.payload), { opened: true });
   });
+
+  it("serialises overlapping scans so an entry is never PUT twice", async () => {
+    // The enable backfill / hook scan fire-and-forget while an operator
+    // trigger awaits its own scan; with a slow PUT response the second
+    // scan must queue behind the first, not snapshot the same pending
+    // entries and re-upload them.
+    let puts = 0;
+    const slow = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        puts += 1;
+        setTimeout(() => res.writeHead(200).end("ok"), 120);
+      });
+    });
+    const port = await listen(slow);
+    try {
+      const entries = [makeEntry(), makeEntry()];
+      const offloader = new DeadLetterS3Offloader(
+        baseConfig(`http://127.0.0.1:${port}`),
+        makeSource(entries)
+      );
+      const [first, second] = await Promise.all([
+        offloader.scanAndUpload(),
+        offloader.scanAndUpload(),
+      ]);
+      assert.equal(first.length, 2);
+      assert.ok(first.every((r) => r.ok));
+      assert.deepEqual(second, [], "the queued scan finds nothing still pending");
+      assert.equal(puts, 2, "each entry PUT exactly once across both scans");
+      assert.equal(offloader.stats.uploaded, 2);
+      assert.equal(offloader.stats.pending, 0);
+    } finally {
+      slow.close();
+      await new Promise((r) => slow.once("close", r));
+    }
+  });
 });

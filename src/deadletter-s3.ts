@@ -386,6 +386,14 @@ export class DeadLetterS3Offloader {
   /** WR-494: revision counter; bumps only on a real change. */
   private revisionVersion = 0;
   private readonly uploadedIds = new Set<string>();
+  // Scans are serialised through this chain: the enable backfill and
+  // the per-dead-letter hook scan fire-and-forget while an operator
+  // trigger awaits its own scan, and two overlapping scans would both
+  // snapshot the same pending entries and PUT each one twice (the
+  // uploaded mark lands only after the PUT response ends). A queued
+  // scan re-reads pending after the previous scan settles, so an
+  // entry uploaded by the earlier scan is never re-sent.
+  private scanChain: Promise<void> = Promise.resolve();
   private uploaded = 0;
   private uploadFailures = 0;
   private readonly dryRunKeys: string[] = [];
@@ -583,9 +591,20 @@ export class DeadLetterS3Offloader {
   /**
    * Scan the dead-letter store and upload every pending entry.
    * Never throws: each entry's failure is counted in `uploadFailures`
-   * and returned in its result — the next scan retries it.
+   * and returned in its result — the next scan retries it. Overlapping
+   * calls queue behind the in-flight scan instead of racing it (see
+   * `scanChain`), so concurrent triggers never double-upload.
    */
   async scanAndUpload(): Promise<DeadLetterUploadResult[]> {
+    const run = this.scanChain.then(() => this.scanPending());
+    this.scanChain = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }
+
+  private async scanPending(): Promise<DeadLetterUploadResult[]> {
     const results: DeadLetterUploadResult[] = [];
     for (const entry of this.pendingEntries()) {
       try {
