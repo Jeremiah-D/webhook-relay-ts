@@ -13446,6 +13446,12 @@ const server = createRelayServer({
   (`lookups_total{result="checked"|"blocked"|"allowlisted"|"skipped"}`,
   `blocks_total{category="..."}` — categories only, never IPs);
   `sender.outboundSsrfGuard.getStats()` exposes the counters.
+  Operators can also read the same counters out of process via
+  `GET /outbound-ssrf-guard-stats` (operator token required;
+  404 when the guard is not configured, all-zero counters
+  with all seven block categories when it has judged no
+  lookup yet; counts and category names only, never a
+  resolved private IP or hostname).
   Invalid `allowPrivateTargets` values throw `RangeError` at startup.
   The HTTP/2 session pool and the WebSocket pool manage their own
   connections and keep the OS resolver — like the WR-194 pin, the

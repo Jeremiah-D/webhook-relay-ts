@@ -1836,6 +1836,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "JSON DNS cache snapshot (hosts, hits, misses, staleServed, refreshes, refreshFailures, hitRate).",
   },
   {
+    path: "/outbound-ssrf-guard-stats",
+    pattern: exact("/outbound-ssrf-guard-stats"),
+    methods: ["GET"],
+    summary: "Outbound SSRF guard stats",
+    description:
+      "WR-648: the live outbound SSRF guard decision counters (the object outboundSsrfGuard.getStats() returns -- checked lookups served because every resolved address was public, blocked lookups refused because a resolved address was private, allowlisted lookups served despite a private address for an opted-in endpoint, proxiedSkipped endpoints whose proxy skip was audited once, and blocksByCategory, the block count split across the seven address categories loopback / rfc1918 / link-local / unique-local / unspecified / multicast / unparsable), returned verbatim with no wrapper; no query parameters; 404 { error: \"outbound SSRF guard is not configured\" } when the guard was never configured at startup (enabling it needs a restart, and a custom sender never carries the guard, so it 404s too), while a configured guard that has judged no lookup yet reads as all-zero counters with all seven categories at zero, so how much the guard has actually blocked, and by which address category, is confirmable out of process instead of only from in-process getStats() calls or by counting outbound_ssrf_* audit events one by one (the Prometheus relay_outbound_ssrf_* block is activity-gated -- empty until the first guarded lookup, so configured-but-unused and never-configured look identical there); counts and category names only -- no resolved private IP and no hostname appears, and the allowlist table itself is not read back here (that stays on GET /outbound-ssrf-allowlist-config, WR-591); read-only, no audit event, and reading never resets the counters (an allowlist revision does not reset them either).",
+    okDescription:
+      "JSON outbound SSRF guard snapshot (checked, blocked, allowlisted, proxiedSkipped, blocksByCategory).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

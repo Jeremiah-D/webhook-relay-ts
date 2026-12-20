@@ -180,6 +180,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/fail2ban-config", ["GET"]],
   ["/dns-cache-config", ["GET"]],
   ["/dns-cache-stats", ["GET"]],
+  ["/outbound-ssrf-guard-stats", ["GET"]],
   ["/failover", ["GET"]],
   ["/proxy-health", ["GET"]],
   ["/phase-timeouts", ["GET"]],

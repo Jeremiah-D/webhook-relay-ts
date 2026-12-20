@@ -11786,6 +11786,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/dns-cache-config" ||
     // WR-647: outbound DNS cache counters (stats).
     pathname === "/dns-cache-stats" ||
+    // WR-648: outbound SSRF guard decision counters (stats).
+    pathname === "/outbound-ssrf-guard-stats" ||
     // WR-547: live quorum retention knobs (two tunables).
     pathname === "/quorum-retention-config" ||
     pathname === "/quorum" ||
@@ -15632,6 +15634,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDnsCacheConfig = pathname === "/dns-cache-config";
     // WR-647: outbound DNS cache counters.
     const isDnsCacheStats = pathname === "/dns-cache-stats";
+    // WR-648: outbound SSRF guard decision counters.
+    const isOutboundSsrfGuardStats = pathname === "/outbound-ssrf-guard-stats";
     // WR-547: live quorum retention knobs.
     const isQuorumRetentionConfig = pathname === "/quorum-retention-config";
     const isQuorum = pathname === "/quorum";
@@ -17967,9 +17971,10 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // (WR-574 precedent). The response is the rule table verbatim —
       // endpoint URLs to `true`; booleans cross the wire as-is, so no
       // translation is needed. The response carries no per-endpoint
-      // decision counts (lookups / blocks / allowlisted serves stay on
-      // the `outbound_ssrf_*` audit events and `relay_outbound_ssrf_*`
-      // metrics) and no resolved private IPs (the table holds endpoint
+      // decision counts (lookups / blocks / allowlisted serves live
+      // on `GET /outbound-ssrf-guard-stats`, WR-648, and in the
+      // `outbound_ssrf_*` audit events) and no resolved private IPs
+      // (the table holds endpoint
       // URLs only). Read-only, no audit event. A revision (WR-375)
       // moves this read-back immediately — a removed endpoint leaves
       // the table at once.
@@ -19635,6 +19640,39 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, cache.getStats());
+      return;
+    }
+    if (isOutboundSsrfGuardStats) {
+      // WR-648: outbound SSRF guard decision counters -- the object
+      // `outboundSsrfGuard.getStats()` returns (checked / blocked /
+      // allowlisted / proxiedSkipped / blocksByCategory), returned
+      // verbatim with no wrapper (the WR-643/645/646/647 precedent)
+      // so the operator can confirm out of process how many lookups
+      // the guard has served, refused, or let through for an
+      // allowlisted endpoint, and which address category the blocks
+      // fell into -- the Prometheus `relay_outbound_ssrf_*` block is
+      // activity-gated (empty until the first guarded lookup, so
+      // configured-but-unused and never-configured look identical
+      // there) and the per-decision detail otherwise lives only in
+      // the `outbound_ssrf_*` audit events. Same operator-token guard
+      // as the other operator endpoints (404 when no operatorToken
+      // -- fail closed). No query parameters. The handler reads
+      // `defaultSender?.outboundSsrfGuard`: undefined covers the
+      // guard never configured at startup (enabling it needs a
+      // restart -- the WR-375 revise phrase) and a custom sender
+      // owning delivery; both 404. A configured guard that has
+      // judged no lookup yet reads as all-zero counters with all
+      // seven `blocksByCategory` categories at zero, never 404.
+      // Counts and category names only: no resolved private IP and
+      // no hostname appears, and the allowlist table stays on
+      // `GET /outbound-ssrf-allowlist-config` (WR-591). Read-only,
+      // no audit event; reading never resets the counters.
+      const guard = defaultSender?.outboundSsrfGuard;
+      if (guard === undefined) {
+        respondJson(res, 404, { error: "outbound SSRF guard is not configured" });
+        return;
+      }
+      respondJson(res, 200, guard.getStats());
       return;
     }
     if (isQuorumRetentionConfig) {
