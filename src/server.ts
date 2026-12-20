@@ -2974,7 +2974,8 @@ export interface PooledSender extends Sender {
   /**
    * WR-170: per-DoH-URL DNS caches for endpoints with a `doh` entry,
    * keyed by DoH URL. Operators read counters via
-   * `sender.dohCaches.get(dohUrl)?.getStats()`; the underlying
+   * `sender.dohCaches.get(dohUrl)?.getStats()` in process, or
+   * `GET /doh-cache-stats` (WR-650) out of process; the underlying
    * DoH-first/system-fallback resolver stats (queries, failures,
    * fallbacks) are exposed the same way. Empty when the feature is off.
    */
@@ -6355,7 +6356,8 @@ export function createDefaultSender(
   // via `sender.egressResidencyGate.reviseAllowedCountries(...)`.
   sender.egressResidencyGate = resolvedEgressResidencyGate;
   // WR-170: per-DoH-URL DNS caches (empty when the feature is off) —
-  // operators read counters via `sender.dohCaches.get(dohUrl)?.getStats()`.
+  // operators read counters via `sender.dohCaches.get(dohUrl)?.getStats()`
+  // in process, or `GET /doh-cache-stats` (WR-650) out of process.
   sender.dohCaches = dohCaches;
   // WR-89: take-and-clear the rotation certificate id used by a
   // delivery's latest handshake attempt, for audit stamping (see the
@@ -11790,6 +11792,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/outbound-ssrf-guard-stats" ||
     // WR-649: egress residency gate decision counters (stats).
     pathname === "/egress-residency-stats" ||
+    // WR-650: per-DoH-URL DNS cache counters (stats).
+    pathname === "/doh-cache-stats" ||
     // WR-547: live quorum retention knobs (two tunables).
     pathname === "/quorum-retention-config" ||
     pathname === "/quorum" ||
@@ -15640,6 +15644,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isOutboundSsrfGuardStats = pathname === "/outbound-ssrf-guard-stats";
     // WR-649: egress residency gate decision counters.
     const isEgressResidencyStats = pathname === "/egress-residency-stats";
+    // WR-650: per-DoH-URL DNS cache counters.
+    const isDohCacheStats = pathname === "/doh-cache-stats";
     // WR-547: live quorum retention knobs.
     const isQuorumRetentionConfig = pathname === "/quorum-retention-config";
     const isQuorum = pathname === "/quorum";
@@ -19714,6 +19720,48 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, gate.getStats());
+      return;
+    }
+    if (isDohCacheStats) {
+      // WR-650: per-DoH-URL DNS cache counters -- one row per DoH
+      // URL whose cache has been built, { dohUrl, ...getStats() }
+      // (hosts / hits / misses / staleServed / refreshes /
+      // refreshFailures / hitRate), wrapped as { stats: [...] } in
+      // Map insertion (cache-creation) order (the WR-641/642
+      // { stats } precedent), so the operator can confirm out of
+      // process whether each DoH URL's cache is absorbing lookups
+      // and whether its background refreshes are failing -- the
+      // Prometheus surface renders only the shared cache, no
+      // per-DoH-URL series exists. Same operator-token guard as
+      // the other operator endpoints (404 when no operatorToken
+      // -- fail closed). No query parameters. The handler reads
+      // `defaultSender?.dohCaches`: undefined only when a custom
+      // sender owns delivery (it never carries the caches), which
+      // 404s with the WR-421 phrase; the default sender always
+      // carries the Map, and caches are built lazily on the first
+      // delivery through a DoH URL, so an empty Map -- DoH never
+      // configured, or configured but nothing on it has delivered
+      // yet, two states this surface cannot tell apart -- reads
+      // as { stats: [] }, never 404. The DoH URL and counts only:
+      // no hostname and no resolved address appears, reading
+      // triggers no lookup or refresh, and entries cannot be
+      // flushed over HTTP. The shared (non-DoH) cache stays on
+      // `GET /dns-cache-stats` (WR-647); the DoH resolver's own
+      // query/failure/fallback counters are not read back here
+      // (the aware resolver's getStats() is discarded at assembly,
+      // only its resolve is kept). Read-only, no audit event;
+      // reading never resets the counters.
+      const caches = defaultSender?.dohCaches;
+      if (caches === undefined) {
+        respondJson(res, 404, { error: "doh is not configured" });
+        return;
+      }
+      respondJson(res, 200, {
+        stats: [...caches.entries()].map(([dohUrl, cache]) => ({
+          dohUrl,
+          ...cache.getStats(),
+        })),
+      });
       return;
     }
     if (isQuorumRetentionConfig) {

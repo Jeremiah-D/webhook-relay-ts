@@ -1856,6 +1856,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "JSON egress residency gate snapshot (checked, blocked, blocksByCountry).",
   },
   {
+    path: "/doh-cache-stats",
+    pattern: exact("/doh-cache-stats"),
+    methods: ["GET"],
+    summary: "Per-DoH-URL DNS cache stats",
+    description:
+      "WR-650: the live per-DoH-URL DNS cache counters -- one row per DoH URL whose cache has been built, { dohUrl, hosts, hits, misses, staleServed, refreshes, refreshFailures, hitRate } (the DnsCache.getStats() object for that URL's cache, prefixed with the URL), wrapped as { stats: [...] } in cache-creation (Map insertion) order; no query parameters; caches are built lazily on the first delivery through a DoH URL, so a default sender with no cache built yet -- DoH never configured, or configured but no endpoint on it has delivered yet, two states this surface cannot tell apart -- reads as { stats: [] }, never 404, while a custom sender (which never carries the per-DoH-URL caches) 404s { error: \"doh is not configured\" }, so whether each DoH URL's cache is absorbing lookups and whether its background refreshes are failing is confirmable out of process instead of only from in-process sender.dohCaches.get(dohUrl)?.getStats() calls (the Prometheus surface carries no per-DoH-URL series at all -- only the shared cache renders); the DoH URL and counts only -- no hostname and no resolved address appears, reading triggers no lookup or refresh, and entries cannot be flushed over HTTP; read-only, no audit event, and reading never resets the counters; the shared (non-DoH) cache stays on GET /dns-cache-stats (WR-647) and the DoH resolver's own query/failure/fallback counters are not read back here.",
+    okDescription:
+      "JSON per-DoH-URL cache rows ({ stats: [{ dohUrl, hosts, hits, misses, staleServed, refreshes, refreshFailures, hitRate }] }).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

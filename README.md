@@ -13705,7 +13705,15 @@ const server = createRelayServer({
 - **Observability** — `sender.dohCaches.get(dohUrl)?.getStats()` exposes
   the per-DoH-URL cache counters; the underlying DoH-first/system-fallback
   resolver reports `dohQueries` / `dohFailures` / `fallbacks` /
-  `systemQueries` the same way.
+  `systemQueries` the same way. The cache counters also read back out of
+  process on `GET /doh-cache-stats` (WR-650, operator token required) —
+  `{ stats: [{ dohUrl, hosts, hits, misses, staleServed, refreshes,
+  refreshFailures, hitRate }] }`, one row per DoH URL whose cache has been
+  built (caches are lazy, so a relay that has built none — DoH
+  unconfigured, or configured but nothing on it has delivered yet — reads
+  as `{ stats: [] }`; a custom sender 404s). DoH URL and counts only: no
+  hostname or resolved address appears, and entries cannot be flushed
+  over HTTP.
 - **Fail-fast** — invalid DoH URLs throw `RangeError` at startup. Absent by
   default: with no `doh` configured, every endpoint uses the shared
   `dnsCache` / system DNS. Covered by `test/doh.test.ts` (wire-format
