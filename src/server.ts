@@ -11796,6 +11796,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/doh-cache-stats" ||
     // WR-651: inbound payload schema registry rows (stats).
     pathname === "/inbound-schema-stats" ||
+    // WR-652: audit-event webhook sink delivery counters (stats).
+    pathname === "/audit-sink-stats" ||
     // WR-547: live quorum retention knobs (two tunables).
     pathname === "/quorum-retention-config" ||
     pathname === "/quorum" ||
@@ -15650,6 +15652,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDohCacheStats = pathname === "/doh-cache-stats";
     // WR-651: inbound payload schema registry rows.
     const isInboundSchemaStats = pathname === "/inbound-schema-stats";
+    // WR-652: audit-event webhook sink delivery counters.
+    const isAuditSinkStats = pathname === "/audit-sink-stats";
     // WR-547: live quorum retention knobs.
     const isQuorumRetentionConfig = pathname === "/quorum-retention-config";
     const isQuorum = pathname === "/quorum";
@@ -19806,6 +19810,38 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { stats: schemaRegistry.getStats() });
+      return;
+    }
+    if (isAuditSinkStats) {
+      // WR-652: audit-event webhook sink delivery counters -- the
+      // object `auditSink.stats()` returns (sent / failedAttempts /
+      // deadLetters), returned verbatim with no wrapper (the
+      // WR-643/645/646/647/648 scalar precedent) so the operator can
+      // confirm out of process whether the SIEM forwarding chain is
+      // actually delivering -- until now visible only to in-process
+      // stats() callers, with no Prometheus series at all, and the
+      // config read-back on `GET /audit-sink` (WR-509) says where the
+      // sink points but not whether anything arrived. deadLetters is
+      // the first alarm surface for a broken SIEM chain: each one is
+      // an audit event that exhausted its retries and was skipped,
+      // leaving a hole in the forwarded stream. Same operator-token
+      // guard as the other operator endpoints (404 when no
+      // operatorToken -- fail closed). No query parameters. The sink
+      // cell is `undefined` exactly when no sink is configured (never
+      // configured, or disabled via `disableAuditSink`), so that
+      // 404s with the same phrase `GET /audit-sink` uses; a live
+      // enable flips it to a 200 reading (all zeros until the first
+      // event forwards -- the enable event itself is the first).
+      // Counts only: no target URL, no signing key, and no cursor
+      // offset appears, reading triggers no poll or POST, counters
+      // are never reset by reading, and the sink cannot be enabled,
+      // revised, or disabled over HTTP. The syslog twin stays
+      // unexposed for now. Read-only, no audit event.
+      if (auditSink === undefined) {
+        respondJson(res, 404, { error: "audit sink is not configured" });
+        return;
+      }
+      respondJson(res, 200, auditSink.stats());
       return;
     }
     if (isQuorumRetentionConfig) {

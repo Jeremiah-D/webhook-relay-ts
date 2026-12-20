@@ -1876,6 +1876,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "JSON inbound schema registry rows ({ stats: [{ pattern, schemaName, schemaVersion, compatGate, compatCorpusSize, corpusSize, superseded }] }).",
   },
   {
+    path: "/audit-sink-stats",
+    pattern: exact("/audit-sink-stats"),
+    methods: ["GET"],
+    summary: "Audit sink delivery counters",
+    description:
+      "WR-652: the audit-event webhook sink delivery counters (the object AuditSink.stats() returns -- sent (events delivered with an HTTP 2xx), failedAttempts (failed POST attempts, network errors and non-2xx responses including the final attempts of dead-lettered events), deadLetters (events that exhausted maxAttempts, were recorded as audit_sink_dead_letter, and were skipped, leaving a hole in the forwarded stream) -- returned verbatim with no wrapper); no query parameters; 404 { error: \"audit sink is not configured\" } when no sink is configured (never configured, or disabled via disableAuditSink), while a live enableAuditSink flips it to a 200 reading, so whether the SIEM forwarding chain is actually delivering -- and deadLetters, the first alarm surface for a broken chain -- is confirmable out of process in one read instead of only from in-process stats() calls (there is no Prometheus series for the sink, and the config read-back on GET /audit-sink (WR-509) says where the sink points but not whether anything arrived); counts only -- no target URL, no signing key, and no cursor offset appears, reading triggers no poll or POST, counters are never reset by reading, and the sink cannot be enabled, revised, or disabled over HTTP; read-only, no audit event.",
+    okDescription:
+      "JSON audit sink delivery counters ({ sent, failedAttempts, deadLetters }).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

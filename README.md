@@ -7631,7 +7631,18 @@ re-calling `enableAuditSink` (which throws when already enabled).
 Read-only: enabling/revising/disabling still go through the programmatic
 methods. 404 when the sink is not configured, and fail-closed 404
 without an operator credential; the snapshot is a fresh object, so
-mutating the response never moves the live sink.
+mutating the response never moves the live sink. The delivery
+counters read back the same way on `GET /audit-sink-stats` (WR-652,
+operator token required) — `{ sent, failedAttempts, deadLetters }`
+verbatim, the same object `sink.stats()` returns (there is no
+Prometheus series for the sink, and the config read-back says where
+it points, not whether anything arrived; `deadLetters` is the first
+alarm surface for a broken SIEM chain, each one an event that
+exhausted its retries and was skipped). 404 when no sink is
+configured — a live `enableAuditSink` flips it to a 200 reading, a
+`disableAuditSink` flips it back. Counts only: no target URL, no
+signing key, and no cursor offset appears, and reading never resets
+the counters.
 
 - **Signed** — every delivery carries
   `x-relay-audit-signature: sha256=<hex>` (HMAC-SHA256 over the exact
