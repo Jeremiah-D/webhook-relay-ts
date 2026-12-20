@@ -181,6 +181,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/dns-cache-config", ["GET"]],
   ["/dns-cache-stats", ["GET"]],
   ["/outbound-ssrf-guard-stats", ["GET"]],
+  ["/egress-residency-stats", ["GET"]],
   ["/failover", ["GET"]],
   ["/proxy-health", ["GET"]],
   ["/phase-timeouts", ["GET"]],

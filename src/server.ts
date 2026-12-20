@@ -11788,6 +11788,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/dns-cache-stats" ||
     // WR-648: outbound SSRF guard decision counters (stats).
     pathname === "/outbound-ssrf-guard-stats" ||
+    // WR-649: egress residency gate decision counters (stats).
+    pathname === "/egress-residency-stats" ||
     // WR-547: live quorum retention knobs (two tunables).
     pathname === "/quorum-retention-config" ||
     pathname === "/quorum" ||
@@ -15636,6 +15638,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDnsCacheStats = pathname === "/dns-cache-stats";
     // WR-648: outbound SSRF guard decision counters.
     const isOutboundSsrfGuardStats = pathname === "/outbound-ssrf-guard-stats";
+    // WR-649: egress residency gate decision counters.
+    const isEgressResidencyStats = pathname === "/egress-residency-stats";
     // WR-547: live quorum retention knobs.
     const isQuorumRetentionConfig = pathname === "/quorum-retention-config";
     const isQuorum = pathname === "/quorum";
@@ -19309,8 +19313,10 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // signal; the 404 text is the bare phrase from the
       // reviseEgressResidency must-restart Error (WR-541 precedent).
       // The response carries the tenant echo plus the live list only
-      // — no per-tenant delivery rows (those stay on the delivery
-      // path). A revision (WR-376) or a clear (`null`) moves this
+      // — no per-tenant delivery rows (the checked / blocked /
+      // blocksByCountry counters live on
+      // `GET /egress-residency-stats`, WR-649). A revision (WR-376)
+      // or a clear (`null`) moves this
       // read-back immediately. Read-only, no audit event.
       const params = new URL(
         req.url ?? "/egress-residency-config",
@@ -19673,6 +19679,41 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, guard.getStats());
+      return;
+    }
+    if (isEgressResidencyStats) {
+      // WR-649: egress residency gate decision counters -- the object
+      // `egressResidencyGate.getStats()` returns (checked / blocked /
+      // blocksByCountry), returned verbatim with no wrapper (the
+      // WR-643/645/646/647/648 precedent) so the operator can confirm
+      // out of process how many tenant deliveries the gate has let
+      // through, how many it refused before connect, and which
+      // country the refusals landed in ("unknown" = the resolved
+      // address mapped to no country in the operator-curated table,
+      // the fail-closed case) -- the Prometheus
+      // `relay_egress_residency_*` block is activity-gated (empty
+      // until the first check, so configured-but-unused and
+      // never-configured look identical there) and the per-decision
+      // detail otherwise lives only in the `egress_residency_blocked`
+      // audit events. Same operator-token guard as the other operator
+      // endpoints (404 when no operatorToken -- fail closed). No
+      // query parameters. The handler reads
+      // `defaultSender?.egressResidencyGate`: undefined covers the
+      // gate never configured at startup (enabling it needs a restart
+      // -- the WR-557 handler's phrase) and a custom sender owning
+      // delivery; both 404. A configured gate that has judged no
+      // delivery yet reads as { checked: 0, blocked: 0,
+      // blocksByCountry: {} }, never 404. Counts and country codes
+      // only: no resolved address, no hostname and no per-tenant row
+      // appears, and the per-tenant allowlist stays on
+      // `GET /egress-residency-config` (WR-557). Read-only, no audit
+      // event; reading never resets the counters.
+      const gate = defaultSender?.egressResidencyGate;
+      if (gate === undefined) {
+        respondJson(res, 404, { error: "egress residency gate is not configured" });
+        return;
+      }
+      respondJson(res, 200, gate.getStats());
       return;
     }
     if (isQuorumRetentionConfig) {

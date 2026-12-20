@@ -13581,6 +13581,12 @@ const server = createRelayServer({
   `blocks_total{country="..."}` — country codes only, never IPs, with
   `"unknown"` for unmapped addresses);
   `sender.egressResidencyGate.getStats()` exposes the counters.
+  Operators can also read the same counters out of process via
+  `GET /egress-residency-stats` (operator token required;
+  404 when the gate is not configured, all-zero counters with an
+  empty `blocksByCountry` when it has judged no delivery yet;
+  counts and country codes only, never a resolved address,
+  hostname, or per-tenant row).
   Invalid tables or country lists throw `RangeError` at startup.
 
 ## DNS SRV endpoint discovery (opt-in, RFC 2782)

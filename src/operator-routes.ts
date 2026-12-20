@@ -1846,6 +1846,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "JSON outbound SSRF guard snapshot (checked, blocked, allowlisted, proxiedSkipped, blocksByCategory).",
   },
   {
+    path: "/egress-residency-stats",
+    pattern: exact("/egress-residency-stats"),
+    methods: ["GET"],
+    summary: "Egress residency gate stats",
+    description:
+      "WR-649: the live egress data-residency gate decision counters (the object egressResidencyGate.getStats() returns -- checked deliveries allowed because every resolved address sat in a country the tenant allows, blocked deliveries refused before connect because a resolved address sat in a disallowed country or mapped to no country in the operator-curated GeoIP table, and blocksByCountry, the block count split by offending country with \"unknown\" for unmapped or unparsable addresses), returned verbatim with no wrapper; no query parameters; 404 { error: \"egress residency gate is not configured\" } when the gate was never configured at startup (enabling it needs a restart, and a custom sender never carries the gate, so it 404s too), while a configured gate that has judged no delivery yet reads as { checked: 0, blocked: 0, blocksByCountry: {} }, so how many tenant deliveries residency has actually refused, and in which country they landed, is confirmable out of process instead of only from in-process getStats() calls or by counting egress_residency_blocked audit events one by one (the Prometheus relay_egress_residency_* block is activity-gated -- empty until the first check, so configured-but-unused and never-configured look identical there); counts and country codes only -- no resolved address, no hostname and no per-tenant row appears, and the per-tenant allowlist itself is not read back here (that stays on GET /egress-residency-config, WR-557); read-only, no audit event, and reading never resets the counters (an allowlist revision does not reset them either).",
+    okDescription:
+      "JSON egress residency gate snapshot (checked, blocked, blocksByCountry).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],
