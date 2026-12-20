@@ -1886,6 +1886,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "JSON audit sink delivery counters ({ sent, failedAttempts, deadLetters }).",
   },
   {
+    path: "/delivery-receipts-stats",
+    pattern: exact("/delivery-receipts-stats"),
+    methods: ["GET"],
+    summary: "Delivery receipt store counters",
+    description:
+      "WR-653: the delivery-receipt store counters (the object DeliveryReceiptStore.stats() returns -- stored (receipts currently held in the bounded ring), dropped (cumulative receipts evicted past the ring bound or trimmed by a bound revision, the evidence-loss counter for the reconciliation ring), journalEnabled (whether a journal directory is configured, boolean only) -- returned verbatim with no wrapper); no query parameters; 404 { error: \"delivery receipts are not configured\" } when delivery receipts are not configured, while a live enableDeliveryReceipts flips it to a 200 zero snapshot, so whether the ring is holding terminal-delivery evidence and how much it has already evicted is confirmable out of process in one read instead of only from in-process stats() calls (the config read-back on GET /delivery-receipts-config (WR-586) says how the store is bounded but not what it holds); counts and a boolean only -- no per-receipt rows and no journal directory path appears, reading triggers no record or export, counters are never reset by reading, and the store cannot be enabled or revised over HTTP; read-only, no audit event.",
+    okDescription:
+      "JSON delivery receipt store counters ({ stored, dropped, journalEnabled }).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

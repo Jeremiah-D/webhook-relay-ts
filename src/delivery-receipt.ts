@@ -91,6 +91,23 @@ export interface DeliveryReceiptsConfig {
   onFailed: "set" | "cleared";
 }
 
+/**
+ * WR-653: delivery-receipt store counters — the object
+ * `DeliveryReceiptStore.stats()` returns. `stored` is the live ring
+ * size, `dropped` the cumulative count of receipts evicted past the
+ * ring bound (or trimmed by a bound revision), and `journalEnabled`
+ * whether a journal directory is configured (a boolean only — the
+ * path itself stays on the WR-586 config snapshot). Returned by
+ * `RetryQueue.getDeliveryReceiptStats()` /
+ * `RelayServer.getDeliveryReceiptStats()`; `undefined` when receipts
+ * are disabled.
+ */
+export interface DeliveryReceiptStats {
+  stored: number;
+  dropped: number;
+  journalEnabled: boolean;
+}
+
 /** Query filters for `DeliveryReceiptStore.query`. */
 export interface DeliveryReceiptFilter {
   endpoint?: string;
@@ -284,7 +301,7 @@ export class DeliveryReceiptStore {
     return this.ring.map((r) => JSON.stringify(r)).join("\n") + (this.ring.length > 0 ? "\n" : "");
   }
 
-  stats(): { stored: number; dropped: number; journalEnabled: boolean } {
+  stats(): DeliveryReceiptStats {
     return { stored: this.ring.length, dropped: this.dropped, journalEnabled: this.journalPath !== undefined };
   }
 

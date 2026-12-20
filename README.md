@@ -4944,6 +4944,16 @@ const queue = new RetryQueue({
   receipts are not configured. Read-only, no audit event; the response
   carries the four config fields only, never per-receipt rows (those
   stay on `getDeliveryReceipts()` / `exportDeliveryReceipts()`).
+- **Store counters read-back (WR-653)** — the ring counters are
+  readable at any time via the operator route
+  `GET /delivery-receipts-stats` — `{ stored, dropped, journalEnabled }`
+  verbatim, the same object `store.stats()` returns (`stored` receipts
+  currently held, cumulative `dropped` evictions past the ring bound —
+  the evidence-loss counter — and whether a journal is configured,
+  boolean only, never the path). 404 when delivery receipts are not
+  configured; a live `enableDeliveryReceipts` flips it to a 200 zero
+  snapshot. Read-only, no audit event; no per-receipt rows appear and
+  reading never resets the counters.
 
 ## Per-tenant monthly delivery budgets
 

@@ -72,7 +72,7 @@ import {
   type ResolvedHttpHardening,
 } from "./http-hardening.ts";
 import type { LatencyPhaseOptions, OrderedAuditEvent, OrderedEndpointStats, OrderedModeOptions, OrderedRevision } from "./retry.ts";
-import type { BulkheadRevision, BulkheadRevisionSnapshot, CircuitProbeRevision, CircuitThresholdPatch, DeliveryReceiptsConfig, DeliveryWindowListEntry, DeliveryWindowSnapshot, EndpointConcurrencySnapshot, EndpointDegradedCallbacksRevision, EndpointDependencyCallbacksRevision, EndpointDependencyTransitionInfo, EndpointQuotaSnapshot, EndpointRetryBudgetSnapshot, EndpointRetryPolicyRevision, GlobalConcurrencyStats, GlobalRateLimitRevision, GlobalRateLimitStats, HolidayCalendarConfig, HolidayCalendarSnapshot, MinNormalShareSnapshot, ResolvedCircuitProbe, ResolvedCircuitThresholds, ResolvedEndpointRetryPolicy, StatusRetryPolicyConfig, TenantBudgetSnapshot, TenantConcurrencySnapshot, TenantRetryBudgetRevision } from "./retry.ts";
+import type { BulkheadRevision, BulkheadRevisionSnapshot, CircuitProbeRevision, CircuitThresholdPatch, DeliveryReceiptStats, DeliveryReceiptsConfig, DeliveryWindowListEntry, DeliveryWindowSnapshot, EndpointConcurrencySnapshot, EndpointDegradedCallbacksRevision, EndpointDependencyCallbacksRevision, EndpointDependencyTransitionInfo, EndpointQuotaSnapshot, EndpointRetryBudgetSnapshot, EndpointRetryPolicyRevision, GlobalConcurrencyStats, GlobalRateLimitRevision, GlobalRateLimitStats, HolidayCalendarConfig, HolidayCalendarSnapshot, MinNormalShareSnapshot, ResolvedCircuitProbe, ResolvedCircuitThresholds, ResolvedEndpointRetryPolicy, StatusRetryPolicyConfig, TenantBudgetSnapshot, TenantConcurrencySnapshot, TenantRetryBudgetRevision } from "./retry.ts";
 import type { QueueDepthBreachInfo } from "./queue-depth.ts";
 import {
   DEFAULT_STATUS_RETRY_MULTIPLIER,
@@ -11159,6 +11159,17 @@ export interface RelayServer extends Server {
    */
   getDeliveryReceiptsConfig?: () => DeliveryReceiptsConfig | undefined;
   /**
+   * WR-653: delivery-receipt store counters — the `{ stored, dropped,
+   * journalEnabled }` object `DeliveryReceiptStore.stats()` returns
+   * (live ring size, cumulative evictions past the ring bound, and
+   * whether a journal is configured, boolean only). Always set;
+   * `undefined` when delivery receipts are disabled. A WR-471 live
+   * enable moves this read-back immediately. Direct queue users call
+   * `RetryQueue.getDeliveryReceiptStats()` instead — the queue method
+   * is equally valid there, since the store lives in the queue.
+   */
+  getDeliveryReceiptStats?: () => DeliveryReceiptStats | undefined;
+  /**
    * WR-331: revise one endpoint's live half-open probe knobs at
    * runtime — no restart. The patch merges over the endpoint's live
    * effective probe values; an illegal patch (or an empty patch)
@@ -11798,6 +11809,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/inbound-schema-stats" ||
     // WR-652: audit-event webhook sink delivery counters (stats).
     pathname === "/audit-sink-stats" ||
+    // WR-653: delivery-receipt store counters (stats).
+    pathname === "/delivery-receipts-stats" ||
     // WR-547: live quorum retention knobs (two tunables).
     pathname === "/quorum-retention-config" ||
     pathname === "/quorum" ||
@@ -15654,6 +15667,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isInboundSchemaStats = pathname === "/inbound-schema-stats";
     // WR-652: audit-event webhook sink delivery counters.
     const isAuditSinkStats = pathname === "/audit-sink-stats";
+    // WR-653: delivery-receipt store counters.
+    const isDeliveryReceiptsStats = pathname === "/delivery-receipts-stats";
     // WR-547: live quorum retention knobs.
     const isQuorumRetentionConfig = pathname === "/quorum-retention-config";
     const isQuorum = pathname === "/quorum";
@@ -19842,6 +19857,40 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, auditSink.stats());
+      return;
+    }
+    if (isDeliveryReceiptsStats) {
+      // WR-653: delivery-receipt store counters -- the object
+      // `store.stats()` returns (stored ring size / cumulative
+      // dropped evictions / journalEnabled), returned verbatim with
+      // no wrapper (the WR-643/645/646/647/648/652 scalar precedent)
+      // so the operator can confirm out of process whether the
+      // reconciliation-evidence ring is holding receipts and how
+      // many it has already evicted -- until now visible only to
+      // in-process stats() callers, while the config read-back on
+      // `GET /delivery-receipts-config` (WR-586) says how the store
+      // is bounded but not what it currently holds. dropped is the
+      // evidence-loss counter: each increment is a terminal-delivery
+      // receipt pushed out of the ring (or trimmed by a bound
+      // revision) before anyone exported it. Same operator-token
+      // guard as the other operator endpoints (404 when no
+      // operatorToken -- fail closed). No query parameters. The
+      // getter is always mounted and hands back `undefined` exactly
+      // when receipts are disabled, so that 404s with the same
+      // phrase `GET /delivery-receipts-config` uses; a WR-471 live
+      // enable flips it to a 200 zero snapshot. Counts and a boolean
+      // only: no per-receipt rows and no journal directory path
+      // appear, reading triggers no record or export, counters are
+      // never reset by reading, and the store cannot be enabled or
+      // revised over HTTP. Read-only, no audit event.
+      const snapshot = server.getDeliveryReceiptStats!();
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "delivery receipts are not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, snapshot);
       return;
     }
     if (isQuorumRetentionConfig) {
@@ -33076,6 +33125,14 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       onFailed: callbacks?.onFailed === undefined ? "cleared" : "set",
     };
   };
+
+  // WR-653: delivery-receipt store counters. Always mounted -- the
+  // getter hands back `undefined` exactly when receipts are disabled,
+  // so a WR-471 live enable moves the read-back at once (the WR-586
+  // mount-always precedent). Read live from the queue, so terminal
+  // deliveries and bound revisions move it immediately.
+  server.getDeliveryReceiptStats = (): DeliveryReceiptStats | undefined =>
+    queue.getDeliveryReceiptStats();
 
   // WR-331: live half-open probe revision / removal for one
   // endpoint. Mirrors the WR-319 threshold layer: the queue does

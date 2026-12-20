@@ -336,6 +336,7 @@ import {
   type DeliveryReceiptFilter,
   type DeliveryReceiptOptions,
   type DeliveryReceiptOutcome,
+  type DeliveryReceiptStats,
 } from "./delivery-receipt.ts";
 import {
   LatencyPhasesTracker,
@@ -750,6 +751,7 @@ export type {
   DeliveryReceiptFilter,
   DeliveryReceiptOptions,
   DeliveryReceiptOutcome,
+  DeliveryReceiptStats,
   DeliveryReceiptsConfig,
 } from "./delivery-receipt.ts";
 export { DeliveryReceiptStore } from "./delivery-receipt.ts";
@@ -17655,6 +17657,16 @@ export class RetryQueue {
    */
   getDeliveryReceiptJournalDir(): string | undefined {
     return this.deliveryReceipts?.getJournalDir();
+  }
+
+  /**
+   * WR-653: the delivery-receipt store counters (`stored` ring size,
+   * cumulative `dropped` evictions, `journalEnabled`), or `undefined`
+   * when receipts are disabled. A fresh object per call — mutating it
+   * never moves the store, and reading never resets `dropped`.
+   */
+  getDeliveryReceiptStats(): DeliveryReceiptStats | undefined {
+    return this.deliveryReceipts?.stats();
   }
 
   /**
