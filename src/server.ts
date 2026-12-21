@@ -11815,6 +11815,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/syslog-sink-stats" ||
     // WR-655: live per-endpoint downstream probe rows (stats).
     pathname === "/probe-stats" ||
+    // WR-656: live per-(tenant, endpoint) quota delay counters (stats).
+    pathname === "/quota-stats" ||
     // WR-547: live quorum retention knobs (two tunables).
     pathname === "/quorum-retention-config" ||
     pathname === "/quorum" ||
@@ -15677,6 +15679,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isSyslogSinkStats = pathname === "/syslog-sink-stats";
     // WR-655: live per-endpoint downstream probe rows.
     const isProbeStats = pathname === "/probe-stats";
+    // WR-656: live per-(tenant, endpoint) quota delay counters.
+    const isQuotaStats = pathname === "/quota-stats";
     // WR-547: live quorum retention knobs.
     const isQuorumRetentionConfig = pathname === "/quorum-retention-config";
     const isQuorum = pathname === "/quorum";
@@ -19969,6 +19973,34 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { stats: queue.getProbeStats() });
+      return;
+    }
+    if (isQuotaStats) {
+      // WR-656: live per-(tenant, endpoint) delivery-quota delay
+      // counters -- the rows `queue.getQuotaStats()` returns
+      // (endpoint, `tenant` only on tenant-scoped rows, and `delayed`,
+      // the attempts rescheduled because that endpoint's per-minute
+      // budget was exhausted), wrapped as `{ stats }` like the WR-614
+      // `GET /circuit-stats` table, so the operator can read the
+      // whole delayed-only table in one request; until now the
+      // counters were visible only folded into the health summary as
+      // a per-tenant `quotaDelayed` total or to in-process
+      // `getQuotaStats()` callers, while `GET /endpoint-quota-config`
+      // (WR-566) needs an `endpoint` query parameter per read and
+      // answers the live limit/override, not every delayed pair.
+      // Same operator-token guard as the other operator endpoints
+      // (404 when no operatorToken -- fail closed). No query
+      // parameters. Only pairs that have actually been delayed
+      // appear: an unconfigured quota and a configured-but-never-
+      // exhausted quota both read `{ stats: [] }` with no 404,
+      // because `getQuotaStats()` returns `[]` in both states and
+      // the counters cannot tell them apart (the WR-611/612
+      // empty-array precedent). Counters only: no limit and no
+      // override state (those stay on `GET /endpoint-quota-config`),
+      // reading triggers no dispatch and consumes no quota token,
+      // counters are never reset by reading, and quotas cannot be
+      // enabled or revised over HTTP. Read-only, no audit event.
+      respondJson(res, 200, { stats: queue.getQuotaStats() });
       return;
     }
     if (isQuorumRetentionConfig) {

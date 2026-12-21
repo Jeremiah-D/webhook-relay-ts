@@ -1915,6 +1915,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON downstream probe stats rows (stats).",
   },
   {
+    path: "/quota-stats",
+    pattern: exact("/quota-stats"),
+    methods: ["GET"],
+    summary: "Live per-endpoint quota delay counters",
+    description:
+      "WR-656: the live per-(tenant, endpoint) delivery-quota delay counters (the rows queue.getQuotaStats() returns -- endpoint, tenant only when the row is tenant-scoped (absent for the default tenant), and delayed, the attempts rescheduled because that endpoint's per-minute budget was exhausted), wrapped as { stats } like the WR-614 GET /circuit-stats table; only (tenant, endpoint) pairs that have actually been delayed appear, so an unconfigured quota and a configured-but-never-exhausted quota both read { stats: [] } with no 404 (getQuotaStats() returns [] in both states and they cannot be told apart from the counters -- the WR-611/612 empty-array precedent), and there are no query parameters; until now the counters were visible only folded into GET /health/summary as a per-tenant quotaDelayed total or to in-process getQuotaStats() callers, while GET /endpoint-quota-config (WR-566) reads one endpoint at a time (endpoint query parameter required) and answers the live limit/override, not the whole delayed-only table in one read; counters only -- no limit and no override state appears (those stay on GET /endpoint-quota-config), reading triggers no dispatch and consumes no quota token, counters are never reset by reading, and quotas cannot be enabled or revised over HTTP; read-only, no audit event.",
+    okDescription: "JSON per-endpoint quota delay counter rows (stats).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

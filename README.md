@@ -3072,6 +3072,15 @@ server.removeEndpointQuota("https://payments/hook");      // drop the override, 
   `hasOverride`), 400 without an `endpoint` query parameter and 404
   while endpoint quotas are not configured; the optional `tenant`
   query parameter scopes the read to that tenant's quota instance.
+  The whole delayed-only table reads back on `GET /quota-stats`
+  (WR-656, operator token required) — `{ stats: [{ endpoint,
+  tenant?, delayed }] }`, the rows `getQuotaStats()` returns, with
+  `tenant` present only on tenant-scoped rows. Only pairs that have
+  actually been delayed appear, so an unconfigured quota and a
+  configured-but-never-exhausted one both read `{ stats: [] }` (no
+  404 — the counters cannot tell the two apart). Counters only: no
+  limit or override state, reading consumes no quota token, and
+  counters are never reset by reading.
 
 ## Declarative config snapshots (export / apply / rollback)
 
