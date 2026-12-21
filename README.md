@@ -1588,7 +1588,18 @@ reliability primitives that matter for any signed-payload pipeline.
   the same string[] `server.getProbeEndpoints()` returns, in live order
   (404 when downstream probing is unconfigured; target list only, no
   cadence knobs, no per-endpoint probe counts; read-only, no audit
-  event). The
+  event). The per-endpoint counters read back on `GET /probe-stats`
+  (WR-655, operator token required) — `{ stats: [{ endpoint, success,
+  failure, consecutiveFailures, lastProbeAtMs? }] }`, the rows
+  `getProbeStats()` returns in configured endpoint order, as a flat
+  table like `GET /circuit-stats` (the same fields also fold into
+  `GET /health/summary`). 404 when downstream probing is not
+  configured — a live `reviseProbeEndpoints` enable flips it to a 200
+  reading, and a configured relay whose first round has not run yet
+  reads zero rows with no `lastProbeAtMs`. Counters only: no cadence
+  knobs and no probe-target config beyond the endpoint each row
+  names, reading triggers no probe round, and counters are never
+  reset by reading. The
   circuit breaker keeps its own per-endpoint state, so a re-added
   endpoint starts with fresh probe stats while its breaker state follows
   the old value. An illegal patch throws `RangeError` and leaves the

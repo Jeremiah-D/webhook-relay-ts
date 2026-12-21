@@ -11813,6 +11813,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/delivery-receipts-stats" ||
     // WR-654: audit-event syslog sink delivery counters (stats).
     pathname === "/syslog-sink-stats" ||
+    // WR-655: live per-endpoint downstream probe rows (stats).
+    pathname === "/probe-stats" ||
     // WR-547: live quorum retention knobs (two tunables).
     pathname === "/quorum-retention-config" ||
     pathname === "/quorum" ||
@@ -15673,6 +15675,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDeliveryReceiptsStats = pathname === "/delivery-receipts-stats";
     // WR-654: audit-event syslog sink delivery counters.
     const isSyslogSinkStats = pathname === "/syslog-sink-stats";
+    // WR-655: live per-endpoint downstream probe rows.
+    const isProbeStats = pathname === "/probe-stats";
     // WR-547: live quorum retention knobs.
     const isQuorumRetentionConfig = pathname === "/quorum-retention-config";
     const isQuorum = pathname === "/quorum";
@@ -19931,6 +19935,42 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       respondJson(res, 200, syslogSink.stats());
       return;
     }
+    if (isProbeStats) {
+      // WR-655: live per-endpoint downstream health-probe counters --
+      // the rows `queue.getProbeStats()` returns (endpoint, cumulative
+      // `success` / `failure`, the `consecutiveFailures` streak, and
+      // `lastProbeAtMs` once a round has completed for that endpoint),
+      // in configured endpoint order, wrapped as `{ stats }` like the
+      // WR-614 `GET /circuit-stats` table, so the operator can confirm
+      // out of process whether each probed downstream is actually
+      // answering and how long its current failure streak is; until
+      // now the rows were visible only folded into the health summary
+      // or to in-process `getProbeStats()` callers, while the config
+      // read-backs on `GET /probe` (WR-529) and
+      // `GET /probe-endpoints-config` (WR-575) say how often probing
+      // runs and which targets it covers, not what the rounds found.
+      // Same operator-token guard as the other operator endpoints
+      // (404 when no operatorToken -- fail closed). No query
+      // parameters. Unconfigured is determined via
+      // `queue.getProbeConfig()`: `getProbeStats()` returns `[]` both
+      // when probing was never configured and when it is configured
+      // but no round has run yet, so the empty array cannot be the
+      // signal -- the config getter is `undefined` exactly in the
+      // unconfigured case, which 404s with the same phrase `GET
+      // /probe` uses; a live `reviseProbeEndpoints` enable (WR-466)
+      // flips it to a 200 reading (zero rows, no `lastProbeAtMs`,
+      // until the first round completes). Counters only: no cadence
+      // knobs and no probe-target config beyond the endpoint each row
+      // names, reading triggers no probe round, counters are never
+      // reset by reading, and probing cannot be enabled or revised
+      // over HTTP. Read-only, no audit event.
+      if (queue.getProbeConfig() === undefined) {
+        respondJson(res, 404, { error: "downstream probing is not configured" });
+        return;
+      }
+      respondJson(res, 200, { stats: queue.getProbeStats() });
+      return;
+    }
     if (isQuorumRetentionConfig) {
       // WR-547: live quorum fan-out retention knobs — the same two
       // tunables `server.getQuorumRetention()` returns, so the
@@ -20370,7 +20410,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // unconfigured signal. Read-only, no audit event. The response
       // is the list verbatim — bare target URLs only, no cadence
       // knobs (those stay on GET /probe, WR-529) and no per-endpoint
-      // probe counters (those stay on `getProbeStats()`). A revision
+      // probe counters (those read back on `GET /probe-stats`,
+      // WR-655). A revision
       // (WR-356) or an enable (WR-466) moves this read-back
       // immediately; a patch that would empty the list is refused by
       // the retune guard, so the list never reads back `[]` while

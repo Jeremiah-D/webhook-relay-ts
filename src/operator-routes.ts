@@ -1906,6 +1906,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "JSON syslog sink delivery counters ({ sent, failedAttempts, deadLetters }).",
   },
   {
+    path: "/probe-stats",
+    pattern: exact("/probe-stats"),
+    methods: ["GET"],
+    summary: "Live downstream probe stats",
+    description:
+      "WR-655: the live per-endpoint downstream health-probe counters (the rows queue.getProbeStats() returns -- endpoint, cumulative success, cumulative failure, the consecutiveFailures streak, and lastProbeAtMs once a round has completed for that endpoint -- in configured endpoint order), wrapped as { stats } like the WR-614 GET /circuit-stats table; no query parameters; 404 { error: \"downstream probing is not configured\" } when downstream probing is not configured (the same phrase GET /probe (WR-529) and GET /probe-endpoints-config (WR-575) use -- determined via queue.getProbeConfig(), since getProbeStats() returns [] in both the unconfigured and the configured-but-no-round-yet cases), while a live reviseProbeEndpoints enable (WR-466) flips it to a 200 reading and a configured relay whose first round has not run yet reads zero rows with no lastProbeAtMs, so whether each probed downstream is actually answering -- and how long its current failure streak is -- is confirmable out of process as a flat table instead of only folded into GET /health/summary or from in-process getProbeStats() calls (the config read-backs say how often probing runs and which targets it covers, not what the rounds found); counters only -- no cadence knobs and no probe-target config beyond the endpoint each row names, reading triggers no probe round, counters are never reset by reading, and probing cannot be enabled or revised over HTTP; read-only, no audit event.",
+    okDescription: "JSON downstream probe stats rows (stats).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],
