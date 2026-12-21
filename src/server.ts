@@ -11820,6 +11820,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/quota-stats" ||
     // WR-657: live per-endpoint compression byte savings (stats).
     pathname === "/compression-stats" ||
+    // WR-658: live per-endpoint hedge counters (stats).
+    pathname === "/hedge-stats" ||
     // WR-547: live quorum retention knobs (two tunables).
     pathname === "/quorum-retention-config" ||
     pathname === "/quorum" ||
@@ -15686,6 +15688,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isQuotaStats = pathname === "/quota-stats";
     // WR-657: live per-endpoint compression byte savings.
     const isCompressionStats = pathname === "/compression-stats";
+    // WR-658: live per-endpoint hedge counters.
+    const isHedgeStats = pathname === "/hedge-stats";
     // WR-547: live quorum retention knobs.
     const isQuorumRetentionConfig = pathname === "/quorum-retention-config";
     const isQuorum = pathname === "/quorum";
@@ -16601,8 +16605,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // signal — unlike the conditionally-mounted getters, there is no
       // absent-getter case here. Read-only, no audit event. The
       // response carries the one knob only — a plain number, no
-      // per-endpoint hedge rows (those stay on the
-      // `relay_hedged_total{endpoint}` counter, a separate item). A
+      // per-endpoint hedge rows (those are on `GET /hedge-stats`,
+      // WR-658). A
       // revision (WR-336) or a live enable (WR-486) moves this
       // read-back immediately.
       const hedgeDelayMs = server.getHedgeDelayMs?.();
@@ -20039,6 +20043,35 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       respondJson(res, 200, {
         stats: defaultSender?.compressionStats.stats() ?? [],
       });
+      return;
+    }
+    if (isHedgeStats) {
+      // WR-658: live per-endpoint tail-latency hedge counters -- the
+      // rows `HedgeMetrics.stats()` returns (endpoint and `hedges`,
+      // the cumulative hedged attempts launched against that
+      // endpoint, in first-seen order), wrapped as `{ stats }` like
+      // the WR-614 `GET /circuit-stats` table, so the operator can
+      // check as JSON how often hedging actually fires -- the data
+      // that says whether `hedgeDelayMs` is too aggressive; until
+      // now the counters were visible only as the Prometheus
+      // `relay_hedged_total` counter on `GET /metrics` or to
+      // in-process `HedgeMetrics.stats()` callers, while
+      // `GET /hedge-delay-config` (WR-550) reads back only the
+      // `hedgeDelayMs` knob. Same operator-token guard as the other
+      // operator endpoints (404 when no operatorToken -- fail
+      // closed). No query parameters. Only endpoints that have
+      // actually hedged appear: the counter is always created (even
+      // with hedging never configured, and a runtime enable via
+      // WR-486 writes into the same instance), so an unconfigured
+      // relay and a configured-but-never-hedged relay both read
+      // `{ stats: [] }` with no 404 (the WR-611/612 empty-array
+      // precedent). Counters only: no `hedgeDelayMs` or hedgeable
+      // scope (those stay on `GET /hedge-delay-config`), no
+      // loser-cancellation detail, reading launches no hedge and no
+      // dispatch, counters are never reset by reading, and hedging
+      // cannot be enabled or revised over HTTP. Read-only, no audit
+      // event.
+      respondJson(res, 200, { stats: hedgeMetrics.stats() });
       return;
     }
     if (isQuorumRetentionConfig) {

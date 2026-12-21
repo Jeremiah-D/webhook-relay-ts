@@ -3699,7 +3699,16 @@ createRelayServer({
   (`targetUrl`, `hedgeDelayMs`); `relay_hedged_total{endpoint}`
   counts hedges (activity-gated, absent when the feature never fires);
   a delivery that hedged carries `hedged: true` on its `delivered`
-  delivery event and audit line.
+  delivery event and audit line. The same per-endpoint counters read
+  back as JSON on operator `GET /hedge-stats` (WR-658, operator token
+  required) — `{ stats: [{ endpoint, hedges }] }`, the rows
+  `HedgeMetrics.stats()` returns, in first-seen order. Only endpoints
+  that have actually hedged appear, so an unconfigured relay and a
+  configured-but-never-hedged one both read `{ stats: [] }` (no 404).
+  Counters only: no `hedgeDelayMs` or hedgeable scope (those stay on
+  `GET /hedge-delay-config`), no loser-cancellation detail, and
+  counters are never reset by reading — the firing frequency is the
+  calibration data for whether `hedgeDelayMs` is too aggressive.
 - **Also a library primitive** — `createHedgedSender(inner, opts)`
   wraps any `Sender` (the default sender or a custom one); custom
   senders that ignore the `signal` option degrade to abandon-the-loser

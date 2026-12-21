@@ -1933,6 +1933,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON per-endpoint compression byte-savings rows (stats).",
   },
   {
+    path: "/hedge-stats",
+    pattern: exact("/hedge-stats"),
+    methods: ["GET"],
+    summary: "Live per-endpoint hedge counters",
+    description:
+      "WR-658: the live per-endpoint tail-latency hedge counters (the rows HedgeMetrics.stats() returns -- endpoint and hedges, the cumulative hedged attempts launched against that endpoint, in first-seen order), wrapped as { stats } like the WR-614 GET /circuit-stats table; no query parameters; only endpoints that have actually hedged appear, and the counter is always created (even with hedging never configured), so an unconfigured relay and a configured-but-never-hedged relay both read { stats: [] } with no 404 (the WR-611/612 empty-array precedent); until now the counters were visible only as the Prometheus relay_hedged_total counter on GET /metrics or to in-process HedgeMetrics.stats() callers, while GET /hedge-delay-config (WR-550) reads back only the hedgeDelayMs knob and explicitly no per-endpoint hedge rows, so how often hedging actually fires -- the data that says whether hedgeDelayMs is too aggressive -- could not be checked as JSON out of process; counters only -- no hedgeDelayMs or hedgeable scope appears (those stay on GET /hedge-delay-config), no loser-cancellation detail is returned, reading launches no hedge and no dispatch, counters are never reset by reading, and hedging cannot be enabled or revised over HTTP; read-only, no audit event.",
+    okDescription: "JSON per-endpoint hedge counter rows (stats).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

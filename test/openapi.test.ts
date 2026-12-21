@@ -190,6 +190,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/probe-stats", ["GET"]],
   ["/quota-stats", ["GET"]],
   ["/compression-stats", ["GET"]],
+  ["/hedge-stats", ["GET"]],
   ["/failover", ["GET"]],
   ["/proxy-health", ["GET"]],
   ["/phase-timeouts", ["GET"]],
