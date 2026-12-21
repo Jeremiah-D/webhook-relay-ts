@@ -190,6 +190,21 @@ async function waitForStats(
   }
 }
 
+// The gate increments `checked` when it allows a delivery, before the
+// HTTP request is made, so `checked === 1` does not imply the
+// downstream has recorded the hit yet (CI run 50721881078 caught
+// exactly that gap under full-suite load). Wait for the hit itself.
+async function waitForHits(hits: string[], count: number): Promise<void> {
+  const deadline = Date.now() + 5000;
+  while (hits.length < count) {
+    assert.ok(
+      Date.now() < deadline,
+      `downstream never recorded ${count} hit(s): saw ${hits.length}`
+    );
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
 describe("WR-649 GET /egress-residency-stats operator route", () => {
   const extra: Spawned[] = [];
   // The sandbox sets an egress proxy (HTTP(S)_PROXY); bypass it for
@@ -265,6 +280,7 @@ describe("WR-649 GET /egress-residency-stats operator route", () => {
     await postHook(live.port, "tenant-eu");
     const { body } = await waitForStats(live.port, (s) => s.checked === 1);
     assert.deepEqual(body, { checked: 1, blocked: 0, blocksByCountry: {} });
+    await waitForHits(live.hits, 1);
     assert.equal(live.hits.length, 1, "the DE target received the delivery");
   });
 
@@ -309,6 +325,7 @@ describe("WR-649 GET /egress-residency-stats operator route", () => {
     await postHook(live.port, "tenant-eu");
     const { body } = await waitForStats(live.port, (s) => s.checked === 1);
     assert.deepEqual(body, { checked: 1, blocked: 1, blocksByCountry: { US: 1 } });
+    await waitForHits(live.hits, 1);
     assert.equal(live.hits.length, 1, "the relaxed delivery reached the downstream");
     const again = await fetchStats(live.port);
     assert.deepEqual(again.body, body);
