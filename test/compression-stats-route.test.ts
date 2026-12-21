@@ -234,6 +234,9 @@ describe("WR-657 GET /compression-stats operator route", () => {
       "doubled cumulative savings"
     );
     assert.equal(rows[0].endpoint, down.target);
+    // Savings are noted at compression time, possibly before the
+    // second capture lands downstream; wait for it before counting.
+    await waitFor(() => down.captured.length >= 2, "second downstream capture");
     assert.equal(down.captured.length, 2);
   });
 
@@ -284,6 +287,17 @@ describe("WR-657 GET /compression-stats operator route", () => {
     });
     await deliver(made.port, LARGE);
     const first = await waitForStats(made.port, (r) => r.length === 1, "one savings row");
+    // The savings row is noted at compression time, before the
+    // `delivered` audit line lands; wait for that line so the audit
+    // snapshot below cannot race the in-flight delivery (CI flake:
+    // auditBefore read 1, then `delivered` made it 2 mid-read).
+    await waitFor(
+      () =>
+        (made.audit.readAll() as Array<Record<string, unknown>>).some(
+          (e) => e.event === "delivered"
+        ),
+      "delivered audit line"
+    );
     const auditBefore = (made.audit.readAll() as unknown[]).length;
     const second = await fetchStats(made.port);
     assert.deepEqual(second, first);
