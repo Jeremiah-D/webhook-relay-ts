@@ -5873,6 +5873,16 @@ const server = createRelayServer({
   guarded path engages on the HTTP/1.1 and HTTP/2 transports only —
   WebSocket deliveries keep their RFC 7692 permessage-deflate story and
   never pass through here. Invalid values throw `RangeError` at startup.
+  The same per-endpoint savings read back as JSON on operator
+  `GET /compression-stats` (WR-657, operator token required) —
+  `{ stats: [{ endpoint, bytesSaved }] }`, the rows
+  `sender.compressionStats.stats()` returns, in first-seen order.
+  Only endpoints that have actually saved bytes appear, so an
+  unconfigured relay, a configured-but-never-compressed one, and a
+  relay running a custom sender (which bypasses the built-in
+  compression paths) all read `{ stats: [] }` (no 404). Counters
+  only: no threshold or whitelist state, no payload content, and
+  counters are never reset by reading.
 - **Inbound** — a webhook posted with `Content-Encoding: gzip` is
   decompressed *after* signature verification (the signature covers the
   raw wire bytes the sender signed) and *before* version routing, replay

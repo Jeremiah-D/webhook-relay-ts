@@ -1924,6 +1924,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON per-endpoint quota delay counter rows (stats).",
   },
   {
+    path: "/compression-stats",
+    pattern: exact("/compression-stats"),
+    methods: ["GET"],
+    summary: "Live per-endpoint compression byte savings",
+    description:
+      "WR-657: the live per-endpoint outbound-compression byte savings (the rows the default sender's OutboundCompressionTracker.stats() returns -- endpoint and bytesSaved, the cumulative wire bytes guarded gzip/brotli compression has saved on transmissions to that endpoint, in first-seen order), wrapped as { stats } like the WR-614 GET /circuit-stats table; no query parameters; only endpoints that have actually saved bytes appear, and the tracker is always created with the default sender (even with no compression endpoint configured), so an unconfigured relay, a configured-but-never-compressed relay, and a relay running a custom sender (which bypasses the built-in compression paths entirely) all read { stats: [] } with no 404 (the WR-611/612 empty-array precedent); until now the savings were visible only as the Prometheus relay_compressed_bytes_saved_total counter on GET /metrics or to in-process sender.compressionStats.stats() callers, so the per-endpoint bandwidth saving could not be checked as JSON out of process; counters only -- no threshold, whitelist, or other compression config appears (those stay on GET /compress-outbound-config), no payload content is returned, reading triggers no compression and no dispatch, counters are never reset by reading, and compression cannot be enabled or revised over HTTP; read-only, no audit event.",
+    okDescription: "JSON per-endpoint compression byte-savings rows (stats).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

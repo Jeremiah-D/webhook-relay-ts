@@ -2983,7 +2983,8 @@ export interface PooledSender extends Sender {
   /**
    * WR-75/WR-142: cumulative per-endpoint byte savings from guarded gzip
    * (WR-75) and brotli (WR-142) compression; rendered into `GET /metrics`
-   * as `relay_compressed_bytes_saved_total`.
+   * as `relay_compressed_bytes_saved_total`, and read back as JSON rows
+   * on operator `GET /compression-stats` (WR-657).
    */
   compressionStats: OutboundCompressionTracker;
   /**
@@ -11817,6 +11818,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/probe-stats" ||
     // WR-656: live per-(tenant, endpoint) quota delay counters (stats).
     pathname === "/quota-stats" ||
+    // WR-657: live per-endpoint compression byte savings (stats).
+    pathname === "/compression-stats" ||
     // WR-547: live quorum retention knobs (two tunables).
     pathname === "/quorum-retention-config" ||
     pathname === "/quorum" ||
@@ -15681,6 +15684,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isProbeStats = pathname === "/probe-stats";
     // WR-656: live per-(tenant, endpoint) quota delay counters.
     const isQuotaStats = pathname === "/quota-stats";
+    // WR-657: live per-endpoint compression byte savings.
+    const isCompressionStats = pathname === "/compression-stats";
     // WR-547: live quorum retention knobs.
     const isQuorumRetentionConfig = pathname === "/quorum-retention-config";
     const isQuorum = pathname === "/quorum";
@@ -20001,6 +20006,39 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // counters are never reset by reading, and quotas cannot be
       // enabled or revised over HTTP. Read-only, no audit event.
       respondJson(res, 200, { stats: queue.getQuotaStats() });
+      return;
+    }
+    if (isCompressionStats) {
+      // WR-657: live per-endpoint outbound-compression byte savings
+      // -- the rows the default sender's
+      // `OutboundCompressionTracker.stats()` returns (endpoint and
+      // `bytesSaved`, the cumulative wire bytes guarded gzip/brotli
+      // compression has saved on transmissions to that endpoint, in
+      // first-seen order), wrapped as `{ stats }` like the WR-614
+      // `GET /circuit-stats` table, so the operator can check the
+      // per-endpoint bandwidth saving as JSON; until now the savings
+      // were visible only as the Prometheus
+      // `relay_compressed_bytes_saved_total` counter on
+      // `GET /metrics` or to in-process
+      // `sender.compressionStats.stats()` callers. Same
+      // operator-token guard as the other operator endpoints (404
+      // when no operatorToken -- fail closed). No query parameters.
+      // Only endpoints that have actually saved bytes appear: the
+      // tracker is always created with the default sender (even with
+      // no compression endpoint configured), so an unconfigured
+      // relay and a configured-but-never-compressed relay both read
+      // `{ stats: [] }` with no 404, and a custom sender -- which
+      // bypasses the built-in compression paths entirely, leaving
+      // `defaultSender` undefined -- reads the same empty table
+      // (the WR-611/612 empty-array precedent). Counters only: no
+      // threshold, whitelist, or other compression config (those
+      // stay on `GET /compress-outbound-config`), no payload
+      // content, reading triggers no compression and no dispatch,
+      // counters are never reset by reading, and compression cannot
+      // be enabled or revised over HTTP. Read-only, no audit event.
+      respondJson(res, 200, {
+        stats: defaultSender?.compressionStats.stats() ?? [],
+      });
       return;
     }
     if (isQuorumRetentionConfig) {
