@@ -11811,6 +11811,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/audit-sink-stats" ||
     // WR-653: delivery-receipt store counters (stats).
     pathname === "/delivery-receipts-stats" ||
+    // WR-654: audit-event syslog sink delivery counters (stats).
+    pathname === "/syslog-sink-stats" ||
     // WR-547: live quorum retention knobs (two tunables).
     pathname === "/quorum-retention-config" ||
     pathname === "/quorum" ||
@@ -15669,6 +15671,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isAuditSinkStats = pathname === "/audit-sink-stats";
     // WR-653: delivery-receipt store counters.
     const isDeliveryReceiptsStats = pathname === "/delivery-receipts-stats";
+    // WR-654: audit-event syslog sink delivery counters.
+    const isSyslogSinkStats = pathname === "/syslog-sink-stats";
     // WR-547: live quorum retention knobs.
     const isQuorumRetentionConfig = pathname === "/quorum-retention-config";
     const isQuorum = pathname === "/quorum";
@@ -19850,8 +19854,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // Counts only: no target URL, no signing key, and no cursor
       // offset appears, reading triggers no poll or POST, counters
       // are never reset by reading, and the sink cannot be enabled,
-      // revised, or disabled over HTTP. The syslog twin stays
-      // unexposed for now. Read-only, no audit event.
+      // revised, or disabled over HTTP. The syslog twin reads back
+      // the same way on `GET /syslog-sink-stats` (WR-654).
+      // Read-only, no audit event.
       if (auditSink === undefined) {
         respondJson(res, 404, { error: "audit sink is not configured" });
         return;
@@ -19891,6 +19896,39 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, snapshot);
+      return;
+    }
+    if (isSyslogSinkStats) {
+      // WR-654: audit-event syslog sink delivery counters -- the
+      // object `syslogSink.stats()` returns (sent / failedAttempts /
+      // deadLetters), returned verbatim with no wrapper (the
+      // WR-643/645/646/647/648/652 scalar precedent, same shape as
+      // the webhook twin on `GET /audit-sink-stats`) so the operator
+      // can confirm out of process whether the SIEM syslog chain is
+      // actually delivering -- until now visible only to in-process
+      // stats() callers, with no Prometheus series at all, and the
+      // config read-back on `GET /syslog-sink` (WR-511) says which
+      // collector the sink points at but not whether anything
+      // arrived. deadLetters is the first alarm surface for a broken
+      // SIEM chain: each one is an audit event that exhausted its
+      // retries and was skipped, leaving a hole in the forwarded
+      // stream. Same operator-token guard as the other operator
+      // endpoints (404 when no operatorToken -- fail closed). No
+      // query parameters. The sink cell is `undefined` exactly when
+      // no sink is configured (never configured, or disabled via
+      // `disableSyslogSink`), so that 404s with the same phrase
+      // `GET /syslog-sink` uses; a live enable flips it to a 200
+      // reading (all zeros until the first event forwards -- the
+      // enable event itself is the first). Counts only: no
+      // collector host or port and no cursor offset appears,
+      // reading triggers no poll or send, counters are never reset
+      // by reading, and the sink cannot be enabled, revised, or
+      // disabled over HTTP. Read-only, no audit event.
+      if (syslogSink === undefined) {
+        respondJson(res, 404, { error: "syslog sink is not configured" });
+        return;
+      }
+      respondJson(res, 200, syslogSink.stats());
       return;
     }
     if (isQuorumRetentionConfig) {

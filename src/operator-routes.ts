@@ -1896,6 +1896,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "JSON delivery receipt store counters ({ stored, dropped, journalEnabled }).",
   },
   {
+    path: "/syslog-sink-stats",
+    pattern: exact("/syslog-sink-stats"),
+    methods: ["GET"],
+    summary: "Syslog sink delivery counters",
+    description:
+      "WR-654: the audit-event syslog sink delivery counters (the object SyslogAuditSink.stats() returns -- sent (events whose frame the collector accepted: a completed TCP write or a UDP datagram handed to the kernel), failedAttempts (failed send attempts, connect/write errors and timeouts including the final attempts of dead-lettered events), deadLetters (events that exhausted maxAttempts, were recorded as audit_sink_dead_letter with sink syslog, and were skipped, leaving a hole in the forwarded stream) -- returned verbatim with no wrapper, the same shape as the webhook twin on GET /audit-sink-stats (WR-652)); no query parameters; 404 { error: \"syslog sink is not configured\" } when no sink is configured (never configured, or disabled via disableSyslogSink), while a live enableSyslogSink flips it to a 200 reading, so whether the SIEM syslog chain is actually delivering -- and deadLetters, the first alarm surface for a broken chain -- is confirmable out of process in one read instead of only from in-process stats() calls (there is no Prometheus series for the sink, and the config read-back on GET /syslog-sink (WR-511) says which collector the sink points at but not whether anything arrived); counts only -- no collector host or port and no cursor offset appears, reading triggers no poll or send, counters are never reset by reading, and the sink cannot be enabled, revised, or disabled over HTTP; read-only, no audit event.",
+    okDescription:
+      "JSON syslog sink delivery counters ({ sent, failedAttempts, deadLetters }).",
+  },
+  {
     path: "/failover",
     pattern: exact("/failover"),
     methods: ["GET"],

@@ -7757,7 +7757,19 @@ log or re-calling `enableSyslogSink` (which throws when already
 enabled). Read-only: enabling/revising/disabling still go through the
 programmatic methods. 404 when the sink is not configured, and
 fail-closed 404 without an operator credential; the snapshot is a
-fresh object, so mutating the response never moves the live sink.
+fresh object, so mutating the response never moves the live sink. The
+delivery counters read back the same way on `GET /syslog-sink-stats`
+(WR-654, operator token required) — `{ sent, failedAttempts,
+deadLetters }` verbatim, the same object `sink.stats()` returns and
+the same shape as the webhook twin on `GET /audit-sink-stats`
+(WR-652) (there is no Prometheus series for the sink, and the config
+read-back says which collector it points at, not whether anything
+arrived; `deadLetters` is the first alarm surface for a broken SIEM
+chain, each one an event that exhausted its retries and was
+skipped). 404 when no sink is configured — a live `enableSyslogSink`
+flips it to a 200 reading, a `disableSyslogSink` flips it back.
+Counts only: no collector host or port and no cursor offset appears,
+and reading never resets the counters.
 
 - **Same outbox contract as the webhook sink** — background tail
   worker, byte-offset cursor file (atomic tmp+rename, survives
