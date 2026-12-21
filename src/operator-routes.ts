@@ -2000,6 +2000,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/operator-audit-stats",
+    pattern: exact("/operator-audit-stats"),
+    methods: ["GET"],
+    summary: "Operator audit ledger capacity",
+    description:
+      "WR-659: the operator audit ledger size and bound (the object OperatorAuditLog.stats() returns -- entries, the live ledger length, and maxEntries, the ring bound past which the oldest entries are evicted), returned directly with no wrapper; no query parameters; the log instance is always constructed, so a fresh relay reads { entries: 0, maxEntries } with no 404; until now the capacity was visible only to in-process OperatorAuditLog.stats() callers, while GET /operator-audit (WR-197) returns entry contents only, so how full the ledger is -- and how close it is to evicting history -- could not be checked as JSON out of process; capacity only -- no entry contents are returned (those stay on GET /operator-audit), the ring capacity and eviction cannot be revised over HTTP, and the read itself records no audit event, so reading the ledger never enters the ledger; read-only, no audit event.",
+    okDescription: "JSON ledger size and bound (entries, maxEntries).",
+  },
+  {
     path: "/watermarks",
     pattern: exact("/watermarks"),
     methods: ["GET"],

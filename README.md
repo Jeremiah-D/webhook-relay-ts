@@ -3197,6 +3197,16 @@ Idempotent no-ops (re-pausing a paused endpoint) are still recorded, with
 `before` equal to `after`, so the ledger is a faithful record of what the
 operator asked for.
 
+The ledger's size and bound read back as JSON on operator
+`GET /operator-audit-stats` (WR-659, operator token required) —
+`{ entries, maxEntries }`, the object `OperatorAuditLog.stats()` returns,
+with no wrapper. The log is always constructed, so a fresh relay reads
+`{ entries: 0, maxEntries: 10000 }` (no 404). Capacity only: no entry
+contents (those stay on `GET /operator-audit`), the ring capacity cannot
+be revised over HTTP, and the read itself records no audit event —
+reading the ledger never enters the ledger, so `entries` only moves when
+an operator mutation is recorded.
+
 ## Endpoint pause/resume (operator switch)
 
 An operator hold on a downstream: while an endpoint is paused, its

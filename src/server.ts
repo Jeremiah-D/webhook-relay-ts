@@ -11887,6 +11887,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/usage" ||
     // WR-197: centralized operator action audit log.
     pathname === "/operator-audit" ||
+    // WR-659: operator audit ledger size and bound (stats).
+    pathname === "/operator-audit-stats" ||
     // WR-185: per-endpoint delivery watermark snapshot.
     pathname === "/watermarks" ||
     pathname === "/health/summary" ||
@@ -15725,6 +15727,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isPhaseTimeouts = pathname === "/phase-timeouts";
     const isUsage = pathname === "/usage";
     const isOperatorAudit = pathname === "/operator-audit";
+    // WR-659: operator audit ledger size and bound.
+    const isOperatorAuditStats = pathname === "/operator-audit-stats";
     const isWatermarks = pathname === "/watermarks";
     const isHealthSummary = pathname === "/health/summary";
     const isEvents = pathname === "/events";
@@ -20803,6 +20807,29 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         ...(limit !== undefined ? { limit } : {}),
       });
       respondJson(res, 200, { entries });
+      return;
+    }
+    if (isOperatorAuditStats) {
+      // WR-659: operator audit ledger size and bound -- the object
+      // `OperatorAuditLog.stats()` returns (`entries`, the live
+      // ledger length, and `maxEntries`, the ring bound past which
+      // the oldest entries are evicted), returned directly with no
+      // wrapper, so the operator can check as JSON how full the
+      // ledger is and how close it is to evicting history; until now
+      // the capacity was visible only to in-process
+      // `OperatorAuditLog.stats()` callers, while
+      // `GET /operator-audit` (WR-197) returns entry contents only.
+      // Same operator-token guard as the other operator endpoints
+      // (404 when no operator credential -- fail closed); the read
+      // scope suffices. No query parameters. The log instance is
+      // always constructed, so a fresh relay reads
+      // `{ entries: 0, maxEntries }` with no 404. Capacity only: no
+      // entry contents are returned (those stay on
+      // `GET /operator-audit`), the ring capacity and eviction
+      // cannot be revised over HTTP, and the read itself records no
+      // audit event -- reading the ledger never enters the ledger.
+      // Read-only, no audit event.
+      respondJson(res, 200, operatorAuditLog.stats());
       return;
     }
     if (isWatermarks) {
