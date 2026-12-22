@@ -2009,6 +2009,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON ledger size and bound (entries, maxEntries).",
   },
   {
+    path: "/adaptive-inbound-stats",
+    pattern: exact("/adaptive-inbound-stats"),
+    methods: ["GET"],
+    summary: "Adaptive inbound rate-limit throttle state",
+    description:
+      "WR-660: the live adaptive inbound rate-limit throttle state (the object InboundRateLimiter.adaptiveStats() returns -- enabled, throttled, effectivePerEndpointPerSecond, and pendingDepth, the retry queue depth driving the throttle), returned directly with no wrapper; no query parameters; 404 { error: \"adaptive inbound rate limiting is not configured\" } when rateLimit.adaptiveInbound is not configured (including a relay with no rateLimit at all, matching the section's absence from GET /health/summary); until now the state was visible only folded into GET /health/summary as inboundRateLimit or to in-process adaptiveStats() callers, so whether intake is currently throttled -- and to what effective per-endpoint budget -- could not be checked as its own JSON read out of process; state only -- no queueDepthHigh/queueDepthLow/minPerEndpointPerSecond knobs and no per-IP or per-endpoint bucket state, reading consumes no rate-limit token (no take()) and dispatches nothing, and the throttle cannot be enabled or revised over HTTP; read-only, no audit event.",
+    okDescription: "JSON throttle state (enabled, throttled, effectivePerEndpointPerSecond, pendingDepth).",
+  },
+  {
     path: "/watermarks",
     pattern: exact("/watermarks"),
     methods: ["GET"],

@@ -11889,6 +11889,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/operator-audit" ||
     // WR-659: operator audit ledger size and bound (stats).
     pathname === "/operator-audit-stats" ||
+    // WR-660: adaptive inbound rate-limit throttle state (stats).
+    pathname === "/adaptive-inbound-stats" ||
     // WR-185: per-endpoint delivery watermark snapshot.
     pathname === "/watermarks" ||
     pathname === "/health/summary" ||
@@ -15729,6 +15731,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isOperatorAudit = pathname === "/operator-audit";
     // WR-659: operator audit ledger size and bound.
     const isOperatorAuditStats = pathname === "/operator-audit-stats";
+    // WR-660: adaptive inbound rate-limit throttle state.
+    const isAdaptiveInboundStats = pathname === "/adaptive-inbound-stats";
     const isWatermarks = pathname === "/watermarks";
     const isHealthSummary = pathname === "/health/summary";
     const isEvents = pathname === "/events";
@@ -20830,6 +20834,37 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // audit event -- reading the ledger never enters the ledger.
       // Read-only, no audit event.
       respondJson(res, 200, operatorAuditLog.stats());
+      return;
+    }
+    if (isAdaptiveInboundStats) {
+      // WR-660: adaptive inbound rate-limit throttle state -- the
+      // object `InboundRateLimiter.adaptiveStats()` returns
+      // (`enabled`, `throttled`, `effectivePerEndpointPerSecond`,
+      // and `pendingDepth`, the retry queue depth driving the
+      // throttle), returned directly with no wrapper, so the
+      // operator can check as JSON whether intake is currently
+      // throttled and to what effective per-endpoint budget; until
+      // now the state was visible only folded into
+      // `GET /health/summary` as `inboundRateLimit` or to
+      // in-process `adaptiveStats()` callers. Same operator-token
+      // guard as the other operator endpoints (404 when no
+      // operator credential -- fail closed); the read scope
+      // suffices. No query parameters. When
+      // `rateLimit.adaptiveInbound` is not configured (including
+      // no `rateLimit` at all) the endpoint 404s, matching the
+      // section's absence from the health summary. State only: no
+      // threshold/floor knobs and no bucket state are returned,
+      // reading consumes no rate-limit token (no `take()`) and
+      // dispatches nothing, and the throttle cannot be enabled or
+      // revised over HTTP. Read-only, no audit event.
+      const stats = rateLimiter?.adaptiveStats();
+      if (stats === undefined || !stats.enabled) {
+        respondJson(res, 404, {
+          error: "adaptive inbound rate limiting is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, stats);
       return;
     }
     if (isWatermarks) {

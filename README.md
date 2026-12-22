@@ -1175,8 +1175,14 @@ reliability primitives that matter for any signed-payload pipeline.
   `retry-after` semantics are unchanged (computed against the effective
   budget), and the current effective budget is exposed via
   `InboundRateLimiter.adaptiveStats()` and the operator `GET /health/summary`
-  (`inboundRateLimit`). Injectable clock for
-  deterministic tests.
+  (`inboundRateLimit`). The throttle state also reads back on its own as
+  JSON on operator `GET /adaptive-inbound-stats` (WR-660, operator token
+  required) — `{ enabled, throttled, effectivePerEndpointPerSecond,
+  pendingDepth }`, the object `adaptiveStats()` returns, with no wrapper;
+  it answers 404 while `rateLimit.adaptiveInbound` is unconfigured.
+  State only: no threshold/floor knobs, reading consumes no rate-limit
+  token, and the throttle cannot be enabled or revised over HTTP.
+  Injectable clock for deterministic tests.
 - `src/tenant-inbound-ratelimit.ts` — per-tenant inbound rate limiting
   (`InboundTenantRateLimiter`): one token bucket per `x-tenant-id`
   guarding the webhook intake — the inbound counterpart to the WR-22
