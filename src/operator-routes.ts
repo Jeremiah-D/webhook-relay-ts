@@ -2027,6 +2027,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON journal stats (enabled, recovered, corruptLines, journalErrors, pendingLines).",
   },
   {
+    path: "/s3-offload-stats",
+    pattern: exact("/s3-offload-stats"),
+    methods: ["GET"],
+    summary: "S3 cold-backup offload lane stats",
+    description:
+      "WR-662: the three S3 cold-backup lanes' live counts in one read -- archive, audit, and deadLetter, each the object that lane's offloader .stats returns (uploaded, segments or entries successfully uploaded, uploadFailures, failed attempts counted and retried on the next scan, and pending, currently awaiting upload) -- the same shape GET /health/summary folds in as s3Offload, returned directly with no wrapper; no query parameters; a lane is absent from the object when that lane is unconfigured, and 404 { error: \"s3 offload is not configured\" } when no lane is configured at all; until now the counts were visible only folded into GET /health/summary, while the /archive-s3-sink and /deadletter-s3-sink reads carry config snapshots with no counts, so whether a cold-backup lane is backlogged or failing could not be checked as its own JSON read out of process; counts only -- no endpoint, bucket, key prefix, or secret material is returned, reading triggers no scan and no upload and changes no offload rhythm, and lanes cannot be enabled or revised over HTTP; read-only, no audit event.",
+    okDescription: "JSON S3 offload stats (archive / audit / deadLetter, each uploaded, uploadFailures, pending).",
+  },
+  {
     path: "/watermarks",
     pattern: exact("/watermarks"),
     methods: ["GET"],

@@ -14665,7 +14665,14 @@ read instead of correlating five series by hand:
   Counts only — no endpoint, bucket, key prefix, or secret material —
   so an operator can see at a glance whether a cold-backup lane is
   backlogged or failing without digging through logs. In dry-run a
-  lane's `pending` counts the intended keys a scan rehearsed.
+  lane's `pending` counts the intended keys a scan rehearsed. The same
+  counts also read back on their own as JSON on operator
+  `GET /s3-offload-stats` (WR-662, operator token required) —
+  `{ archive?, audit?, deadLetter? }`, each lane the object its
+  offloader's `.stats` returns, with no wrapper; an unconfigured lane
+  is absent from the object, and it answers 404 while no lane is
+  configured at all. Counts only, reading triggers no scan and no
+  upload, and lanes cannot be enabled or revised over HTTP.
 
 Pure read aggregation with zero write impact — fetching the summary
 emits no audit event — and the machine-readable complement of the

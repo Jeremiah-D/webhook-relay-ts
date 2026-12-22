@@ -11893,6 +11893,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/adaptive-inbound-stats" ||
     // WR-661: replay nonce journal durability stats.
     pathname === "/replay-journal-stats" ||
+    // WR-662: S3 cold-backup offload lane stats.
+    pathname === "/s3-offload-stats" ||
     // WR-185: per-endpoint delivery watermark snapshot.
     pathname === "/watermarks" ||
     pathname === "/health/summary" ||
@@ -15737,6 +15739,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isAdaptiveInboundStats = pathname === "/adaptive-inbound-stats";
     // WR-661: replay nonce journal durability stats.
     const isReplayJournalStats = pathname === "/replay-journal-stats";
+    // WR-662: S3 cold-backup offload lane stats.
+    const isS3OffloadStats = pathname === "/s3-offload-stats";
     const isWatermarks = pathname === "/watermarks";
     const isHealthSummary = pathname === "/health/summary";
     const isEvents = pathname === "/events";
@@ -20897,6 +20901,40 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, opts.replay.journalStats());
+      return;
+    }
+    if (isS3OffloadStats) {
+      // WR-662: S3 cold-backup offload lane stats -- the three
+      // lanes' live counts in one read (`archive`, `audit`, and
+      // `deadLetter`, each the object that lane's offloader `.stats`
+      // returns: `uploaded`, `uploadFailures`, and `pending`), the
+      // same shape the health summary folds in as `s3Offload`
+      // (WR-499), returned directly with no wrapper, so the operator
+      // can check as JSON whether a cold-backup lane is backlogged
+      // or failing; until now the counts were visible only folded
+      // into GET /health/summary, while the /archive-s3-sink and
+      // /deadletter-s3-sink reads carry config snapshots with no
+      // counts. Same operator-token guard as the other operator
+      // endpoints (404 when no operator credential -- fail closed);
+      // the read scope suffices. No query parameters. A lane is
+      // absent from the object when that lane is unconfigured, and
+      // when no lane is configured at all the endpoint 404s. Counts
+      // only: no endpoint, bucket, key prefix, or secret material
+      // is returned, reading triggers no scan and no upload and
+      // changes no offload rhythm, and lanes cannot be enabled or
+      // revised over HTTP. Read-only, no audit event.
+      const archive = archiveS3Offloader?.stats;
+      const audit = auditS3Offloader?.stats;
+      const deadLetter = deadLetterS3Offloader?.stats;
+      if (archive === undefined && audit === undefined && deadLetter === undefined) {
+        respondJson(res, 404, { error: "s3 offload is not configured" });
+        return;
+      }
+      respondJson(res, 200, {
+        ...(archive !== undefined ? { archive } : {}),
+        ...(audit !== undefined ? { audit } : {}),
+        ...(deadLetter !== undefined ? { deadLetter } : {}),
+      });
       return;
     }
     if (isWatermarks) {
