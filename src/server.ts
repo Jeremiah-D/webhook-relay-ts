@@ -11891,6 +11891,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/operator-audit-stats" ||
     // WR-660: adaptive inbound rate-limit throttle state (stats).
     pathname === "/adaptive-inbound-stats" ||
+    // WR-661: replay nonce journal durability stats.
+    pathname === "/replay-journal-stats" ||
     // WR-185: per-endpoint delivery watermark snapshot.
     pathname === "/watermarks" ||
     pathname === "/health/summary" ||
@@ -15733,6 +15735,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isOperatorAuditStats = pathname === "/operator-audit-stats";
     // WR-660: adaptive inbound rate-limit throttle state.
     const isAdaptiveInboundStats = pathname === "/adaptive-inbound-stats";
+    // WR-661: replay nonce journal durability stats.
+    const isReplayJournalStats = pathname === "/replay-journal-stats";
     const isWatermarks = pathname === "/watermarks";
     const isHealthSummary = pathname === "/health/summary";
     const isEvents = pathname === "/events";
@@ -20865,6 +20869,34 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, stats);
+      return;
+    }
+    if (isReplayJournalStats) {
+      // WR-661: replay nonce journal durability stats -- the object
+      // `ReplayGuard.journalStats()` returns (`enabled`, `recovered`,
+      // the nonces rebuilt from disk at construction,
+      // `corruptLines` skipped during recovery, `journalErrors`,
+      // failed journal writes counted never thrown, and
+      // `pendingLines`, accepted nonces waiting for the next async
+      // flush), returned directly with no wrapper, so the operator
+      // can check as JSON how much of the replay window survived a
+      // restart and whether journal writes are failing; until now
+      // `journalStats()` had no server-side caller at all. Same
+      // operator-token guard as the other operator endpoints (404
+      // when no operator credential -- fail closed); the read scope
+      // suffices. No query parameters. When no replay guard is
+      // configured the endpoint 404s; a guard without `journalDir`
+      // reads 200 with `enabled: false` and zero counts, so
+      // journal-off stays distinguishable from guard-absent. Counts
+      // only: no nonce or scope contents and no journal path are
+      // returned, reading prunes nothing, flushes nothing, and
+      // writes nothing to disk, and the journal cannot be enabled
+      // or revised over HTTP. Read-only, no audit event.
+      if (opts.replay === undefined) {
+        respondJson(res, 404, { error: "replay protection is not configured" });
+        return;
+      }
+      respondJson(res, 200, opts.replay.journalStats());
       return;
     }
     if (isWatermarks) {

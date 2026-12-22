@@ -2018,6 +2018,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON throttle state (enabled, throttled, effectivePerEndpointPerSecond, pendingDepth).",
   },
   {
+    path: "/replay-journal-stats",
+    pattern: exact("/replay-journal-stats"),
+    methods: ["GET"],
+    summary: "Replay nonce journal durability stats",
+    description:
+      "WR-661: the replay guard's nonce journal durability state (the object ReplayGuard.journalStats() returns -- enabled, recovered, the nonces rebuilt from disk at construction, corruptLines skipped during recovery, journalErrors, failed journal writes counted never thrown, and pendingLines, accepted nonces waiting for the next async flush), returned directly with no wrapper; no query parameters; 404 { error: \"replay protection is not configured\" } when no replay guard is configured, while a guard without journalDir reads 200 with enabled: false and zero counts, so journal-off is distinguishable from guard-absent; until now journalStats() had no server-side caller at all, so how much of the replay window survived a restart -- and whether journal writes are failing -- could not be checked out of process; counts only -- no nonce or scope contents and no journal path are returned, reading prunes nothing, flushes nothing, and writes nothing to disk, and the journal cannot be enabled or revised over HTTP; read-only, no audit event.",
+    okDescription: "JSON journal stats (enabled, recovered, corruptLines, journalErrors, pendingLines).",
+  },
+  {
     path: "/watermarks",
     pattern: exact("/watermarks"),
     methods: ["GET"],

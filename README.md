@@ -1007,6 +1007,14 @@ reliability primitives that matter for any signed-payload pipeline.
   a planned restart when the tail must be durable. Corrupt lines are
   skipped, expired entries are dropped at recovery, journal I/O never
   throws on the hot path (failures are counted in `journalStats()`).
+  The journal's durability state also reads back as JSON on operator
+  `GET /replay-journal-stats` (WR-661, operator token required) —
+  `{ enabled, recovered, corruptLines, journalErrors, pendingLines }`,
+  the object `journalStats()` returns, with no wrapper; it answers 404
+  while no replay guard is configured, and a guard without `journalDir`
+  reads `enabled: false` with zero counts. Counts only: no nonce
+  contents or journal path, reading flushes and writes nothing, and the
+  journal cannot be enabled or revised over HTTP.
 - `src/dedup.ts` — idempotent delivery dedup (`DeliveryDeduplicator`): within
   `windowMs` (default 5 min), a `(targetUrl, sha256(payload))` pair already
   accepted is answered 202 with `duplicate: true` and never delivered — the
