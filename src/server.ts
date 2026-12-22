@@ -11899,6 +11899,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/event-archive-stats" ||
     // WR-664: TLS certificate expiry countdown rows.
     pathname === "/cert-expiry-stats" ||
+    // WR-665: outbound OCSP revocation check outcome rows.
+    pathname === "/ocsp-stats" ||
     // WR-185: per-endpoint delivery watermark snapshot.
     pathname === "/watermarks" ||
     pathname === "/health/summary" ||
@@ -15749,6 +15751,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isEventArchiveStats = pathname === "/event-archive-stats";
     // WR-664: TLS certificate expiry countdown rows.
     const isCertExpiryStats = pathname === "/cert-expiry-stats";
+    // WR-665: outbound OCSP revocation check outcome rows.
+    const isOcspStats = pathname === "/ocsp-stats";
     const isWatermarks = pathname === "/watermarks";
     const isHealthSummary = pathname === "/health/summary";
     const isEvents = pathname === "/events";
@@ -20997,6 +21001,35 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // hook, and the warning threshold cannot be revised over
       // HTTP. Read-only, no audit event.
       respondJson(res, 200, certExpiryMonitor.series());
+      return;
+    }
+    if (isOcspStats) {
+      // WR-665: outbound OCSP revocation check outcome rows -- the
+      // array `OcspMonitor.series()` returns (one row per
+      // (endpoint, status) ever counted, first-seen order, each
+      // { endpoint, status, count } with `status` good / revoked /
+      // unknown / error), returned directly with no wrapper, so the
+      // operator can check as JSON whether revocations or fail-open
+      // continuations are accumulating; until now the counts were
+      // visible only as the relay_ocsp_total counter in the
+      // Prometheus text of GET /metrics. Same operator-token guard
+      // as the other operator endpoints (404 when no operator
+      // credential -- fail closed); the read scope suffices. No
+      // query parameters. The monitor is constructed only when at
+      // least one endpoint opts in via `tlsOcsp`, so with no
+      // `tlsOcsp` configured the endpoint 404s (unlike
+      // /cert-expiry-stats, whose monitor is unconditional); a
+      // configured relay that has not checked yet answers 200 [].
+      // Endpoint, status, and count only: no certificate serial
+      // number or OCSP response bytes are returned, reading
+      // triggers no OCSP query and fires no revoked/alert hook,
+      // and `tlsOcsp` cannot be revised over HTTP. Read-only, no
+      // audit event.
+      if (ocspMonitor === undefined) {
+        respondJson(res, 404, { error: "OCSP revocation checking is not configured" });
+        return;
+      }
+      respondJson(res, 200, ocspMonitor.series());
       return;
     }
     if (isWatermarks) {

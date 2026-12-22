@@ -2054,6 +2054,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON array of certificate expiry rows (endpoint, kind, expirySeconds).",
   },
   {
+    path: "/ocsp-stats",
+    pattern: exact("/ocsp-stats"),
+    methods: ["GET"],
+    summary: "Outbound OCSP revocation outcome rows",
+    description:
+      "WR-665: the outbound OCSP revocation check outcome counts (the rows OcspMonitor.series() returns -- one per (endpoint, status) ever counted, first-seen order, each { endpoint, status, count } with status good / revoked / unknown / error), returned directly as a JSON array with no wrapper; no query parameters; 404 { error: \"OCSP revocation checking is not configured\" } when no tlsOcsp is configured (the monitor is constructed only when at least one endpoint opts in), while a configured relay that has not checked yet answers 200 []; until now the counts were visible only as the relay_ocsp_total counter in the Prometheus text of GET /metrics, so revocations and fail-open continuations could not be checked as their own JSON read out of process; endpoint, status, and count only -- no certificate serial number or OCSP response bytes are returned, reading triggers no OCSP query and fires no revoked/alert hook, and tlsOcsp cannot be revised over HTTP; read-only, no audit event.",
+    okDescription: "JSON array of OCSP outcome rows (endpoint, status, count).",
+  },
+  {
     path: "/watermarks",
     pattern: exact("/watermarks"),
     methods: ["GET"],

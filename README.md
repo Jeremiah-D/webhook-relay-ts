@@ -13960,7 +13960,15 @@ const server = createRelayServer({
 - **Observability** — `GET /metrics` renders
   `relay_ocsp_total{endpoint,status}` (`good` / `revoked` / `unknown` /
   `error`); revocations audit as `ocsp_revoked` and revocations plus
-  fail-open continuations audit as `ocsp_alert`.
+  fail-open continuations audit as `ocsp_alert`. The outcome counts
+  also read back on their own as JSON on operator `GET /ocsp-stats`
+  (WR-665, operator token required) — the `series()` row array
+  (`{ endpoint, status, count }` per (endpoint, status) ever counted),
+  with no wrapper; it answers 404 while no `tlsOcsp` is configured
+  and `200 []` on a configured relay that has not checked yet.
+  Endpoint, status, and count only — no certificate serial number or
+  OCSP response bytes — reading triggers no OCSP query and fires no
+  revoked/alert hook, and `tlsOcsp` cannot be revised over HTTP.
 - **Live revision** — `server.reviseOcspRevokedCallback(cb | null)`
   (WR-424) swaps the operator hook that observes each `revoked` verdict
   at runtime: the callback receives the same `ocsp_revoked` event
