@@ -2045,6 +2045,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON event archive stats (appends, writeErrors, bytes, sealedSegments).",
   },
   {
+    path: "/cert-expiry-stats",
+    pattern: exact("/cert-expiry-stats"),
+    methods: ["GET"],
+    summary: "TLS certificate expiry countdown rows",
+    description:
+      "WR-664: the live TLS certificate expiry countdowns (the rows CertExpiryMonitor.series() returns -- one per (kind, endpoint) ever observed, first-seen order, each { endpoint, kind, expirySeconds } with kind downstream for a peer certificate or client for the relay's own mTLS identity and expirySeconds computed at read time against the monitor's clock, negative once already expired), returned directly as a JSON array with no wrapper; no query parameters; 200 [] while tlsCertExpiry is disabled or no certificate has been observed yet (the series() semantics, pinned); until now the countdowns were visible only as the relay_cert_expiry_seconds gauge in the Prometheus text of GET /metrics, so a certificate near or past expiry could not be checked as its own JSON read out of process; endpoint, kind, and countdown only -- no certificate text or fingerprint is returned, reading triggers no handshake and fires no cert_expiring hook, and the warning threshold cannot be revised over HTTP; read-only, no audit event.",
+    okDescription: "JSON array of certificate expiry rows (endpoint, kind, expirySeconds).",
+  },
+  {
     path: "/watermarks",
     pattern: exact("/watermarks"),
     methods: ["GET"],

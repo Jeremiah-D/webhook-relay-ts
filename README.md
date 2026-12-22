@@ -1806,7 +1806,16 @@ reliability primitives that matter for any signed-payload pipeline.
   stays byte-identical until the first certificate is observed. The monitor
   is an observer, never a gate: unreadable or empty peer certificates
   (resumed TLS 1.3 sessions re-send none) are skipped silently. Invalid
-  values throw `RangeError` at startup.
+  values throw `RangeError` at startup. The live countdowns also read
+  back on their own as JSON on operator `GET /cert-expiry-stats`
+  (WR-664, operator token required) — the `series()` row array
+  (`{ endpoint, kind, expirySeconds }` per observed certificate,
+  `expirySeconds` computed at read time and negative once expired),
+  with no wrapper; it answers `200 []` while `tlsCertExpiry` is
+  disabled or no certificate has been observed yet. Endpoint, kind,
+  and countdown only — no certificate text or fingerprint — reading
+  triggers no handshake and fires no `cert_expiring` hook, and the
+  warning threshold cannot be revised over HTTP.
 - **Live revision** — `server.reviseCertExpiringCallback(cb | null)`
   (WR-426) swaps the operator hook that observes each `cert_expiring`
   warning at runtime: the callback receives the same event (`kind`

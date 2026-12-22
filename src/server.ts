@@ -11897,6 +11897,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/s3-offload-stats" ||
     // WR-663: delivery event archive durability stats.
     pathname === "/event-archive-stats" ||
+    // WR-664: TLS certificate expiry countdown rows.
+    pathname === "/cert-expiry-stats" ||
     // WR-185: per-endpoint delivery watermark snapshot.
     pathname === "/watermarks" ||
     pathname === "/health/summary" ||
@@ -15745,6 +15747,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isS3OffloadStats = pathname === "/s3-offload-stats";
     // WR-663: delivery event archive durability stats.
     const isEventArchiveStats = pathname === "/event-archive-stats";
+    // WR-664: TLS certificate expiry countdown rows.
+    const isCertExpiryStats = pathname === "/cert-expiry-stats";
     const isWatermarks = pathname === "/watermarks";
     const isHealthSummary = pathname === "/health/summary";
     const isEvents = pathname === "/events";
@@ -20967,6 +20971,32 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, eventArchiver.stats);
+      return;
+    }
+    if (isCertExpiryStats) {
+      // WR-664: TLS certificate expiry countdown rows -- the array
+      // `CertExpiryMonitor.series()` returns (one row per
+      // (kind, endpoint) ever observed, first-seen order, each
+      // { endpoint, kind, expirySeconds } with `kind` downstream for
+      // a peer certificate or client for the relay's own mTLS
+      // identity and `expirySeconds` computed at read time against
+      // the monitor's clock, negative once already expired),
+      // returned directly with no wrapper, so the operator can check
+      // as JSON which certificates are near or past expiry; until
+      // now the countdowns were visible only as the
+      // relay_cert_expiry_seconds gauge in the Prometheus text of
+      // GET /metrics. Same operator-token guard as the other
+      // operator endpoints (404 when no operator credential -- fail
+      // closed); the read scope suffices. No query parameters. The
+      // monitor is constructed unconditionally, so while
+      // `tlsCertExpiry` is disabled or no certificate has been
+      // observed yet this answers 200 [] (the series() semantics,
+      // pinned) rather than 404. Endpoint, kind, and countdown
+      // only: no certificate text or fingerprint is returned,
+      // reading triggers no handshake and fires no cert_expiring
+      // hook, and the warning threshold cannot be revised over
+      // HTTP. Read-only, no audit event.
+      respondJson(res, 200, certExpiryMonitor.series());
       return;
     }
     if (isWatermarks) {
