@@ -15838,6 +15838,17 @@ Retention runs amortized on the append path and once at startup, and
 rewrites through a temp file + atomic rename — a crash before the rename
 leaves the previous complete file, so retention is never half-applied.
 
+The archive's live durability counts also read back on their own as
+JSON on operator `GET /event-archive-stats` (WR-663, operator token
+required) — `{ appends, writeErrors, bytes, sealedSegments }`, the
+object the archiver's `.stats` returns, with no wrapper; it answers
+404 while no `eventArchive` is configured. Counts only — no archived
+event contents, no archive path — reading triggers no retention pass
+and seals nothing, and retention/`sealedDir` cannot be revised over
+HTTP. This is the read that makes a silently failing archive visible:
+failed writes are counted and swallowed by design, so `writeErrors`
+climbing here is the only out-of-process signal.
+
 Crash semantics are at-least-once, honestly not exactly-once: appends are
 synchronous and never throw (a failed write is counted and swallowed, so
 archiving can never fail a delivery), but they are not fsync'd, so an OS

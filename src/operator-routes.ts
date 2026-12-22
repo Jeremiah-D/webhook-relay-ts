@@ -2036,6 +2036,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON S3 offload stats (archive / audit / deadLetter, each uploaded, uploadFailures, pending).",
   },
   {
+    path: "/event-archive-stats",
+    pattern: exact("/event-archive-stats"),
+    methods: ["GET"],
+    summary: "Delivery event archive durability stats",
+    description:
+      "WR-663: the delivery event archive's live durability counts (the object DeliveryEventArchiver.stats returns -- appends, successful appends since the archiver opened, writeErrors, failed appends/retention writes counted and swallowed so archiving can never fail a delivery, bytes, the live archive file size, and sealedSegments, retention segments sealed since open), returned directly with no wrapper; no query parameters; 404 { error: \"event archive is not configured\" } when no eventArchive is configured; until now the server only ever called seqRange/eventsAfter/query on the archiver and never read .stats, so a silently failing archive -- writeErrors are swallowed by design -- was invisible out of process; counts only -- no archived event contents and no archive path are returned, reading triggers no retention pass, seals nothing, and writes nothing to disk, and retention/sealedDir cannot be revised over HTTP; read-only, no audit event.",
+    okDescription: "JSON event archive stats (appends, writeErrors, bytes, sealedSegments).",
+  },
+  {
     path: "/watermarks",
     pattern: exact("/watermarks"),
     methods: ["GET"],

@@ -11895,6 +11895,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/replay-journal-stats" ||
     // WR-662: S3 cold-backup offload lane stats.
     pathname === "/s3-offload-stats" ||
+    // WR-663: delivery event archive durability stats.
+    pathname === "/event-archive-stats" ||
     // WR-185: per-endpoint delivery watermark snapshot.
     pathname === "/watermarks" ||
     pathname === "/health/summary" ||
@@ -15741,6 +15743,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isReplayJournalStats = pathname === "/replay-journal-stats";
     // WR-662: S3 cold-backup offload lane stats.
     const isS3OffloadStats = pathname === "/s3-offload-stats";
+    // WR-663: delivery event archive durability stats.
+    const isEventArchiveStats = pathname === "/event-archive-stats";
     const isWatermarks = pathname === "/watermarks";
     const isHealthSummary = pathname === "/health/summary";
     const isEvents = pathname === "/events";
@@ -20935,6 +20939,34 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         ...(audit !== undefined ? { audit } : {}),
         ...(deadLetter !== undefined ? { deadLetter } : {}),
       });
+      return;
+    }
+    if (isEventArchiveStats) {
+      // WR-663: delivery event archive durability stats -- the object
+      // `DeliveryEventArchiver.stats` returns (`appends`, successful
+      // appends since the archiver opened, `writeErrors`, failed
+      // appends/retention writes counted and swallowed so archiving
+      // can never fail a delivery, `bytes`, the live archive file
+      // size, and `sealedSegments`, retention segments sealed since
+      // open), returned directly with no wrapper, so the operator can
+      // check as JSON whether the persistent event archive is
+      // actually landing writes; until now the server only ever
+      // called seqRange/eventsAfter/query on the archiver and never
+      // read `.stats`, so a silently failing archive (writeErrors
+      // swallowed by design) was invisible out of process. Same
+      // operator-token guard as the other operator endpoints (404
+      // when no operator credential -- fail closed); the read scope
+      // suffices. No query parameters. When no `eventArchive` is
+      // configured the endpoint 404s. Counts only: no archived event
+      // contents and no archive path are returned, reading triggers
+      // no retention pass, seals nothing, and writes nothing to
+      // disk, and retention/sealedDir cannot be revised over HTTP.
+      // Read-only, no audit event.
+      if (eventArchiver === undefined) {
+        respondJson(res, 404, { error: "event archive is not configured" });
+        return;
+      }
+      respondJson(res, 200, eventArchiver.stats);
       return;
     }
     if (isWatermarks) {
