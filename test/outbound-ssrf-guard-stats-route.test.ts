@@ -206,6 +206,22 @@ async function waitForStats(
   }
 }
 
+// The allowlisted counter increments inside the guard lookup, before
+// the dial that follows it lands on the stub, so stats alone do not
+// prove delivery. Wait for the stub hit itself (same 5s budget); a
+// delivery that never arrives still fails here, by timeout.
+async function waitForHits(hits: string[], count: number): Promise<void> {
+  const deadline = Date.now() + 5000;
+  while (hits.length < count) {
+    if (Date.now() > deadline) {
+      throw new Error(
+        `timed out waiting for ${count} stub hit(s), saw ${hits.length}`
+      );
+    }
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
 describe("WR-648 GET /outbound-ssrf-guard-stats operator route", () => {
   let ctx: Spawned;
   const extra: Spawned[] = [];
@@ -296,6 +312,7 @@ describe("WR-648 GET /outbound-ssrf-guard-stats operator route", () => {
     extra.push(allowed);
     await postHook(allowed.port);
     const { body } = await waitForStats(allowed.port, (s) => s.allowlisted >= 1);
+    await waitForHits(allowed.hits, 1);
     assert.equal(body.blocked, 0);
     assert.deepEqual(body.blocksByCategory, ZERO_STATS.blocksByCategory);
     assert.equal(allowed.hits.length, 1, "the intentional private target received the delivery");
