@@ -1067,7 +1067,15 @@ reliability primitives that matter for any signed-payload pipeline.
   hand-written (IPv4 compares in IPv4-mapped `::ffff:0:0/96` space, so a
   dual-stack `::ffff:127.0.0.1` remoteAddress matches a `127.0.0.1/32`
   rule). Wired into the server via `ipAcl: { rules, trustedProxies }`
-  (off by default); invalid CIDRs throw `RangeError` at startup.
+  (off by default); invalid CIDRs throw `RangeError` at startup. The
+  denial counters also read back on their own as JSON on operator
+  `GET /ip-acl-stats` (WR-668, operator token required) — the
+  `IpAclMetrics.series()` rows (`{ pattern, count }`, one per endpoint
+  pattern ever denied, first-seen order), with no wrapper; it answers
+  `200 []` while the IP ACL is unconfigured or nothing has been denied
+  yet. Pattern and count only — no denied client IP address — reading
+  triggers no ACL check, and ACL rules cannot be exposed or revised
+  over HTTP.
 - `src/geoip.ts` — inbound GeoIP country policy (`GeoIpInboundPolicy`,
   WR-158): a config-only country gate, deliberately no MaxMind / no
   binary / no lookups — the operator supplies a small `{ cidr, country }`

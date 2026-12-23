@@ -11905,6 +11905,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/dedup-stats" ||
     // WR-667: relay mesh forwarding / rejection counter rows.
     pathname === "/mesh-stats" ||
+    // WR-668: inbound IP ACL denial counter rows.
+    pathname === "/ip-acl-stats" ||
     // WR-185: per-endpoint delivery watermark snapshot.
     pathname === "/watermarks" ||
     pathname === "/health/summary" ||
@@ -15761,6 +15763,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDedupStats = pathname === "/dedup-stats";
     // WR-667: relay mesh forwarding / rejection counter rows.
     const isMeshStats = pathname === "/mesh-stats";
+    // WR-668: inbound IP ACL denial counter rows.
+    const isIpAclStats = pathname === "/ip-acl-stats";
     const isWatermarks = pathname === "/watermarks";
     const isHealthSummary = pathname === "/health/summary";
     const isEvents = pathname === "/events";
@@ -21096,6 +21100,27 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // and mesh configuration cannot be revised over HTTP.
       // Read-only, no audit event.
       respondJson(res, 200, meshMetrics.series());
+      return;
+    }
+    if (isIpAclStats) {
+      // WR-668: inbound IP ACL denial counter rows -- the array
+      // `IpAclMetrics.series()` returns (one row per endpoint pattern
+      // ever denied, in first-seen order, each { pattern, count }),
+      // returned directly with no wrapper, so the operator can check
+      // as JSON which endpoint patterns are turning senders away;
+      // until now the counts were visible only as the
+      // relay_inbound_ip_denied_total counter in the Prometheus text
+      // of GET /metrics. Same operator-token guard as the other
+      // operator endpoints (404 when no operator credential -- fail
+      // closed); the read scope suffices. No query parameters. The
+      // metrics object is constructed unconditionally, so with the
+      // IP ACL unconfigured or nothing denied yet this answers
+      // 200 [] (the series() semantics, pinned) rather than 404.
+      // Pattern and count only: no denied client IP address is
+      // returned, reading triggers no ACL check, and ACL rules
+      // cannot be exposed or revised over HTTP.
+      // Read-only, no audit event.
+      respondJson(res, 200, ipAclMetrics.series());
       return;
     }
     if (isWatermarks) {

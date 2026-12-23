@@ -451,6 +451,17 @@ export class InboundIpAcl {
 }
 
 /**
+ * WR-668: one IP ACL denial counter row, as returned by
+ * `IpAclMetrics.series()` and the operator `GET /ip-acl-stats` route:
+ * the matched rule's endpoint `pattern` and how many inbound requests
+ * it has denied. The denied client IP is never carried.
+ */
+export interface IpAclMetricsRow {
+  pattern: string;
+  count: number;
+}
+
+/**
  * Denial counters by endpoint pattern. Renders to Prometheus exposition
  * text; renders `""` when nothing was denied, keeping `GET /metrics`
  * byte-identical for relays that never enable the IP ACL.
@@ -463,17 +474,34 @@ export class IpAclMetrics {
     this.denied.set(pattern, (this.denied.get(pattern) ?? 0) + 1);
   }
 
+  /**
+   * WR-668: current denial counter rows -- one per endpoint pattern
+   * ever denied, in first-seen (insertion) order, the same order
+   * `render()` emits. `[]` while nothing has been denied. Pure read:
+   * it records nothing and triggers no ACL check.
+   */
+  series(): IpAclMetricsRow[] {
+    const rows: IpAclMetricsRow[] = [];
+    for (const [pattern, count] of this.denied) {
+      rows.push({ pattern, count });
+    }
+    return rows;
+  }
+
   /** Prometheus text exposition (0.0.4) of the counters; `""` when empty. */
   render(): string {
-    if (this.denied.size === 0) return "";
+    const rows = this.series();
+    if (rows.length === 0) return "";
     const esc = (v: string): string =>
       v.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/"/g, '\\"');
     const lines: string[] = [
       "# HELP relay_inbound_ip_denied_total Inbound webhook requests rejected by the IP allowlist/denylist, by endpoint pattern.",
       "# TYPE relay_inbound_ip_denied_total counter",
     ];
-    for (const [pattern, n] of this.denied) {
-      lines.push(`relay_inbound_ip_denied_total{endpoint="${esc(pattern)}"} ${n}`);
+    for (const row of rows) {
+      lines.push(
+        `relay_inbound_ip_denied_total{endpoint="${esc(row.pattern)}"} ${row.count}`
+      );
     }
     return lines.join("\n") + "\n";
   }

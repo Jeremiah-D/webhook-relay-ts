@@ -2081,6 +2081,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON array of mesh counter rows (kind, endpoint, count).",
   },
   {
+    path: "/ip-acl-stats",
+    pattern: exact("/ip-acl-stats"),
+    methods: ["GET"],
+    summary: "Inbound IP ACL denial counter rows by endpoint pattern",
+    description:
+      "WR-668: the inbound IP allowlist/denylist denial counter rows (the rows IpAclMetrics.series() returns -- one per endpoint pattern ever denied, in first-seen order, each { pattern, count }), returned directly as a JSON array with no wrapper; no query parameters; 200 [] while the IP ACL is unconfigured or nothing has been denied yet (the metrics object is constructed unconditionally, the series() semantics, pinned); until now the counts were visible only as the relay_inbound_ip_denied_total counter in the Prometheus text of GET /metrics, so which endpoint patterns were turning senders away could not be checked as their own JSON read out of process; pattern and count only -- no denied client IP address is returned, reading triggers no ACL check, and ACL rules cannot be exposed or revised over HTTP; read-only, no audit event.",
+    okDescription: "JSON array of IP ACL denial counter rows (pattern, count).",
+  },
+  {
     path: "/watermarks",
     pattern: exact("/watermarks"),
     methods: ["GET"],
