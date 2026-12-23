@@ -11903,6 +11903,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/ocsp-stats" ||
     // WR-666: inbound delivery deduplication stats.
     pathname === "/dedup-stats" ||
+    // WR-667: relay mesh forwarding / rejection counter rows.
+    pathname === "/mesh-stats" ||
     // WR-185: per-endpoint delivery watermark snapshot.
     pathname === "/watermarks" ||
     pathname === "/health/summary" ||
@@ -15757,6 +15759,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isOcspStats = pathname === "/ocsp-stats";
     // WR-666: inbound delivery deduplication stats.
     const isDedupStats = pathname === "/dedup-stats";
+    // WR-667: relay mesh forwarding / rejection counter rows.
+    const isMeshStats = pathname === "/mesh-stats";
     const isWatermarks = pathname === "/watermarks";
     const isHealthSummary = pathname === "/health/summary";
     const isEvents = pathname === "/events";
@@ -21067,6 +21071,31 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, await deduplicator.stats());
+      return;
+    }
+    if (isMeshStats) {
+      // WR-667: relay mesh counter rows -- the array
+      // `MeshMetrics.series()` returns (one row per (kind, endpoint)
+      // ever counted, grouped by kind in render order and first-seen
+      // within each kind, each { kind, endpoint, count } with kind
+      // forwarded / hop_limit_rejected / mtls_rejected; for
+      // mtls_rejected rows `endpoint` carries the inbound request
+      // path, the value the Prometheus exposition labels `path`),
+      // returned directly with no wrapper, so the operator can check
+      // as JSON whether hop-limit loop-guard rejections or mesh mTLS
+      // rejections are accumulating; until now the counts were
+      // visible only as the relay_mesh_* counters in the Prometheus
+      // text of GET /metrics. Same operator-token guard as the other
+      // operator endpoints (404 when no operator credential -- fail
+      // closed); the read scope suffices. No query parameters. The
+      // metrics object is constructed unconditionally, so with mesh
+      // disabled or no mesh traffic yet this answers 200 [] (the
+      // series() semantics, pinned) rather than 404. Kind, endpoint,
+      // and count only: no hop header value or peer identity is
+      // returned, reading triggers no forwarding or rejection path,
+      // and mesh configuration cannot be revised over HTTP.
+      // Read-only, no audit event.
+      respondJson(res, 200, meshMetrics.series());
       return;
     }
     if (isWatermarks) {

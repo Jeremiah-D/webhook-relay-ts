@@ -152,6 +152,24 @@ function escapeLabelValue(value: string): string {
 }
 
 /**
+ * WR-667: one mesh counter row, as returned by `MeshMetrics.series()`
+ * and the operator `GET /mesh-stats` route. `kind` names the counter:
+ * `forwarded` (deliveries stamped toward the next hop),
+ * `hop_limit_rejected` (inbound events refused by the `maxHops` loop
+ * guard), or `mtls_rejected` (mesh-peer claims refused for a missing
+ * or invalid client certificate). `endpoint` is the counter's label
+ * value: the target URL for `forwarded` / `hop_limit_rejected`, and
+ * the inbound request path for `mtls_rejected` (that rejection happens
+ * at intake, before the target URL is resolved -- the same value the
+ * Prometheus exposition labels `path`).
+ */
+export interface MeshMetricsRow {
+  kind: "forwarded" | "hop_limit_rejected" | "mtls_rejected";
+  endpoint: string;
+  count: number;
+}
+
+/**
  * Activity-gated mesh counters. Rendered into the Prometheus exposition
  * by the server's `/metrics` handler; renders `""` while no mesh traffic
  * has been seen, so an untouched relay's exposition is byte-identical.
@@ -180,36 +198,60 @@ export class MeshMetrics {
     this.mtlsRejections.set(path, (this.mtlsRejections.get(path) ?? 0) + 1);
   }
 
+  /**
+   * WR-667: current counter rows -- one per (kind, endpoint) ever
+   * counted, grouped by kind in render order (`forwarded`,
+   * `hop_limit_rejected`, `mtls_rejected`) and first-seen within each
+   * kind. `[]` while no mesh traffic has been seen. Pure read: it
+   * records nothing and triggers no forwarding or rejection path.
+   */
+  series(): MeshMetricsRow[] {
+    const rows: MeshMetricsRow[] = [];
+    for (const [endpoint, count] of this.forwarded) {
+      rows.push({ kind: "forwarded", endpoint, count });
+    }
+    for (const [endpoint, count] of this.hopLimitRejections) {
+      rows.push({ kind: "hop_limit_rejected", endpoint, count });
+    }
+    for (const [endpoint, count] of this.mtlsRejections) {
+      rows.push({ kind: "mtls_rejected", endpoint, count });
+    }
+    return rows;
+  }
+
   render(): string {
+    const blocks: Record<
+      MeshMetricsRow["kind"],
+      { metric: string; help: string; label: string }
+    > = {
+      forwarded: {
+        metric: "relay_mesh_forwarded_total",
+        help: "Deliveries forwarded toward the next mesh hop (x-relay-hops stamped).",
+        label: "endpoint",
+      },
+      hop_limit_rejected: {
+        metric: "relay_mesh_hop_limit_rejections_total",
+        help: "Inbound events rejected for exceeding the mesh maxHops loop guard.",
+        label: "endpoint",
+      },
+      mtls_rejected: {
+        metric: "relay_mesh_mtls_rejects_total",
+        help: "Inbound mesh-peer claims rejected for a missing or invalid TLS client certificate (mesh.mtls).",
+        label: "path",
+      },
+    };
     const lines: string[] = [];
-    if (this.forwarded.size > 0) {
-      lines.push(
-        "# HELP relay_mesh_forwarded_total Deliveries forwarded toward the next mesh hop (x-relay-hops stamped)."
-      );
-      lines.push("# TYPE relay_mesh_forwarded_total counter");
-      for (const [endpoint, n] of this.forwarded) {
-        lines.push(`relay_mesh_forwarded_total{endpoint="${escapeLabelValue(endpoint)}"} ${n}`);
+    let current: MeshMetricsRow["kind"] | undefined;
+    for (const row of this.series()) {
+      const block = blocks[row.kind];
+      if (row.kind !== current) {
+        current = row.kind;
+        lines.push(`# HELP ${block.metric} ${block.help}`);
+        lines.push(`# TYPE ${block.metric} counter`);
       }
-    }
-    if (this.hopLimitRejections.size > 0) {
       lines.push(
-        "# HELP relay_mesh_hop_limit_rejections_total Inbound events rejected for exceeding the mesh maxHops loop guard."
+        `${block.metric}{${block.label}="${escapeLabelValue(row.endpoint)}"} ${row.count}`
       );
-      lines.push("# TYPE relay_mesh_hop_limit_rejections_total counter");
-      for (const [endpoint, n] of this.hopLimitRejections) {
-        lines.push(
-          `relay_mesh_hop_limit_rejections_total{endpoint="${escapeLabelValue(endpoint)}"} ${n}`
-        );
-      }
-    }
-    if (this.mtlsRejections.size > 0) {
-      lines.push(
-        "# HELP relay_mesh_mtls_rejects_total Inbound mesh-peer claims rejected for a missing or invalid TLS client certificate (mesh.mtls)."
-      );
-      lines.push("# TYPE relay_mesh_mtls_rejects_total counter");
-      for (const [path, n] of this.mtlsRejections) {
-        lines.push(`relay_mesh_mtls_rejects_total{path="${escapeLabelValue(path)}"} ${n}`);
-      }
     }
     return lines.length === 0 ? "" : lines.join("\n") + "\n";
   }

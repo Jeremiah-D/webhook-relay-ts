@@ -5770,7 +5770,16 @@ const relayB = createRelayServer({
   `relay_mesh_hop_limit_rejections_total{endpoint}` render into
   `GET /metrics` (activity-gated: absent until the first forward or
   rejection). `x-trace-id` threads the whole mesh untouched (WR-18), so
-  one trace correlates every hop.
+  one trace correlates every hop. The counters also read back on their
+  own as JSON on operator `GET /mesh-stats` (WR-667, operator token
+  required) — the `MeshMetrics.series()` rows (`{ kind, endpoint,
+  count }`, kind `forwarded` / `hop_limit_rejected` / `mtls_rejected`,
+  grouped by kind and first-seen within each kind; `mtls_rejected`
+  rows carry the inbound request path in `endpoint`), with no wrapper;
+  it answers `200 []` while mesh is disabled or no mesh traffic has
+  been seen. Kind, endpoint, and count only — no hop header value or
+  peer identity — reading triggers no forwarding or rejection path,
+  and mesh configuration cannot be revised over HTTP.
 - **Mutual TLS on the mesh link (opt-in, WR-112)** — `mesh: { mtls: {} }`
   upgrades the cooperative `x-relay-signature` trust to real mutual TLS.
   Inbound: a request presenting `x-relay-signature` (i.e. claiming to be a

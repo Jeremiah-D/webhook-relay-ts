@@ -2072,6 +2072,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON object of dedup stats (checked, suppressed, tracked, windowMs, maxEntries, journal?).",
   },
   {
+    path: "/mesh-stats",
+    pattern: exact("/mesh-stats"),
+    methods: ["GET"],
+    summary: "Relay mesh forwarding and rejection counter rows",
+    description:
+      "WR-667: the relay mesh counter rows (the rows MeshMetrics.series() returns -- one per (kind, endpoint) ever counted, grouped by kind in render order and first-seen within each kind, each { kind, endpoint, count } with kind forwarded / hop_limit_rejected / mtls_rejected; for mtls_rejected rows endpoint carries the inbound request path, the value the Prometheus exposition labels path), returned directly as a JSON array with no wrapper; no query parameters; 200 [] while mesh is disabled or no mesh traffic has been seen (the metrics object is constructed unconditionally, the series() semantics, pinned); until now the counts were visible only as the relay_mesh_forwarded_total / relay_mesh_hop_limit_rejections_total / relay_mesh_mtls_rejects_total counters in the Prometheus text of GET /metrics, so hop-limit loop-guard rejections and mesh mTLS rejections could not be checked as their own JSON read out of process; kind, endpoint, and count only -- no hop header value or peer identity is returned, reading triggers no forwarding or rejection path, and mesh configuration cannot be revised over HTTP; read-only, no audit event.",
+    okDescription: "JSON array of mesh counter rows (kind, endpoint, count).",
+  },
+  {
     path: "/watermarks",
     pattern: exact("/watermarks"),
     methods: ["GET"],
