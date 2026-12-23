@@ -1889,7 +1889,16 @@ reliability primitives that matter for any signed-payload pipeline.
   `minTlsVersions` was configured), and the live floor reads back over
   HTTP as operator `GET /tls-min-version-config?endpoint=<targetUrl>`
   (WR-594) — 404 when floors were never configured or when the endpoint
-  carries no floor. Revising on a relay that never
+  carries no floor. The rejection counters also read back on their own
+  as JSON on operator `GET /tls-version-stats` (WR-670, operator token
+  required) — the `TlsVersionMonitor.series()` rows (`{ endpoint,
+  version, count }`, one per (endpoint, negotiated version) ever
+  rejected below its floor, sorted by endpoint then version), with no
+  wrapper; it answers `200 []` while no floor is configured or nothing
+  has been rejected yet. Endpoint, version, and count only — no
+  certificate material or configured floor (that stays on the
+  `-config` route) — reading triggers no handshake, and floors cannot
+  be revised over HTTP. Revising on a relay that never
   configured floors throws `Error` — enabling floors needs a restart. A
   revised floor constrains only new handshakes: a connection handshaked
   under the old floor keeps it. Orthogonal to

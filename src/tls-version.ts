@@ -121,6 +121,20 @@ export interface TlsVersionRejection {
 }
 
 /**
+ * WR-670: one TLS floor rejection counter row, as returned by
+ * `TlsVersionMonitor.series()` and the operator
+ * `GET /tls-version-stats` route: the `endpoint` whose floor rejected,
+ * the negotiated `version` that fell below it (e.g. `"TLSv1.2"`), and
+ * how many deliveries were rejected that way. No certificate material
+ * or configured floor is carried.
+ */
+export interface TlsVersionStatsRow {
+  endpoint: string;
+  version: string;
+  count: number;
+}
+
+/**
  * Rejection accounting plus Prometheus exposition for the floor
  * (mirrors WR-73's `CertExpiryMonitor`): `recordRejection` counts per
  * (endpoint, negotiated version) and fires the audit hook; `render()`
@@ -147,17 +161,39 @@ export class TlsVersionMonitor {
     this.hooks.onRejected?.({ endpoint, negotiatedVersion, requiredMinVersion, at: Date.now() });
   }
 
+  /**
+   * WR-670: current rejection counter rows -- one per (endpoint,
+   * negotiated version) ever rejected, sorted by endpoint then
+   * version, the same order `render()` emits. `[]` while nothing was
+   * rejected. Pure read: it records nothing and fires no audit hook.
+   */
+  series(): TlsVersionStatsRow[] {
+    return [...this.counts.values()]
+      .sort(
+        (a, b) =>
+          a.endpoint < b.endpoint
+            ? -1
+            : a.endpoint > b.endpoint
+              ? 1
+              : a.version < b.version
+                ? -1
+                : 1
+      )
+      .map(({ endpoint, version, n }) => ({ endpoint, version, count: n }));
+  }
+
   render(): string {
-    if (this.counts.size === 0) return "";
+    const rows = this.series();
+    if (rows.length === 0) return "";
     const lines = [
       "# HELP relay_tls_version_rejections_total Outbound deliveries rejected because the negotiated TLS version was below the endpoint's configured minimum.",
       "# TYPE relay_tls_version_rejections_total counter",
     ];
     const esc = (s: string): string => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-    for (const { endpoint, version, n } of [...this.counts.values()].sort(
-      (a, b) => (a.endpoint < b.endpoint ? -1 : a.endpoint > b.endpoint ? 1 : a.version < b.version ? -1 : 1)
-    )) {
-      lines.push(`relay_tls_version_rejections_total{endpoint="${esc(endpoint)}",version="${esc(version)}"} ${n}`);
+    for (const row of rows) {
+      lines.push(
+        `relay_tls_version_rejections_total{endpoint="${esc(row.endpoint)}",version="${esc(row.version)}"} ${row.count}`
+      );
     }
     return lines.join("\n") + "\n";
   }

@@ -11909,6 +11909,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/ip-acl-stats" ||
     // WR-669: per-tenant inbound rate-limit denial counter rows.
     pathname === "/inbound-tenant-rate-limit-stats" ||
+    // WR-670: TLS minimum-version floor rejection counter rows.
+    pathname === "/tls-version-stats" ||
     // WR-185: per-endpoint delivery watermark snapshot.
     pathname === "/watermarks" ||
     pathname === "/health/summary" ||
@@ -15770,6 +15772,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-669: per-tenant inbound rate-limit denial counter rows.
     const isInboundTenantRateLimitStats =
       pathname === "/inbound-tenant-rate-limit-stats";
+    // WR-670: TLS minimum-version floor rejection counter rows.
+    const isTlsVersionStats = pathname === "/tls-version-stats";
     const isWatermarks = pathname === "/watermarks";
     const isHealthSummary = pathname === "/health/summary";
     const isEvents = pathname === "/events";
@@ -21149,6 +21153,30 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // rate-limit token, and the limit cannot be revised over HTTP.
       // Read-only, no audit event.
       respondJson(res, 200, inboundTenantRateLimitMetrics.series());
+      return;
+    }
+    if (isTlsVersionStats) {
+      // WR-670: TLS minimum-version floor rejection counter rows --
+      // the array `TlsVersionMonitor.series()` returns (one row per
+      // (endpoint, negotiated version) ever rejected below the
+      // endpoint's configured floor, sorted by endpoint then
+      // version, each { endpoint, version, count }), returned
+      // directly with no wrapper, so the operator can check as JSON
+      // which endpoints are turning deliveries away over a weak
+      // negotiated TLS version; until now the counts were visible
+      // only as the relay_tls_version_rejections_total counter in
+      // the Prometheus text of GET /metrics. Same operator-token
+      // guard as the other operator endpoints (404 when no operator
+      // credential -- fail closed); the read scope suffices. No
+      // query parameters. The monitor is constructed
+      // unconditionally, so with no floor configured or nothing
+      // rejected yet this answers 200 [] (the series() semantics,
+      // pinned) rather than 404. Endpoint, version, and count only:
+      // no certificate material or configured floor is returned
+      // (the live floor stays on GET /tls-min-version-config),
+      // reading triggers no handshake or floor check, and floors
+      // cannot be revised over HTTP. Read-only, no audit event.
+      respondJson(res, 200, tlsVersionMonitor.series());
       return;
     }
     if (isWatermarks) {

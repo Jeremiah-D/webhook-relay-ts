@@ -2100,6 +2100,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "JSON array of per-tenant inbound rate limit denial counter rows (tenant, count).",
   },
   {
+    path: "/tls-version-stats",
+    pattern: exact("/tls-version-stats"),
+    methods: ["GET"],
+    summary: "TLS minimum version floor rejection counter rows by endpoint and version",
+    description:
+      "WR-670: the outbound TLS minimum-version floor rejection counter rows (the rows TlsVersionMonitor.series() returns -- one per (endpoint, negotiated version) ever rejected below the endpoint's configured floor, sorted by endpoint then version, each { endpoint, version, count }), returned directly as a JSON array with no wrapper; no query parameters; 200 [] while no floor is configured or nothing has been rejected yet (the monitor is constructed unconditionally, the series() semantics, pinned); until now the counts were visible only as the relay_tls_version_rejections_total counter in the Prometheus text of GET /metrics, so which endpoints were turning deliveries away over a weak negotiated TLS version could not be checked as their own JSON read out of process; endpoint, version, and count only -- no certificate material or configured floor is returned (the live floor stays on GET /tls-min-version-config), reading triggers no handshake or floor check, and floors cannot be revised over HTTP; read-only, no audit event.",
+    okDescription:
+      "JSON array of TLS floor rejection counter rows (endpoint, version, count).",
+  },
+  {
     path: "/watermarks",
     pattern: exact("/watermarks"),
     methods: ["GET"],
