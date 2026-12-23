@@ -1230,7 +1230,15 @@ reliability primitives that matter for any signed-payload pipeline.
   is readable without a revision via the operator route
   `GET /inbound-tenant-rate-limit-config` (WR-551), which answers
   `{ perTenantPerSecond }` and 404s while the limit is unconfigured or
-  disabled. Tightening clamps
+  disabled. The denial counters also read back on their own as JSON on
+  operator `GET /inbound-tenant-rate-limit-stats` (WR-669, operator
+  token required) — the `InboundTenantRateLimitMetrics.series()` rows
+  (`{ tenant, count }`, one per tenant ever denied, first-seen order),
+  with no wrapper; it answers `200 []` while the limiter is
+  unconfigured or nothing has been denied yet. Tenant and count only —
+  no bucket balance or configured limit (that stays on the `-config`
+  route) — reading consumes no rate-limit token, and the limit cannot
+  be revised over HTTP. Tightening clamps
   every live bucket's balance to the new cap at once; widening never
   tops a bucket up. An illegal value throws `RangeError` and the live
   value is untouched; revising to the live value is a silent no-op. A

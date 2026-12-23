@@ -2090,6 +2090,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON array of IP ACL denial counter rows (pattern, count).",
   },
   {
+    path: "/inbound-tenant-rate-limit-stats",
+    pattern: exact("/inbound-tenant-rate-limit-stats"),
+    methods: ["GET"],
+    summary: "Per-tenant inbound rate limit denial counter rows by tenant",
+    description:
+      "WR-669: the per-tenant inbound rate-limit denial counter rows (the rows InboundTenantRateLimitMetrics.series() returns -- one per tenant ever denied, in first-seen order, each { tenant, count }), returned directly as a JSON array with no wrapper; no query parameters; 200 [] while the limiter is unconfigured or nothing has been denied yet (the metrics object is constructed unconditionally, the series() semantics, pinned); until now the counts were visible only as the relay_inbound_tenant_limited_total counter in the Prometheus text of GET /metrics, so which tenants were being turned away at intake could not be checked as their own JSON read out of process; tenant and count only -- no bucket balance or configured limit is returned (the live perTenantPerSecond knob stays on GET /inbound-tenant-rate-limit-config), reading consumes no rate-limit token, and the limit cannot be revised over HTTP; read-only, no audit event.",
+    okDescription:
+      "JSON array of per-tenant inbound rate limit denial counter rows (tenant, count).",
+  },
+  {
     path: "/watermarks",
     pattern: exact("/watermarks"),
     methods: ["GET"],

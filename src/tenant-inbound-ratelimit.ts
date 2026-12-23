@@ -190,6 +190,18 @@ export class InboundTenantRateLimiter {
 }
 
 /**
+ * WR-669: one per-tenant inbound rate-limit denial counter row, as
+ * returned by `InboundTenantRateLimitMetrics.series()` and the operator
+ * `GET /inbound-tenant-rate-limit-stats` route: the denied `tenant` and
+ * how many of its inbound requests the limiter has turned away. No
+ * bucket balance or configured limit is carried.
+ */
+export interface InboundTenantRateLimitMetricsRow {
+  tenant: string;
+  count: number;
+}
+
+/**
  * Denial counters by tenant. Renders to Prometheus exposition text;
  * renders `""` when nothing was denied, keeping `GET /metrics`
  * byte-identical for relays that never enable the limiter (the
@@ -203,17 +215,34 @@ export class InboundTenantRateLimitMetrics {
     this.limited.set(tenant, (this.limited.get(tenant) ?? 0) + 1);
   }
 
+  /**
+   * WR-669: current denial counter rows -- one per tenant ever denied,
+   * in first-seen (insertion) order, the same order `render()` emits.
+   * `[]` while nothing has been denied. Pure read: it records nothing
+   * and consumes no rate-limit token.
+   */
+  series(): InboundTenantRateLimitMetricsRow[] {
+    const rows: InboundTenantRateLimitMetricsRow[] = [];
+    for (const [tenant, count] of this.limited) {
+      rows.push({ tenant, count });
+    }
+    return rows;
+  }
+
   /** Prometheus text exposition (0.0.4) of the counters; `""` when empty. */
   render(): string {
-    if (this.limited.size === 0) return "";
+    const rows = this.series();
+    if (rows.length === 0) return "";
     const esc = (v: string): string =>
       v.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/"/g, '\\"');
     const lines = [
       "# HELP relay_inbound_tenant_limited_total Inbound webhook requests rejected by the per-tenant inbound rate limiter (WR-141), by tenant.",
       "# TYPE relay_inbound_tenant_limited_total counter",
     ];
-    for (const [tenant, n] of this.limited) {
-      lines.push(`relay_inbound_tenant_limited_total{tenant="${esc(tenant)}"} ${n}`);
+    for (const row of rows) {
+      lines.push(
+        `relay_inbound_tenant_limited_total{tenant="${esc(row.tenant)}"} ${row.count}`
+      );
     }
     return lines.join("\n") + "\n";
   }

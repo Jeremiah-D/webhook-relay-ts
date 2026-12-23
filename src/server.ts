@@ -11907,6 +11907,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/mesh-stats" ||
     // WR-668: inbound IP ACL denial counter rows.
     pathname === "/ip-acl-stats" ||
+    // WR-669: per-tenant inbound rate-limit denial counter rows.
+    pathname === "/inbound-tenant-rate-limit-stats" ||
     // WR-185: per-endpoint delivery watermark snapshot.
     pathname === "/watermarks" ||
     pathname === "/health/summary" ||
@@ -15765,6 +15767,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isMeshStats = pathname === "/mesh-stats";
     // WR-668: inbound IP ACL denial counter rows.
     const isIpAclStats = pathname === "/ip-acl-stats";
+    // WR-669: per-tenant inbound rate-limit denial counter rows.
+    const isInboundTenantRateLimitStats =
+      pathname === "/inbound-tenant-rate-limit-stats";
     const isWatermarks = pathname === "/watermarks";
     const isHealthSummary = pathname === "/health/summary";
     const isEvents = pathname === "/events";
@@ -21121,6 +21126,29 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // cannot be exposed or revised over HTTP.
       // Read-only, no audit event.
       respondJson(res, 200, ipAclMetrics.series());
+      return;
+    }
+    if (isInboundTenantRateLimitStats) {
+      // WR-669: per-tenant inbound rate-limit denial counter rows --
+      // the array `InboundTenantRateLimitMetrics.series()` returns
+      // (one row per tenant ever denied, in first-seen order, each
+      // { tenant, count }), returned directly with no wrapper, so the
+      // operator can check as JSON which tenants are being turned
+      // away at intake; until now the counts were visible only as
+      // the relay_inbound_tenant_limited_total counter in the
+      // Prometheus text of GET /metrics. Same operator-token guard
+      // as the other operator endpoints (404 when no operator
+      // credential -- fail closed); the read scope suffices. No
+      // query parameters. The metrics object is constructed
+      // unconditionally, so with the limiter unconfigured or
+      // nothing denied yet this answers 200 [] (the series()
+      // semantics, pinned) rather than 404. Tenant and count only:
+      // no bucket balance or configured limit is returned (the live
+      // perTenantPerSecond knob stays on
+      // GET /inbound-tenant-rate-limit-config), reading consumes no
+      // rate-limit token, and the limit cannot be revised over HTTP.
+      // Read-only, no audit event.
+      respondJson(res, 200, inboundTenantRateLimitMetrics.series());
       return;
     }
     if (isWatermarks) {
