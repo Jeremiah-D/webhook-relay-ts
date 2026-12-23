@@ -2063,6 +2063,15 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON array of OCSP outcome rows (endpoint, status, count).",
   },
   {
+    path: "/dedup-stats",
+    pattern: exact("/dedup-stats"),
+    methods: ["GET"],
+    summary: "Inbound delivery deduplication stats",
+    description:
+      "WR-666: the inbound delivery deduplication stats (the object DeliveryDeduplicator.stats() returns -- { checked, suppressed, tracked, windowMs, maxEntries }, plus a journal sub-object { recovered, corruptLines, writeErrors, journaled } only when journalDir was configured), returned directly as JSON with no wrapper; no query parameters; 404 { error: \"delivery deduplication is not configured\" } when dedup was never configured (the deduplicator is constructed only from the dedup option or a live setDedupWindow enable, and this read follows the live binding), while a configured relay that has checked nothing yet answers the zeroed stats object; until now the server only ever read current() for config read-back and never .stats(), so how many repeat deliveries the payment-callback guard suppressed and whether the crash journal recovered cleanly were invisible out of process; counts and the live window/cap only -- no suppressed delivery id or idempotency key is returned, reading triggers no check() and writes nothing to the journal, and windowMs/maxEntries cannot be revised over HTTP; read-only, no audit event.",
+    okDescription: "JSON object of dedup stats (checked, suppressed, tracked, windowMs, maxEntries, journal?).",
+  },
+  {
     path: "/watermarks",
     pattern: exact("/watermarks"),
     methods: ["GET"],

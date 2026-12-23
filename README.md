@@ -1032,7 +1032,18 @@ reliability primitives that matter for any signed-payload pipeline.
   payment-callback guard survives crashes. Corrupt lines are skipped and
   counted (`stats().journal.corruptLines`), recovery always compacts, and
   an optional `journalEncryptor` (WR-11 `PayloadEncryptor`) seals the
-  journaled keys at rest.
+  journaled keys at rest. The counters also read back on their own as
+  JSON on operator `GET /dedup-stats` (WR-666, operator token
+  required) — the `stats()` object (`{ checked, suppressed, tracked,
+  windowMs, maxEntries }`, plus `journal: { recovered, corruptLines,
+  writeErrors, journaled }` only when `journalDir` was configured),
+  with no wrapper; it answers 404 while dedup was never configured
+  (a live `setDedupWindow` enable counts as configured) and the
+  zeroed stats object on a configured relay that has checked nothing
+  yet. Counts and the live window/cap only — no suppressed delivery
+  id or idempotency key — reading triggers no `check()` and writes
+  nothing to the journal, and `windowMs`/`maxEntries` cannot be
+  revised over HTTP.
 - `src/ip-acl.ts` — inbound IP allowlist/denylist (`InboundIpAcl`, WR-53):
   per-endpoint CIDR gates on the sender's IP — the outermost admission
   check, before the body is read, before rate limiting, before signature

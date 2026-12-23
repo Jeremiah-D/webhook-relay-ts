@@ -11901,6 +11901,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/cert-expiry-stats" ||
     // WR-665: outbound OCSP revocation check outcome rows.
     pathname === "/ocsp-stats" ||
+    // WR-666: inbound delivery deduplication stats.
+    pathname === "/dedup-stats" ||
     // WR-185: per-endpoint delivery watermark snapshot.
     pathname === "/watermarks" ||
     pathname === "/health/summary" ||
@@ -15753,6 +15755,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isCertExpiryStats = pathname === "/cert-expiry-stats";
     // WR-665: outbound OCSP revocation check outcome rows.
     const isOcspStats = pathname === "/ocsp-stats";
+    // WR-666: inbound delivery deduplication stats.
+    const isDedupStats = pathname === "/dedup-stats";
     const isWatermarks = pathname === "/watermarks";
     const isHealthSummary = pathname === "/health/summary";
     const isEvents = pathname === "/events";
@@ -21030,6 +21034,39 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, ocspMonitor.series());
+      return;
+    }
+    if (isDedupStats) {
+      // WR-666: inbound delivery deduplication stats -- the object
+      // `DeliveryDeduplicator.stats()` returns ({ checked,
+      // suppressed, tracked, windowMs, maxEntries }, plus a
+      // `journal` sub-object { recovered, corruptLines,
+      // writeErrors, journaled } only when `journalDir` was
+      // configured), returned directly with no wrapper, so the
+      // operator can check as JSON how many repeat deliveries the
+      // payment-callback guard has suppressed and whether the
+      // crash journal recovered cleanly; until now the server only
+      // ever read `current()` for config read-back and never
+      // `.stats()`, so suppression volume and journal recovery /
+      // corruption counts were invisible out of process. Same
+      // operator-token guard as the other operator endpoints (404
+      // when no operator credential -- fail closed); the read
+      // scope suffices. No query parameters. The deduplicator is
+      // constructed only when `dedup` is configured (or later
+      // enabled live via `setDedupWindow`, WR-482 -- this handler
+      // reads the live binding, so a live-enabled relay answers
+      // too), so with dedup never configured the endpoint 404s; a
+      // configured relay that has checked nothing yet answers the
+      // zeroed stats object. Counts and live window/cap only: no
+      // suppressed delivery id or idempotency key is returned,
+      // reading triggers no `check()` and writes nothing to the
+      // journal, and `windowMs`/`maxEntries` cannot be revised
+      // over HTTP. Read-only, no audit event.
+      if (deduplicator === undefined) {
+        respondJson(res, 404, { error: "delivery deduplication is not configured" });
+        return;
+      }
+      respondJson(res, 200, await deduplicator.stats());
       return;
     }
     if (isWatermarks) {
