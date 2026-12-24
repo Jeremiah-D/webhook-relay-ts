@@ -11866,6 +11866,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/delivery-deadline" ||
     // WR-676: per-(tenant, endpoint) deadline-expiry counter rows (stats).
     pathname === "/delivery-deadline-stats" ||
+    // WR-677: latency changepoint counters (stats).
+    pathname === "/latency-changepoint-stats" ||
     // WR-528: live error-budget config.
     pathname === "/error-budget" ||
     // WR-529: live downstream probe config.
@@ -15754,6 +15756,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isSlowStartStats = pathname === "/slow-start-stats";
     const isDeliveryDeadline = pathname === "/delivery-deadline";
     const isDeliveryDeadlineStats = pathname === "/delivery-deadline-stats";
+    const isLatencyChangepointStats = pathname === "/latency-changepoint-stats";
     const isErrorBudget = pathname === "/error-budget";
     const isProbe = pathname === "/probe";
     const isProbeEndpointsConfig = pathname === "/probe-endpoints-config";
@@ -20642,6 +20645,33 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const stats = queue.getDeliveryDeadlineStats();
       if (stats === undefined) {
         respondJson(res, 404, { error: "delivery deadline is not configured" });
+        return;
+      }
+      respondJson(res, 200, stats);
+      return;
+    }
+    if (isLatencyChangepointStats) {
+      // WR-677: latency changepoint counters -- the object
+      // `queue.getLatencyChangepointStats()` returns
+      // ({ trackedEndpoints, changepoints }), returned directly as
+      // JSON with no wrapper, so the operator can check out of
+      // process whether the WR-177 Page-Hinkley detector is tracking
+      // endpoints and how many latency regime changes it has caught;
+      // until now the detector was not wired into the delivery path
+      // at all. Same operator-token guard as the other operator
+      // endpoints (404 when no operator credential -- fail closed);
+      // the read scope suffices. No query parameters, so no 400
+      // state. Unconfigured detection answers 404 (the accessor's
+      // undefined is the signal), while a configured relay with no
+      // sample yet answers 200 { trackedEndpoints: 0, changepoints: 0 }
+      // -- never null. Counts only: no detector config, no payload.
+      // Pure read: it triggers no dispatch or callback, and detection
+      // cannot be revised over this route. Read-only, no audit event.
+      const stats = queue.getLatencyChangepointStats();
+      if (stats === undefined) {
+        respondJson(res, 404, {
+          error: "latency changepoint detection is not configured",
+        });
         return;
       }
       respondJson(res, 200, stats);

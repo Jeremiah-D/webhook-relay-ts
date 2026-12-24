@@ -127,6 +127,12 @@ import {
   type LatencyTrackerOptions,
 } from "./latency.ts";
 import {
+  LatencyChangepointDetector,
+  LatencyChangepointMonitor,
+  type ChangepointOptions,
+  type LatencyRegimeChange,
+} from "./changepoint.ts";
+import {
   SloRiskPredictor,
   resolveSloRiskOptions,
   type SloRiskConfig,
@@ -630,6 +636,12 @@ export type {
 export { ErrorBudgetMonitor, errorBudgetBurnAuditEvent, resolveErrorBudgetOptions };
 export type { EncryptedPayload, PayloadEncryptor };
 export type { EndpointLatencyStats, LatencyTrackerOptions };
+export type {
+  ChangepointDirection,
+  ChangepointOptions,
+  LatencyRegimeChange,
+  RegimeSnapshot,
+} from "./changepoint.ts";
 export type { SloRiskConfig, SloRiskInfo, SloRiskObservation, SloRiskOptions, SloRiskRevision };
 export type { FieldMask, FieldMaskRule, MaskStrategy };
 export { EndpointHealthTracker, assertValidEndpointHealthOptions, endpointHealthConfigOf };
@@ -1104,6 +1116,17 @@ export interface LatencyOptions extends LatencyTrackerOptions {
    * through `RelayServer.reviseSloRiskCallback` instead.
    */
   sloRisk?: SloRiskOptions;
+}
+
+/**
+ * WR-677: snapshot of the opt-in latency changepoint detector
+ * ({@link RetryQueue.getLatencyChangepointStats}). All JSON-serializable.
+ */
+export interface LatencyChangepointStats {
+  /** Endpoints with a live per-endpoint detector (sampled at least once). */
+  trackedEndpoints: number;
+  /** Regime changes detected since construction (cumulative). */
+  changepoints: number;
 }
 
 /** One row of {@link RetryQueue.getSloRiskStats}. All JSON-serializable. */
@@ -2312,6 +2335,28 @@ export interface RetryQueueOptions {
    * than `sloMs`. Disabled by default.
    */
   latency?: LatencyOptions;
+  /**
+   * WR-677: online changepoint detection for per-endpoint
+   * accepted→delivered latency (see `src/changepoint.ts`, WR-177).
+   * When set, every successful delivery feeds its accepted→delivered
+   * latency sample — the same sample source the WR-13
+   * {@link LatencyTracker} records — into a per-endpoint Page-Hinkley
+   * detector, and `onLatencyRegimeChange` fires when an endpoint's
+   * latency *distribution* shifts (endpoint, direction, detection
+   * time, before/after p50/p95). It complements the fixed-threshold
+   * SLO alerting above: a persistent degradation that stays below
+   * `sloMs` still alarms. The option is independent of `latency` —
+   * with no latency tracker configured the queue keeps its own
+   * accepted clock for the detector, so enabling this alone works.
+   * Callback exceptions are swallowed and never affect delivery.
+   * Detection is observe-only: no circuit-breaking, degradation, or
+   * persistence follows from an alarm. Read the counters back via
+   * `getLatencyChangepointStats()` / `GET /latency-changepoint-stats`.
+   * Disabled by default (`undefined`) — the relay then behaves
+   * exactly as before, with no detector instances. Invalid values
+   * throw `RangeError` at construction.
+   */
+  latencyChangepoint?: ChangepointOptions;
   /**
    * WR-179: outbound endpoint health scoring (see
    * `src/endpoint-health.ts`). When set, every leader-only delivery
@@ -4632,6 +4677,19 @@ export class RetryQueue {
   // options here when tracking is enabled at runtime (it was undefined
   // before, so there is nothing to merge in place).
   private latencyOpts?: LatencyOptions;
+  /**
+   * WR-677: per-endpoint latency changepoint monitor; `undefined`
+   * when the feature is off (zero bookkeeping then). The accepted
+   * clock map mirrors the latency trackers' lifecycle (recorded at
+   * enqueue/replay/recovery, discarded on dead-letter) so the
+   * detector works with or without WR-13 latency tracking; when
+   * both are configured the tracker's own sample is fed instead.
+   */
+  private readonly latencyChangepointMonitor?: LatencyChangepointMonitor;
+  private readonly latencyChangepointAcceptedAt = new Map<string, number>();
+  private readonly latencyChangepointNow: () => number;
+  /** WR-677: cumulative detected regime changes since construction. */
+  private latencyChangepointCount = 0;
   /** WR-98: resolved trace-context option; `undefined` = feature off. */
   private readonly traceContextOpts?: ResolvedTraceContextOptions;
   // WR-388: deliberately *not* readonly — `reviseSloMissCallback`
@@ -5787,6 +5845,45 @@ export class RetryQueue {
             onFailed: (info) => this.callerOnDeadLetterEscalationFailed?.(info),
           });
     this.latencyOpts = opts.latency;
+    // WR-677: opt-in latency changepoint detection. Validated eagerly
+    // through a probe detector (the SLO-risk/endpoint-health pattern)
+    // so bad config throws `RangeError` at construction, never
+    // mid-delivery; per-endpoint detectors stay lazy inside the
+    // monitor. The caller's callback is wrapped so the cumulative
+    // count moves exactly once per alarm and a throwing callback is
+    // swallowed — detection can never break the delivery path.
+    if (opts.latencyChangepoint !== undefined) {
+      if (
+        opts.latencyChangepoint === null ||
+        typeof opts.latencyChangepoint !== "object" ||
+        Array.isArray(opts.latencyChangepoint)
+      ) {
+        throw new RangeError("latencyChangepoint must be an options object");
+      }
+      if (
+        opts.latencyChangepoint.nowMs !== undefined &&
+        typeof opts.latencyChangepoint.nowMs !== "function"
+      ) {
+        throw new RangeError("latencyChangepoint.nowMs must be a function");
+      }
+      new LatencyChangepointDetector("latency-changepoint-probe", opts.latencyChangepoint);
+      const onLatencyRegimeChange = opts.latencyChangepoint.onLatencyRegimeChange;
+      this.latencyChangepointNow = opts.latencyChangepoint.nowMs ?? Date.now;
+      this.latencyChangepointMonitor = new LatencyChangepointMonitor({
+        ...opts.latencyChangepoint,
+        onLatencyRegimeChange: (change) => {
+          this.latencyChangepointCount += 1;
+          try {
+            onLatencyRegimeChange?.(change);
+          } catch {
+            // Swallowed by contract: an observer bug must never
+            // affect the delivery that produced the sample.
+          }
+        },
+      });
+    } else {
+      this.latencyChangepointNow = Date.now;
+    }
     // WR-388: the caller's callback lives in the mutable inner field;
     // `onSloMiss` is a stable dispatch closure reading it live (a plain
     // forwarder here, replaced by the OTLP wrapper below when OTLP is
@@ -6172,6 +6269,8 @@ export class RetryQueue {
         // A recovery restarts the accepted→delivered clock: the sample
         // measures the post-restart delivery, not the pre-crash wait.
         this.latencyFor(item.tenantId)?.recordAccepted(item.id);
+        // WR-677: same lifecycle event starts the changepoint clock.
+        this.recordChangepointAccepted(item.id);
         // WR-166: same lifecycle event feeds the adaptive-timeout tracker.
         this.adaptiveTimeout?.recordAccepted(item.id);
         // WR-196: same lifecycle event feeds the adaptive-max-delay tracker.
@@ -6793,6 +6892,46 @@ export class RetryQueue {
         switches: 1,
       });
     this.onFailoverSwitch?.(event);
+  }
+
+  /** WR-677: start one delivery's changepoint accepted clock (no-op when off). */
+  private recordChangepointAccepted(id: string): void {
+    if (this.latencyChangepointMonitor === undefined) return;
+    this.latencyChangepointAcceptedAt.set(id, this.latencyChangepointNow());
+  }
+
+  /**
+   * WR-677: feed one successful delivery's accepted→delivered latency
+   * to the per-endpoint changepoint detector. `latencyMs` is the WR-13
+   * tracker's sample when latency tracking is configured; otherwise
+   * the value is derived from this queue's own accepted clock, so the
+   * detector works standalone. Unknown ids (no accepted record) are
+   * skipped unsampled. Every failure — including a throwing
+   * `onLatencyRegimeChange` callback, already swallowed at the
+   * monitor boundary — is contained here: detection is observe-only
+   * and must never affect delivery.
+   */
+  private observeLatencyChangepoint(
+    endpoint: string,
+    latencyMs: number | undefined,
+    id: string
+  ): void {
+    const monitor = this.latencyChangepointMonitor;
+    if (monitor === undefined) return;
+    const acceptedAt = this.latencyChangepointAcceptedAt.get(id);
+    this.latencyChangepointAcceptedAt.delete(id);
+    try {
+      const sampleMs =
+        latencyMs ??
+        (acceptedAt === undefined
+          ? undefined
+          : Math.max(0, this.latencyChangepointNow() - acceptedAt));
+      if (sampleMs === undefined || !Number.isFinite(sampleMs)) return;
+      monitor.observe(endpoint, sampleMs);
+    } catch {
+      // Observe-only: a detector/clock/callback failure never
+      // propagates into the delivery path.
+    }
   }
 
   /** Bucket one accepted→delivered sample into the (tenant, endpoint) latency histogram. */
@@ -8127,6 +8266,8 @@ export class RetryQueue {
     // WR-48: the replay keeps the dead letter's tenant, so the clock
     // restarts on the same tenant's tracker.
     this.latencyFor(item.tenantId)?.recordAccepted(item.id);
+    // WR-677: same lifecycle event starts the changepoint clock.
+    this.recordChangepointAccepted(item.id);
     // WR-166: same lifecycle event feeds the adaptive-timeout tracker.
     this.adaptiveTimeout?.recordAccepted(item.id);
     // WR-196: same lifecycle event feeds the adaptive-max-delay tracker.
@@ -8950,6 +9091,8 @@ export class RetryQueue {
     // is queued: the batching delay is by design, not lateness.)
     // WR-48: per-tenant tracker.
     this.latencyFor(item.tenantId)?.recordAccepted(item.id);
+    // WR-677: same lifecycle event starts the changepoint clock.
+    this.recordChangepointAccepted(item.id);
     // WR-166: same lifecycle event feeds the adaptive-timeout tracker.
     this.adaptiveTimeout?.recordAccepted(item.id);
     // WR-196: same lifecycle event feeds the adaptive-max-delay tracker.
@@ -10924,6 +11067,11 @@ export class RetryQueue {
           // WR-48: the histogram is per (tenant, endpoint).
           this.recordLatencySample(tenant, target, latencyMs);
         }
+        // WR-677: feed the changepoint detector the same
+        // accepted→delivered sample (its own accepted clock supplies
+        // the value when WR-13 latency tracking is off). Observe-only
+        // and exception-swallowing — never affects this delivery.
+        this.observeLatencyChangepoint(target, latencyMs, entry.id);
         // WR-179: leader-only, like the breaker verdict above — one
         // physical attempt, one health observation. The delivered
         // latency sample feeds the p95 term in the same evaluation.
@@ -11596,6 +11744,8 @@ export class RetryQueue {
     this.recordDelivery(entry.tenantId, target, "deadLetter");
     // Never delivered: drop the pending clock without sampling.
     this.latencyFor(entry.tenantId)?.discard(entry.id);
+    // WR-677: never delivered — drop the changepoint clock unsampled.
+    this.latencyChangepointAcceptedAt.delete(entry.id);
     // WR-166: same lifecycle event feeds the adaptive-timeout tracker.
     this.adaptiveTimeout?.discard(entry.id);
     // WR-196: same lifecycle event feeds the adaptive-max-delay tracker.
@@ -12543,6 +12693,24 @@ export class RetryQueue {
       deadlines: Object.fromEntries(this.deliveryDeadlines),
       propagateBudget: this.deadlinePropagateBudget,
       minAttemptBudgetMs: this.deadlineMinAttemptBudgetMs,
+    };
+  }
+
+  /**
+   * WR-677: latency changepoint counters — how many endpoints have a
+   * live detector and how many regime changes have been detected
+   * since construction. `undefined` when `latencyChangepoint` was
+   * never configured (the unconfigured signal the operator route
+   * maps to 404); a configured queue with no sample yet reads
+   * `{ trackedEndpoints: 0, changepoints: 0 }`. Counts only — no
+   * detector config, no payload; a pure read that triggers no
+   * dispatch or callback.
+   */
+  getLatencyChangepointStats(): LatencyChangepointStats | undefined {
+    if (this.latencyChangepointMonitor === undefined) return undefined;
+    return {
+      trackedEndpoints: this.latencyChangepointMonitor.endpoints().length,
+      changepoints: this.latencyChangepointCount,
     };
   }
 

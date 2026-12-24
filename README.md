@@ -722,7 +722,21 @@ reliability primitives that matter for any signed-payload pipeline.
   (median-based baseline, default 10), `windowSamples` (default 50).
   Honest limitation: the adaptive running mean absorbs per-sample drifts
   smaller than δ/2 that never plateau — tune δ/λ for the endpoint's noise
-  floor. The clock is injectable for deterministic tests.
+  floor. The clock is injectable for deterministic tests. Wired into the
+  delivery path as the opt-in `retry.latencyChangepoint` option (WR-677,
+  `ChangepointOptions` plus the `onLatencyRegimeChange` callback; disabled
+  by default, zero behavior change when unset): every successful delivery
+  feeds its accepted→delivered latency sample — the same sample source as
+  the WR-13 latency tracker, with the queue keeping its own accepted clock
+  when latency tracking itself is off, so the option works standalone —
+  into the per-endpoint detector. Callback exceptions are swallowed and
+  never affect delivery, and detection is observe-only (no automatic
+  circuit-breaking or degradation, no persistence). The counters read back
+  via `RetryQueue.getLatencyChangepointStats()`
+  (`{ trackedEndpoints, changepoints }`, `undefined` when unconfigured)
+  and operator `GET /latency-changepoint-stats` (WR-677, operator token
+  required; 404 when unconfigured, counts only, read-only, no audit
+  event). Invalid option values throw `RangeError` at construction.
 - `src/latency-phases.ts` — delivery-latency phase breakdown
   (`LatencyPhasesTracker`), opt-in under `retry.latencyPhases` (disabled by
   default, zero overhead). The sender decomposes each delivery into

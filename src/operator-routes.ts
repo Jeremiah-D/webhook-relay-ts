@@ -2170,6 +2170,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "JSON array of delivery deadline expiry counter rows (endpoint, tenant?, exceeded).",
   },
   {
+    path: "/latency-changepoint-stats",
+    pattern: exact("/latency-changepoint-stats"),
+    methods: ["GET"],
+    summary: "Latency changepoint detector counters",
+    description:
+      "WR-677: the latency changepoint counters (the object RetryQueue.getLatencyChangepointStats() returns -- { trackedEndpoints, changepoints }: endpoints with a live per-endpoint Page-Hinkley detector, and regime changes detected since construction), returned directly as JSON with no wrapper; no query parameters; 404 { error: \"latency changepoint detection is not configured\" } when the retry.latencyChangepoint opt-in was never configured (the accessor returns undefined then), while a configured relay with no sample yet answers 200 { trackedEndpoints: 0, changepoints: 0 }, never null; the detector (WR-177) watches the same accepted-to-delivered latency stream as the WR-13 SLO tracker and fires onLatencyRegimeChange when an endpoint's latency distribution shifts, catching persistent degradations below the fixed SLO line; counts only -- no detector config and no payload material is returned, reading triggers no dispatch or callback, and detection cannot be revised over this route; read-only, no audit event.",
+    okDescription:
+      "JSON latency changepoint counters (trackedEndpoints, changepoints).",
+  },
+  {
     path: "/watermarks",
     pattern: exact("/watermarks"),
     methods: ["GET"],
