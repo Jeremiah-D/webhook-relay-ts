@@ -3855,7 +3855,16 @@ createRelayServer({
 - **Observability** — every fired alert audits `error_budget_burn`
   (endpoint, burn rates, windows, budget); `relay_error_budget_burn_ratio{endpoint}`
   gauges the current fast-window burn rate (1.0 = exactly at budget;
-  activity-gated, absent until the first outcome).
+  activity-gated, absent until the first outcome). The same rows also
+  read back as JSON on operator `GET /error-budget-stats` (WR-672,
+  operator token required) — the `ErrorBudgetMonitor.series()` rows
+  (`{ endpoint, burnRatio, alerting }`, one per endpoint with outcomes
+  in the slow window, first-seen order, `alerting` the open-episode
+  latch), with no wrapper; `404` while the error budget is
+  unconfigured, `200 []` while configured with no outcomes yet.
+  Endpoint, burn ratio, and latch only — the five knobs stay on
+  `GET /error-budget` — and reading feeds no outcome and neither
+  opens, closes, nor re-arms an alert episode.
 - **Live revision (WR-346)** — `server.reviseErrorBudget(patch)`
   revises the five knobs (`fastWindowMs`, `slowWindowMs`,
   `budgetErrorRate`, `alertThreshold`, `minEvents`) at runtime, no

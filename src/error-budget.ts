@@ -237,6 +237,22 @@ interface EndpointState {
  * open alert episode is untouched until the next outcome
  * re-evaluates it.
  */
+/**
+ * WR-672: one per-endpoint error-budget row, as returned by
+ * `ErrorBudgetMonitor.series()` and the operator
+ * `GET /error-budget-stats` route: the `endpoint`, its current
+ * fast-window `burnRatio` (1.0 = exactly at budget, 0 while the fast
+ * window holds no outcomes -- the same value `render()` gauges), and
+ * whether an alert episode is currently latched open (`alerting`).
+ * The five config knobs are not carried (they stay on
+ * `GET /error-budget`).
+ */
+export interface ErrorBudgetStatsRow {
+  endpoint: string;
+  burnRatio: number;
+  alerting: boolean;
+}
+
 export class ErrorBudgetMonitor {
   // WR-346: not readonly — `retune()` replaces the resolved config in
   // place so the five knobs are live-revisable. `now` is carried over
@@ -409,6 +425,23 @@ export class ErrorBudgetMonitor {
   }
 
   /**
+   * WR-672: current per-endpoint burn rows -- one per endpoint with
+   * outcomes in the slow window, in `endpoints()` (first-seen) order,
+   * the same order `render()` emits. `burnRatio` is the fast-window
+   * burn rate (`burnRate() ?? 0`, exactly the gauged value) and
+   * `alerting` is the open-episode latch. `[]` while no endpoint has
+   * outcomes. Pure read: it feeds no outcome and neither opens,
+   * closes, nor re-arms an alert episode.
+   */
+  series(): ErrorBudgetStatsRow[] {
+    return this.endpoints().map((endpoint) => ({
+      endpoint,
+      burnRatio: this.burnRate(endpoint) ?? 0,
+      alerting: this.isAlerting(endpoint),
+    }));
+  }
+
+  /**
    * Prometheus exposition for `GET /metrics`:
    * `relay_error_budget_burn_ratio{endpoint}` — the current fast-window
    * burn rate (1.0 = exactly at budget). `""` when no endpoint has
@@ -416,15 +449,14 @@ export class ErrorBudgetMonitor {
    * see byte-identical output.
    */
   render(): string {
-    const endpoints = this.endpoints();
-    if (endpoints.length === 0) return "";
+    const rows = this.series();
+    if (rows.length === 0) return "";
     const lines = [
       "# HELP relay_error_budget_burn_ratio Per-endpoint error-budget burn rate (WR-147; 1.0 = exactly at budget).",
       "# TYPE relay_error_budget_burn_ratio gauge",
     ];
-    for (const endpoint of endpoints) {
-      const ratio = this.burnRate(endpoint) ?? 0;
-      lines.push(`relay_error_budget_burn_ratio{endpoint="${escapeLabelValue(endpoint)}"} ${ratio}`);
+    for (const row of rows) {
+      lines.push(`relay_error_budget_burn_ratio{endpoint="${escapeLabelValue(row.endpoint)}"} ${row.burnRatio}`);
     }
     return lines.join("\n") + "\n";
   }

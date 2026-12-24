@@ -11913,6 +11913,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/tls-version-stats" ||
     // WR-671: inbound API version intake counter rows.
     pathname === "/inbound-version-stats" ||
+    // WR-672: per-endpoint error-budget burn rows.
+    pathname === "/error-budget-stats" ||
     // WR-185: per-endpoint delivery watermark snapshot.
     pathname === "/watermarks" ||
     pathname === "/health/summary" ||
@@ -15778,6 +15780,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isTlsVersionStats = pathname === "/tls-version-stats";
     // WR-671: inbound API version intake counter rows.
     const isInboundVersionStats = pathname === "/inbound-version-stats";
+    // WR-672: per-endpoint error-budget burn rows.
+    const isErrorBudgetStats = pathname === "/error-budget-stats";
     const isWatermarks = pathname === "/watermarks";
     const isHealthSummary = pathname === "/health/summary";
     const isEvents = pathname === "/events";
@@ -21202,6 +21206,34 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // verification, or enqueue, and version routing or sunsets
       // cannot be revised over HTTP. Read-only, no audit event.
       respondJson(res, 200, versionMetrics.series());
+      return;
+    }
+    if (isErrorBudgetStats) {
+      // WR-672: per-endpoint error-budget burn rows -- the array
+      // `ErrorBudgetMonitor.series()` returns (one row per endpoint
+      // with outcomes in the slow window, in first-seen order, each
+      // { endpoint, burnRatio, alerting }), returned directly with no
+      // wrapper, so the operator can check as JSON which endpoints
+      // are burning budget and which have an alert episode latched
+      // open; until now the burn ratio was visible only as the
+      // relay_error_budget_burn_ratio gauge in the Prometheus text of
+      // GET /metrics and the latch was not readable out of process at
+      // all. Same operator-token guard as the other operator
+      // endpoints (404 when no operator credential -- fail closed);
+      // the read scope suffices. No query parameters. When the error
+      // budget itself is unconfigured this 404s with the same wording
+      // as GET /error-budget (WR-528); configured with no outcomes
+      // yet it answers 200 [] (the series() semantics, pinned).
+      // Endpoint, burn ratio, and latch only: the five config knobs
+      // stay on GET /error-budget, reading feeds no outcome and
+      // neither opens, closes, nor re-arms an alert episode, and
+      // knobs cannot be revised over HTTP. Read-only, no audit event.
+      const monitor = queue.getErrorBudgetMonitor();
+      if (monitor === undefined) {
+        respondJson(res, 404, { error: "error budget is not configured" });
+        return;
+      }
+      respondJson(res, 200, monitor.series());
       return;
     }
     if (isWatermarks) {

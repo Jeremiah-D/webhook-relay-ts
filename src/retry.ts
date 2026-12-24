@@ -94,6 +94,7 @@ import {
   type ErrorBudgetConfig,
   type ErrorBudgetOptions,
   type ErrorBudgetRevision,
+  type ErrorBudgetStatsRow,
   type ResolvedErrorBudgetOptions,
 } from "./error-budget.ts";
 import type { EncryptedPayload, PayloadEncryptor } from "./encrypt.ts";
@@ -623,6 +624,7 @@ export type {
   ErrorBudgetConfig,
   ErrorBudgetOptions,
   ErrorBudgetRevision,
+  ErrorBudgetStatsRow,
   ResolvedErrorBudgetOptions,
 };
 export { ErrorBudgetMonitor, errorBudgetBurnAuditEvent, resolveErrorBudgetOptions };

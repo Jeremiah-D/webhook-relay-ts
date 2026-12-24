@@ -2120,6 +2120,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "JSON array of inbound API version intake counter rows (version, accepted, rejected).",
   },
   {
+    path: "/error-budget-stats",
+    pattern: exact("/error-budget-stats"),
+    methods: ["GET"],
+    summary: "Per-endpoint error budget burn rows",
+    description:
+      "WR-672: the per-endpoint error-budget burn rows (the rows ErrorBudgetMonitor.series() returns -- one per endpoint with outcomes in the slow window, in first-seen order, each { endpoint, burnRatio, alerting }, burnRatio the current fast-window burn rate with 1.0 exactly at budget and 0 while the fast window holds no outcomes, alerting the open-episode latch), returned directly as a JSON array with no wrapper; no query parameters; 404 when the error budget is not configured (same wording as GET /error-budget), 200 [] while configured with no outcomes yet; until now the burn ratio was visible only as the relay_error_budget_burn_ratio gauge in the Prometheus text of GET /metrics and the alert latch was not readable out of process at all; endpoint, burn ratio, and latch only -- the five config knobs stay on GET /error-budget, reading feeds no outcome and neither opens, closes, nor re-arms an alert episode, and knobs cannot be revised over HTTP; read-only, no audit event.",
+    okDescription:
+      "JSON array of per-endpoint error budget burn rows (endpoint, burnRatio, alerting).",
+  },
+  {
     path: "/watermarks",
     pattern: exact("/watermarks"),
     methods: ["GET"],
