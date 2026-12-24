@@ -11794,6 +11794,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/outbound-rate-limit-stats" ||
     // WR-544: live sender-reputation knobs (six scoring knobs).
     pathname === "/sender-reputation-config" ||
+    // WR-673: per-sender reputation score rows.
+    pathname === "/sender-reputation-stats" ||
     // WR-545: live fail2ban knobs (three thresholds).
     pathname === "/fail2ban-config" ||
     // WR-546: live DNS cache knobs (three tunables).
@@ -15690,6 +15692,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isOutboundRateLimitStats = pathname === "/outbound-rate-limit-stats";
     // WR-544: live sender-reputation knobs.
     const isSenderReputationConfig = pathname === "/sender-reputation-config";
+    // WR-673: per-sender reputation score rows.
+    const isSenderReputationStats = pathname === "/sender-reputation-stats";
     // WR-545: live fail2ban knobs.
     const isFail2BanConfig = pathname === "/fail2ban-config";
     // WR-546: live DNS cache knobs.
@@ -19668,13 +19672,47 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // `reviseSenderReputation` enable), so an absent getter is the
       // unconfigured signal. Read-only, no audit event. The response
       // carries the six knobs only — pure numbers, no per-sender
-      // score rows (those stay on `/metrics`, a separate item).
+      // score rows (those are on `GET /sender-reputation-stats`,
+      // WR-673).
       const config = server.getSenderReputationConfig?.();
       if (config === undefined) {
         respondJson(res, 404, { error: "sender reputation is not configured" });
         return;
       }
       respondJson(res, 200, config);
+      return;
+    }
+    if (isSenderReputationStats) {
+      // WR-673: per-sender inbound reputation rows — the array
+      // `SenderReputationTracker.metricsSnapshot()` returns (one row
+      // per tracked sender, in first-seen order, each
+      // { key, score, degraded, downgrades }), returned directly with
+      // no wrapper, so the operator can check as JSON which senders
+      // are degraded and how far their scores have fallen; until now
+      // the rows were visible only as the
+      // relay_sender_reputation_score gauge and
+      // relay_sender_reputation_degraded_total counter in the
+      // Prometheus text of GET /metrics, and the degraded latch was
+      // not readable out of process at all. Same operator-token guard
+      // as the other operator endpoints (404 when no operator
+      // credential — fail closed); the read scope suffices. No query
+      // parameters. Reads the live `reputation` variable, so a WR-480
+      // live enable answers immediately; while unconfigured this 404s
+      // with the same wording as GET /sender-reputation-config
+      // (WR-544), and configured with no sender tracked yet it
+      // answers 200 [] (the metricsSnapshot() semantics, pinned).
+      // Pure read: metricsSnapshot() only decays scores for display —
+      // it records no penalty and triggers no threshold transition,
+      // unlike observe()/isDegraded(), which this route never calls.
+      // Key id, score, latch, and downgrade count only: no key
+      // material or penalty detail, the six knobs stay on
+      // GET /sender-reputation-config, and knobs cannot be revised
+      // over HTTP. Read-only, no audit event.
+      if (reputation === undefined) {
+        respondJson(res, 404, { error: "sender reputation is not configured" });
+        return;
+      }
+      respondJson(res, 200, reputation.metricsSnapshot());
       return;
     }
     if (isFail2BanConfig) {

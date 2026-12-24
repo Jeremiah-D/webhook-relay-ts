@@ -14261,6 +14261,17 @@ WR-544: the live config is readable at any time via the operator route
 reputation is not configured. Read-only, no audit event; the response
 carries the six knobs only, never per-sender score rows.
 
+WR-673: the per-sender rows read back as JSON on operator
+`GET /sender-reputation-stats` (operator token required) — the
+`SenderReputationTracker.metricsSnapshot()` rows (`{ key, score,
+degraded, downgrades }`, one per tracked sender in first-seen order,
+`key` the API key id or `"anonymous"`, `score` decayed to read time),
+with no wrapper; `404` while sender reputation is unconfigured (a live
+`reviseSenderReputation` enable makes it answer immediately), `200 []`
+while configured with no sender tracked yet. Key id, score, latch, and
+downgrade count only — no key material or penalty detail — and reading
+records no penalty and triggers no threshold transition.
+
 ## Delivery lifecycle
 
 Every accepted webhook walks the same state machine; each transition is

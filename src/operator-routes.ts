@@ -1804,7 +1804,7 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     methods: ["GET"],
     summary: "Live sender reputation config",
     description:
-      "WR-544: the live inbound sender-reputation knobs (the six scoring knobs { halfLifeMs, lowThreshold, highThreshold, verifyFailurePenalty, rateLimitPenalty, schemaViolationPenalty } — same source as server.getSenderReputationConfig()); 404 when sender reputation is not configured; read-only, no audit event; no per-sender score rows.",
+      "WR-544: the live inbound sender-reputation knobs (the six scoring knobs { halfLifeMs, lowThreshold, highThreshold, verifyFailurePenalty, rateLimitPenalty, schemaViolationPenalty } — same source as server.getSenderReputationConfig()); 404 when sender reputation is not configured; read-only, no audit event; no per-sender score rows (those are on GET /sender-reputation-stats, WR-673).",
     okDescription: "JSON sender reputation config (six scoring knobs).",
   },
   {
@@ -2128,6 +2128,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "WR-672: the per-endpoint error-budget burn rows (the rows ErrorBudgetMonitor.series() returns -- one per endpoint with outcomes in the slow window, in first-seen order, each { endpoint, burnRatio, alerting }, burnRatio the current fast-window burn rate with 1.0 exactly at budget and 0 while the fast window holds no outcomes, alerting the open-episode latch), returned directly as a JSON array with no wrapper; no query parameters; 404 when the error budget is not configured (same wording as GET /error-budget), 200 [] while configured with no outcomes yet; until now the burn ratio was visible only as the relay_error_budget_burn_ratio gauge in the Prometheus text of GET /metrics and the alert latch was not readable out of process at all; endpoint, burn ratio, and latch only -- the five config knobs stay on GET /error-budget, reading feeds no outcome and neither opens, closes, nor re-arms an alert episode, and knobs cannot be revised over HTTP; read-only, no audit event.",
     okDescription:
       "JSON array of per-endpoint error budget burn rows (endpoint, burnRatio, alerting).",
+  },
+  {
+    path: "/sender-reputation-stats",
+    pattern: exact("/sender-reputation-stats"),
+    methods: ["GET"],
+    summary: "Per-sender reputation score rows",
+    description:
+      "WR-673: the per-sender inbound reputation rows (the rows SenderReputationTracker.metricsSnapshot() returns -- one per tracked sender, in first-seen order, each { key, score, degraded, downgrades }, key the API key id or \"anonymous\", score the current decayed score in [0, 100], degraded the latched tightening state, downgrades the cumulative downgrade transitions), returned directly as a JSON array with no wrapper; no query parameters; 404 when sender reputation is not configured (same wording as GET /sender-reputation-config; a live reviseSenderReputation enable makes it answer immediately), 200 [] while configured with no sender tracked yet; until now the rows were visible only as the relay_sender_reputation_score gauge and relay_sender_reputation_degraded_total counter in the Prometheus text of GET /metrics (the degraded latch itself was not readable out of process at all); key id, score, latch, and downgrade count only -- no key material or penalty detail, the six scoring knobs stay on GET /sender-reputation-config, reading is a pure metricsSnapshot() read that records no penalty and triggers no threshold transition (it never goes through observe()/isDegraded()), and knobs cannot be revised over HTTP; read-only, no audit event.",
+    okDescription:
+      "JSON array of per-sender reputation score rows (key, score, degraded, downgrades).",
   },
   {
     path: "/watermarks",
