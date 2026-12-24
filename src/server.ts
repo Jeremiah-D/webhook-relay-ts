@@ -11864,6 +11864,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/slow-start-stats" ||
     // WR-527: live delivery-deadline config.
     pathname === "/delivery-deadline" ||
+    // WR-676: per-(tenant, endpoint) deadline-expiry counter rows (stats).
+    pathname === "/delivery-deadline-stats" ||
     // WR-528: live error-budget config.
     pathname === "/error-budget" ||
     // WR-529: live downstream probe config.
@@ -15751,6 +15753,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isSlowStart = pathname === "/slow-start";
     const isSlowStartStats = pathname === "/slow-start-stats";
     const isDeliveryDeadline = pathname === "/delivery-deadline";
+    const isDeliveryDeadlineStats = pathname === "/delivery-deadline-stats";
     const isErrorBudget = pathname === "/error-budget";
     const isProbe = pathname === "/probe";
     const isProbeEndpointsConfig = pathname === "/probe-endpoints-config";
@@ -20610,6 +20613,38 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, config);
+      return;
+    }
+    if (isDeliveryDeadlineStats) {
+      // WR-676: per-(tenant, endpoint) delivery-deadline expiry
+      // counter rows -- the rows `queue.getDeliveryDeadlineStats()`
+      // returns (one per (tenant, endpoint) that has actually
+      // expired a delivery, in tenant-then-endpoint first-seen
+      // order, each { endpoint, tenant?, exceeded }), returned
+      // directly as a JSON array with no wrapper (the WR-675/WR-671
+      // precedent), so the operator can check as JSON which
+      // endpoints (and tenants) are blowing their delivery SLO;
+      // until now the counts were visible only as the
+      // relay_delivery_deadline_exceeded_total counter in the
+      // Prometheus text of GET /metrics (GET /delivery-deadline,
+      // WR-527, reads back only the deadlines config, not the
+      // expiry counts). Same operator-token guard as the other
+      // operator endpoints (404 when no operator credential -- fail
+      // closed); the read scope suffices. No query parameters, so
+      // no 400 state. Unconfigured delivery deadlines answer 404
+      // with the WR-527 wording (the accessor's undefined is the
+      // signal), while a configured relay with no expiry yet
+      // answers 200 [] -- never null. Endpoint, tenant, and count
+      // only: no deadlines config, no payload. Pure read: it
+      // triggers no dispatch, dead-letter, or callback, and
+      // deadlines cannot be revised over this route. Read-only, no
+      // audit event.
+      const stats = queue.getDeliveryDeadlineStats();
+      if (stats === undefined) {
+        respondJson(res, 404, { error: "delivery deadline is not configured" });
+        return;
+      }
+      respondJson(res, 200, stats);
       return;
     }
     if (isErrorBudget) {

@@ -12547,6 +12547,36 @@ export class RetryQueue {
   }
 
   /**
+   * WR-676: cumulative delivery-deadline expirations — one row per
+   * (tenant, endpoint) that has actually expired a delivery, in
+   * tenant-then-endpoint first-seen order (the tenant field is
+   * omitted for tenant-less deliveries). `undefined` when delivery
+   * deadlines were never configured — the same unconfigured signal
+   * as {@link getDeliveryDeadlineConfig} — while a configured queue
+   * with no expiry yet reads as `[]`. This is the row source
+   * `renderMetrics()` renders as
+   * `relay_delivery_deadline_exceeded_total{endpoint[,tenant]}`.
+   * Endpoint, tenant, and count only — no deadlines config and no
+   * payload; a pure read that triggers no dispatch, dead-letter, or
+   * callback.
+   */
+  getDeliveryDeadlineStats(): DeliveryDeadlineExceededInput[] | undefined {
+    if (this.deliveryDeadlines === undefined) return undefined;
+    const rows: DeliveryDeadlineExceededInput[] = [];
+    for (const [tenantKey, inner] of this.deliveryDeadlineExceeded) {
+      const tenant = tenantKey === "" ? undefined : tenantKey;
+      for (const [endpoint, exceeded] of inner) {
+        rows.push({
+          endpoint,
+          ...(tenant === undefined ? {} : { tenant }),
+          exceeded,
+        });
+      }
+    }
+    return rows;
+  }
+
+  /**
    * WR-167: relay-level rate-limiter snapshot — the configured rate,
    * current bucket level, FIFO waiter depth, and cumulative delayed
    * dispatch count. Undefined when the feature is off.
@@ -13772,18 +13802,10 @@ export class RetryQueue {
     }
     // WR-76: per-(tenant, endpoint) deadline expirations, in first-seen
     // order — activity-gated, so the series stays absent until a
-    // deadline actually expires.
-    const deliveryDeadlineExceeded: DeliveryDeadlineExceededInput[] = [];
-    for (const [tenantKey, inner] of this.deliveryDeadlineExceeded) {
-      const tenant = tenantKey === "" ? undefined : tenantKey;
-      for (const [endpoint, exceeded] of inner) {
-        deliveryDeadlineExceeded.push({
-          endpoint,
-          ...(tenant === undefined ? {} : { tenant }),
-          exceeded,
-        });
-      }
-    }
+    // deadline actually expires. WR-676: assembled by
+    // getDeliveryDeadlineStats() (undefined when unconfigured, which
+    // also means no expiry can have been recorded).
+    const deliveryDeadlineExceeded = this.getDeliveryDeadlineStats() ?? [];
     // WR-85: one series per (tenant, endpoint, shadow target) that has
     // actually received a mirrored copy — activity-gated, so the series
     // stays absent until the first shadow delivery lands.

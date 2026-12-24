@@ -580,7 +580,7 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     methods: ["GET"],
     summary: "Live delivery deadline config",
     description:
-      "WR-527: the live delivery-deadline config (the per-endpoint deadlines map plus the two knobs — propagateBudget, minAttemptBudgetMs — same source as server.getDeliveryDeadlineConfig()); 404 when unconfigured; read-only, no audit event.",
+      "WR-527: the live delivery-deadline config (the per-endpoint deadlines map plus the two knobs — propagateBudget, minAttemptBudgetMs — same source as server.getDeliveryDeadlineConfig()); 404 when unconfigured; read-only, no audit event; the per-(tenant, endpoint) expiry counters are on GET /delivery-deadline-stats (WR-676).",
     okDescription: "JSON delivery deadline config (deadlines map plus two knobs).",
   },
   {
@@ -2158,6 +2158,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "WR-675: the per-schema inbound payload schema intake counter rows (the rows SchemaMetrics.series() returns -- one per schema ever recorded, in first-seen order, each { schema, accepted, rejected }), returned directly as a JSON array with no wrapper; no query parameters; the metrics object is constructed unconditionally, so there is no 404 state -- with no payloadSchemas configured, or configured with no intake yet, it answers 200 [], never null; until now the counts were visible only as the relay_inbound_schema_total counter in the Prometheus text of GET /metrics, so the accepted/rejected mix per schema could not be checked as its own JSON read out of process (GET /inbound-schema-stats, WR-651, reads back the registry rows -- gate outcome and corpus sizes -- not the per-schema intake counts, hence the intake- infix); schema name and counts only -- no corpus sample, validator, or payload material is returned, reading triggers no validation or registration, and schemas cannot be registered or revised over HTTP; read-only, no audit event.",
     okDescription:
       "JSON array of inbound schema intake counter rows (schema, accepted, rejected).",
+  },
+  {
+    path: "/delivery-deadline-stats",
+    pattern: exact("/delivery-deadline-stats"),
+    methods: ["GET"],
+    summary: "Delivery deadline expiry counter rows by endpoint",
+    description:
+      "WR-676: the per-(tenant, endpoint) delivery-deadline expiry counter rows (the rows RetryQueue.getDeliveryDeadlineStats() returns -- one per (tenant, endpoint) that has actually expired a delivery, in tenant-then-endpoint first-seen order, each { endpoint, tenant (omitted for tenant-less deliveries), exceeded }), returned directly as a JSON array with no wrapper; no query parameters; 404 { error: \"delivery deadline is not configured\" } when delivery deadlines were never configured (the accessor returns undefined then -- the same signal and wording as the WR-527 GET /delivery-deadline config read-back), while a configured relay with no expiry yet answers 200 [], never null; until now the counts were visible only as the relay_delivery_deadline_exceeded_total counter in the Prometheus text of GET /metrics, so which endpoints (and tenants) are blowing their delivery SLO could not be checked as its own JSON read out of process (GET /delivery-deadline, WR-527, reads back only the deadlines config, not the expiry counts); endpoint, tenant, and count only -- no deadlines config and no payload material is returned, reading triggers no dispatch, dead-letter, or callback, and deadlines cannot be revised over this route; read-only, no audit event.",
+    okDescription:
+      "JSON array of delivery deadline expiry counter rows (endpoint, tenant?, exceeded).",
   },
   {
     path: "/watermarks",

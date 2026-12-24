@@ -15563,7 +15563,18 @@ The deadline configuration itself is live-revisable — no restart:
 `GET /delivery-deadline` (WR-527) — the same deadlines map plus two knobs
 `server.getDeliveryDeadlineConfig()` returns (404 when delivery deadlines are
 unconfigured; deadlines map plus knobs only, no callback or audit content;
-read-only, no audit event). The patch is
+read-only, no audit event). The expiry counters read back on their own as
+JSON on operator `GET /delivery-deadline-stats` (WR-676, operator token
+required) — the `RetryQueue.getDeliveryDeadlineStats()` rows
+(`{ endpoint, tenant?, exceeded }`, one per (tenant, endpoint) that has
+actually expired a delivery, in tenant-then-endpoint first-seen order),
+with no wrapper; the same counts render as
+`relay_delivery_deadline_exceeded_total{endpoint[,tenant]}` in the
+Prometheus text, but until now they had no JSON read of their own.
+Unconfigured delivery deadlines answer 404 with the WR-527 wording, and a
+configured relay with no expiry yet answers `200 []`. Endpoint, tenant,
+and count only — no deadlines config, no payload — and reading triggers
+no dispatch, dead-letter, or callback. The patch is
 partial — `deadlines` merges per endpoint (a number sets that endpoint's
 deadline, `null` deletes it), `propagateBudget` / `minAttemptBudgetMs`
 merge the same way, omitted fields keep their live values. A new
