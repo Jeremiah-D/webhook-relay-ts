@@ -119,7 +119,15 @@ reliability primitives that matter for any signed-payload pipeline.
   `relay_inbound_version_total{version,status}` (unversioned requests
   count under `version="none"`); paths without a registered prefix are
   untouched — no `version` field anywhere, exactly the legacy behavior.
-  Invalid routes throw `RangeError` at startup.
+  The intake counters also read back on their own as JSON on operator
+  `GET /inbound-version-stats` (WR-671, operator token required) — the
+  `VersionMetrics.series()` rows (`{ version, accepted, rejected }`,
+  one per version ever recorded, unversioned under `"none"`, in
+  first-seen order), with no wrapper; it answers `200 []` while no
+  intake has been recorded yet. Version and counts only — no adapter,
+  payload, or credential material — reading triggers no adapt,
+  verification, or enqueue, and version routing or sunsets cannot be
+  revised over HTTP. Invalid routes throw `RangeError` at startup.
   - WR-144 per-version sunset (opt-in): a route's `sunsetAt` (epoch-ms or
     ISO-8601) retires the version — once reached, matching intakes are
     answered `410 Gone` with the RFC 8594 `Sunset` header and audited as

@@ -2110,6 +2110,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "JSON array of TLS floor rejection counter rows (endpoint, version, count).",
   },
   {
+    path: "/inbound-version-stats",
+    pattern: exact("/inbound-version-stats"),
+    methods: ["GET"],
+    summary: "Inbound API version intake counter rows by version",
+    description:
+      "WR-671: the inbound API version intake counter rows (the rows VersionMetrics.series() returns -- one per version ever recorded, unversioned requests under \"none\", in first-seen order, each { version, accepted, rejected }), returned directly as a JSON array with no wrapper; no query parameters; 200 [] while no intake has been recorded yet (the metrics object is constructed unconditionally, the series() semantics, pinned); until now the counts were visible only as the relay_inbound_version_total counter in the Prometheus text of GET /metrics, so the live version mix of intake could not be checked as its own JSON read out of process; version and counts only -- no adapter, payload, or credential material is returned, reading triggers no adapt, signature verification, or enqueue, and version routing or sunsets cannot be revised over HTTP; read-only, no audit event.",
+    okDescription:
+      "JSON array of inbound API version intake counter rows (version, accepted, rejected).",
+  },
+  {
     path: "/watermarks",
     pattern: exact("/watermarks"),
     methods: ["GET"],

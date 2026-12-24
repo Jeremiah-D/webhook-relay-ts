@@ -11911,6 +11911,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/inbound-tenant-rate-limit-stats" ||
     // WR-670: TLS minimum-version floor rejection counter rows.
     pathname === "/tls-version-stats" ||
+    // WR-671: inbound API version intake counter rows.
+    pathname === "/inbound-version-stats" ||
     // WR-185: per-endpoint delivery watermark snapshot.
     pathname === "/watermarks" ||
     pathname === "/health/summary" ||
@@ -15774,6 +15776,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       pathname === "/inbound-tenant-rate-limit-stats";
     // WR-670: TLS minimum-version floor rejection counter rows.
     const isTlsVersionStats = pathname === "/tls-version-stats";
+    // WR-671: inbound API version intake counter rows.
+    const isInboundVersionStats = pathname === "/inbound-version-stats";
     const isWatermarks = pathname === "/watermarks";
     const isHealthSummary = pathname === "/health/summary";
     const isEvents = pathname === "/events";
@@ -21177,6 +21181,27 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // reading triggers no handshake or floor check, and floors
       // cannot be revised over HTTP. Read-only, no audit event.
       respondJson(res, 200, tlsVersionMonitor.series());
+      return;
+    }
+    if (isInboundVersionStats) {
+      // WR-671: inbound API version intake counter rows -- the array
+      // `VersionMetrics.series()` returns (one row per version ever
+      // recorded, unversioned requests under "none", in first-seen
+      // order, each { version, accepted, rejected }), returned
+      // directly with no wrapper, so the operator can check the live
+      // version mix of intake as JSON; until now the counts were
+      // visible only as the relay_inbound_version_total counter in
+      // the Prometheus text of GET /metrics. Same operator-token
+      // guard as the other operator endpoints (404 when no operator
+      // credential -- fail closed); the read scope suffices. No
+      // query parameters. The metrics object is constructed
+      // unconditionally, so with no intake recorded yet this answers
+      // 200 [] (the series() semantics, pinned) rather than 404.
+      // Version and counts only: no adapter, payload, or credential
+      // material is returned, reading triggers no adapt, signature
+      // verification, or enqueue, and version routing or sunsets
+      // cannot be revised over HTTP. Read-only, no audit event.
+      respondJson(res, 200, versionMetrics.series());
       return;
     }
     if (isWatermarks) {

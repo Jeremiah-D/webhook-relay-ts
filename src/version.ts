@@ -265,6 +265,20 @@ export interface VersionCounters {
 }
 
 /**
+ * WR-671: one inbound version intake counter row, as returned by
+ * `VersionMetrics.series()` and the operator
+ * `GET /inbound-version-stats` route: the API `version` that matched
+ * (`"none"` for unversioned requests) and how many intakes were
+ * `accepted` / `rejected` under it. No adapter, payload, or credential
+ * material is carried.
+ */
+export interface InboundVersionStatsRow {
+  version: string;
+  accepted: number;
+  rejected: number;
+}
+
+/**
  * Inbound intake counters by API version. Requests that matched no
  * version prefix are counted under `"none"` so the version mix is fully
  * visible. Renders to Prometheus exposition text; renders `""` when
@@ -284,18 +298,34 @@ export class VersionMetrics {
     c[outcome] += 1;
   }
 
+  /**
+   * WR-671: current intake counter rows -- one per version ever
+   * recorded (`"none"` included), in Map insertion order (first-seen
+   * version first), the same order `render()` emits. `[]` while nothing
+   * was recorded. Pure read: it records nothing and triggers no adapt,
+   * verification, or enqueue.
+   */
+  series(): InboundVersionStatsRow[] {
+    return [...this.counters].map(([version, c]) => ({
+      version,
+      accepted: c.accepted,
+      rejected: c.rejected,
+    }));
+  }
+
   /** Prometheus text exposition (0.0.4) of the counters; `""` when empty. */
   render(): string {
-    if (this.counters.size === 0) return "";
+    const rows = this.series();
+    if (rows.length === 0) return "";
     const esc = (v: string): string => v.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/"/g, '\\"');
     const lines: string[] = [
       "# HELP relay_inbound_version_total Inbound webhook intakes by API version and admission outcome.",
       "# TYPE relay_inbound_version_total counter",
     ];
-    for (const [version, c] of this.counters) {
-      const v = esc(version);
-      lines.push(`relay_inbound_version_total{version="${v}",status="accepted"} ${c.accepted}`);
-      lines.push(`relay_inbound_version_total{version="${v}",status="rejected"} ${c.rejected}`);
+    for (const row of rows) {
+      const v = esc(row.version);
+      lines.push(`relay_inbound_version_total{version="${v}",status="accepted"} ${row.accepted}`);
+      lines.push(`relay_inbound_version_total{version="${v}",status="rejected"} ${row.rejected}`);
     }
     return lines.join("\n") + "\n";
   }
