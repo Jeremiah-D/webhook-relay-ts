@@ -6548,6 +6548,18 @@ WR-545: the live config is readable at any time via the operator route
 configured. Read-only, no audit event; the response carries the three
 knobs only, never the active ban rows (those stay on `GET /bans`).
 
+WR-674: the cumulative counters read back as JSON on operator
+`GET /fail2ban-stats` (operator token required) —
+`{ stats, banActivations }`, where `stats` is the
+`Fail2BanMetrics.series()` rows (`{ endpoint, blocked }`, one per
+endpoint that has rejected a banned-IP request, in first-seen order)
+and `banActivations` is the total number of bans ever activated. The
+metrics object exists whether or not fail2ban is enabled, so there is
+no 404 state: never enabled (or no ban yet) answers
+`200 { stats: [], banActivations: 0 }`. Endpoint paths and counts only
+— no sender IP, no thresholds — and reading records nothing and
+triggers no ban assessment or unban.
+
 ## Inbound signature algorithm negotiation (opt-in)
 
 Upstreams name the algorithm they signed with in the `x-signature-alg`

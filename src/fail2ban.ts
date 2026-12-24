@@ -463,6 +463,12 @@ export class Fail2Ban {
  * `""` when nothing was ever banned, keeping `GET /metrics`
  * byte-identical for relays that never enable fail2ban.
  */
+/** WR-674: one per-endpoint blocked-counter row of {@link Fail2BanMetrics}. */
+export interface Fail2BanBlockedRow {
+  endpoint: string;
+  blocked: number;
+}
+
 export class Fail2BanMetrics {
   private blockedByEndpoint = new Map<string, number>();
   private banActivations = 0;
@@ -477,6 +483,22 @@ export class Fail2BanMetrics {
     this.banActivations += 1;
   }
 
+  /**
+   * WR-674: the per-endpoint blocked rows in first-seen (Map insertion)
+   * order — the same rows {@link Fail2BanMetrics.render} prints as
+   * `relay_inbound_ip_banned_total`, for the operator
+   * `GET /fail2ban-stats` read-back. Pure read: records nothing and
+   * triggers no ban assessment or unban.
+   */
+  series(): Fail2BanBlockedRow[] {
+    return [...this.blockedByEndpoint].map(([endpoint, blocked]) => ({ endpoint, blocked }));
+  }
+
+  /** WR-674: cumulative ban activations (the render() scalar counter). */
+  getBanActivations(): number {
+    return this.banActivations;
+  }
+
   /** Prometheus text exposition (0.0.4) of the counters; `""` when empty. */
   render(): string {
     if (this.blockedByEndpoint.size === 0 && this.banActivations === 0) return "";
@@ -486,8 +508,10 @@ export class Fail2BanMetrics {
       "# HELP relay_inbound_ip_banned_total Inbound webhook requests rejected because the sender IP is fail2ban-banned, by endpoint path.",
       "# TYPE relay_inbound_ip_banned_total counter",
     ];
-    for (const [endpoint, n] of this.blockedByEndpoint) {
-      lines.push(`relay_inbound_ip_banned_total{endpoint="${esc(endpoint)}"} ${n}`);
+    for (const row of this.series()) {
+      lines.push(
+        `relay_inbound_ip_banned_total{endpoint="${esc(row.endpoint)}"} ${row.blocked}`
+      );
     }
     lines.push(
       "# HELP relay_inbound_ip_ban_activations_total Sender-IP bans activated by consecutive inbound auth failures."

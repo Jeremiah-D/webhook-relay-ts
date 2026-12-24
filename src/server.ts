@@ -11798,6 +11798,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/sender-reputation-stats" ||
     // WR-545: live fail2ban knobs (three thresholds).
     pathname === "/fail2ban-config" ||
+    // WR-674: cumulative fail2ban blocked/activation counters (stats).
+    pathname === "/fail2ban-stats" ||
     // WR-546: live DNS cache knobs (three tunables).
     pathname === "/dns-cache-config" ||
     // WR-647: outbound DNS cache counters (stats).
@@ -15696,6 +15698,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isSenderReputationStats = pathname === "/sender-reputation-stats";
     // WR-545: live fail2ban knobs.
     const isFail2BanConfig = pathname === "/fail2ban-config";
+    // WR-674: cumulative fail2ban blocked/activation counters.
+    const isFail2BanStats = pathname === "/fail2ban-stats";
     // WR-546: live DNS cache knobs.
     const isDnsCacheConfig = pathname === "/dns-cache-config";
     // WR-647: outbound DNS cache counters.
@@ -19736,6 +19740,37 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, config);
+      return;
+    }
+    if (isFail2BanStats) {
+      // WR-674: cumulative fail2ban counters — the per-endpoint
+      // blocked rows `Fail2BanMetrics.series()` returns (first-seen
+      // order, each { endpoint, blocked }) plus the scalar
+      // banActivations total, wrapped as { stats, banActivations }
+      // (the activation total is a scalar, so this is not a bare row
+      // array), so the operator can check as JSON how many requests
+      // banned IPs have had rejected per endpoint and how many bans
+      // have ever activated; until now both were visible only as the
+      // relay_inbound_ip_banned_total /
+      // relay_inbound_ip_ban_activations_total counters in the
+      // Prometheus text of GET /metrics (GET /fail2ban-config reads
+      // back only the three thresholds, GET /bans only the currently
+      // active bans — neither carries the cumulative counts). Same
+      // operator-token guard as the other operator endpoints (404
+      // when no operator credential — fail closed); the read scope
+      // suffices. No query parameters, so no 400 state. The metrics
+      // object is constructed unconditionally, so there is no 404
+      // state either: with fail2ban never enabled (or enabled with
+      // no ban yet) this answers 200 { stats: [], banActivations: 0 }
+      // — never null. Endpoint paths and counts only: no sender IP,
+      // no thresholds. Pure read: series()/getBanActivations() record
+      // nothing and trigger no ban assessment or unban, thresholds
+      // cannot be revised and bans cannot be lifted here (that stays
+      // on POST /bans/{ip}/unban). Read-only, no audit event.
+      respondJson(res, 200, {
+        stats: fail2banMetrics.series(),
+        banActivations: fail2banMetrics.getBanActivations(),
+      });
       return;
     }
     if (isDnsCacheConfig) {

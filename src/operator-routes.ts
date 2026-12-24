@@ -1813,7 +1813,7 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     methods: ["GET"],
     summary: "Live fail2ban config",
     description:
-      "WR-545: the live inbound auth-failure IP-banning knobs (the three thresholds { maxConsecutiveFailures, banDurationMs, maxEntries } — same source as server.getFail2BanConfig()); 404 when fail2ban is not configured; read-only, no audit event; no active ban rows.",
+      "WR-545: the live inbound auth-failure IP-banning knobs (the three thresholds { maxConsecutiveFailures, banDurationMs, maxEntries } — same source as server.getFail2BanConfig()); 404 when fail2ban is not configured; read-only, no audit event; no active ban rows (cumulative blocked/activation counters are on GET /fail2ban-stats, WR-674).",
     okDescription: "JSON fail2ban config (three thresholds).",
   },
   {
@@ -2138,6 +2138,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "WR-673: the per-sender inbound reputation rows (the rows SenderReputationTracker.metricsSnapshot() returns -- one per tracked sender, in first-seen order, each { key, score, degraded, downgrades }, key the API key id or \"anonymous\", score the current decayed score in [0, 100], degraded the latched tightening state, downgrades the cumulative downgrade transitions), returned directly as a JSON array with no wrapper; no query parameters; 404 when sender reputation is not configured (same wording as GET /sender-reputation-config; a live reviseSenderReputation enable makes it answer immediately), 200 [] while configured with no sender tracked yet; until now the rows were visible only as the relay_sender_reputation_score gauge and relay_sender_reputation_degraded_total counter in the Prometheus text of GET /metrics (the degraded latch itself was not readable out of process at all); key id, score, latch, and downgrade count only -- no key material or penalty detail, the six scoring knobs stay on GET /sender-reputation-config, reading is a pure metricsSnapshot() read that records no penalty and triggers no threshold transition (it never goes through observe()/isDegraded()), and knobs cannot be revised over HTTP; read-only, no audit event.",
     okDescription:
       "JSON array of per-sender reputation score rows (key, score, degraded, downgrades).",
+  },
+  {
+    path: "/fail2ban-stats",
+    pattern: exact("/fail2ban-stats"),
+    methods: ["GET"],
+    summary: "Cumulative fail2ban blocked and activation counters",
+    description:
+      "WR-674: the cumulative inbound auth-failure IP-banning counters -- the per-endpoint blocked rows Fail2BanMetrics.series() returns (one per endpoint that has rejected a banned-IP request, in first-seen order, each { endpoint, blocked }) plus the scalar banActivations total, wrapped as { stats, banActivations }; no query parameters; the metrics object is constructed unconditionally, so there is no 404 state -- with fail2ban never enabled or no ban yet it answers 200 { stats: [], banActivations: 0 }, never null; until now both counters were visible only as relay_inbound_ip_banned_total / relay_inbound_ip_ban_activations_total in the Prometheus text of GET /metrics (GET /fail2ban-config reads back only the three thresholds and GET /bans only the currently active bans, neither carries the cumulative counts); endpoint paths and counts only -- no sender IP and no thresholds, reading records nothing and triggers no ban assessment or unban, thresholds cannot be revised and bans cannot be lifted over this route (unban stays on POST /bans/{ip}/unban); read-only, no audit event.",
+    okDescription:
+      "JSON fail2ban counter snapshot (stats rows of endpoint/blocked, banActivations).",
   },
   {
     path: "/watermarks",
