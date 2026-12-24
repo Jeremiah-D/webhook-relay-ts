@@ -184,7 +184,16 @@ reliability primitives that matter for any signed-payload pipeline.
   `{ stats: [] }` for `payloadSchemas: []`, and 404 when no
   `payloadSchemas` were configured. Identity, gate outcome, and counts
   only: no corpus sample payload and no validator logic appears, and
-  schemas cannot be registered or revised over HTTP.
+  schemas cannot be registered or revised over HTTP. The per-schema
+  intake counters read back on their own as JSON on operator
+  `GET /inbound-schema-intake-stats` (WR-675, operator token
+  required) — the `SchemaMetrics.series()` rows
+  (`{ schema, accepted, rejected }`, one per schema ever recorded, in
+  first-seen order), with no wrapper; the metrics object exists
+  whether or not `payloadSchemas` are configured, so there is no 404
+  state and no intake yet answers `200 []`. Schema name and counts
+  only — no corpus sample, validator, or payload — reading triggers
+  no validation or registration.
 - `src/retry.ts` — `RetryQueue` with exponential backoff (`base * 2^attempt`)
   plus jitter, a `maxDelay` cap, a dead-letter list after `maxAttempts`, and an
   injectable sender/timer for deterministic testing. Jitter is configurable:

@@ -257,6 +257,13 @@ export interface SchemaCounters {
   rejected: number;
 }
 
+/** WR-675: one per-schema intake counter row of {@link SchemaMetrics}. */
+export interface InboundSchemaIntakeStatsRow {
+  schema: string;
+  accepted: number;
+  rejected: number;
+}
+
 /**
  * Inbound intake counters by schema name. Renders to Prometheus exposition
  * text; renders `""` when nothing was recorded, keeping `GET /metrics`
@@ -275,18 +282,34 @@ export class SchemaMetrics {
     c[outcome] += 1;
   }
 
+  /**
+   * WR-675: current intake counter rows -- one per schema ever
+   * recorded, in Map insertion order (first-seen schema first), the
+   * same order `render()` emits. `[]` while nothing was recorded.
+   * Pure read: it records nothing and triggers no validation or
+   * registration.
+   */
+  series(): InboundSchemaIntakeStatsRow[] {
+    return [...this.counters].map(([schema, c]) => ({
+      schema,
+      accepted: c.accepted,
+      rejected: c.rejected,
+    }));
+  }
+
   /** Prometheus text exposition (0.0.4) of the counters; `""` when empty. */
   render(): string {
-    if (this.counters.size === 0) return "";
+    const rows = this.series();
+    if (rows.length === 0) return "";
     const esc = (v: string): string => v.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/"/g, '\\"');
     const lines: string[] = [
       "# HELP relay_inbound_schema_total Inbound webhook intakes by payload schema and admission outcome.",
       "# TYPE relay_inbound_schema_total counter",
     ];
-    for (const [schema, c] of this.counters) {
-      const s = esc(schema);
-      lines.push(`relay_inbound_schema_total{schema="${s}",status="accepted"} ${c.accepted}`);
-      lines.push(`relay_inbound_schema_total{schema="${s}",status="rejected"} ${c.rejected}`);
+    for (const row of rows) {
+      const s = esc(row.schema);
+      lines.push(`relay_inbound_schema_total{schema="${s}",status="accepted"} ${row.accepted}`);
+      lines.push(`relay_inbound_schema_total{schema="${s}",status="rejected"} ${row.rejected}`);
     }
     return lines.join("\n") + "\n";
   }

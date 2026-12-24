@@ -11812,6 +11812,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/doh-cache-stats" ||
     // WR-651: inbound payload schema registry rows (stats).
     pathname === "/inbound-schema-stats" ||
+    // WR-675: per-schema inbound intake counter rows (stats).
+    pathname === "/inbound-schema-intake-stats" ||
     // WR-652: audit-event webhook sink delivery counters (stats).
     pathname === "/audit-sink-stats" ||
     // WR-653: delivery-receipt store counters (stats).
@@ -15712,6 +15714,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDohCacheStats = pathname === "/doh-cache-stats";
     // WR-651: inbound payload schema registry rows.
     const isInboundSchemaStats = pathname === "/inbound-schema-stats";
+    // WR-675: per-schema inbound intake counter rows.
+    const isInboundSchemaIntakeStats =
+      pathname === "/inbound-schema-intake-stats";
     // WR-652: audit-event webhook sink delivery counters.
     const isAuditSinkStats = pathname === "/audit-sink-stats";
     // WR-653: delivery-receipt store counters.
@@ -19976,6 +19981,33 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { stats: schemaRegistry.getStats() });
+      return;
+    }
+    if (isInboundSchemaIntakeStats) {
+      // WR-675: per-schema inbound intake counter rows -- the rows
+      // `SchemaMetrics.series()` returns (one per schema ever
+      // recorded, in first-seen order, each { schema, accepted,
+      // rejected }), returned directly as a JSON array with no
+      // wrapper (the WR-671 precedent), so the operator can check
+      // as JSON how many intakes each payload schema has accepted
+      // vs rejected; until now the counts were visible only as the
+      // relay_inbound_schema_total counter in the Prometheus text
+      // of GET /metrics (GET /inbound-schema-stats, WR-651, reads
+      // back the registry rows -- gate outcome and corpus sizes --
+      // not the per-schema intake counts, hence the intake-
+      // infix). Same operator-token guard as the other operator
+      // endpoints (404 when no operator credential -- fail
+      // closed); the read scope suffices. No query parameters, so
+      // no 400 state. The metrics object is constructed
+      // unconditionally, so there is no 404 state either: with no
+      // payloadSchemas configured, or configured with no intake
+      // yet, this answers 200 [] -- never null. Schema name and
+      // counts only: no corpus sample, no validator, no payload.
+      // Pure read: series() records nothing and triggers no
+      // validation or registration, and schemas cannot be
+      // registered or revised over this route. Read-only, no
+      // audit event.
+      respondJson(res, 200, schemaMetrics.series());
       return;
     }
     if (isAuditSinkStats) {
