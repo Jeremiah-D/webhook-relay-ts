@@ -133,6 +133,12 @@ import {
   type LatencyRegimeChange,
 } from "./changepoint.ts";
 import {
+  SrvDiscovery,
+  SrvDiscoveryError,
+  type SrvDiscoveryOptions,
+  type SrvDiscoveryStats,
+} from "./srv-discovery.ts";
+import {
   SloRiskPredictor,
   resolveSloRiskOptions,
   type SloRiskConfig,
@@ -2357,6 +2363,26 @@ export interface RetryQueueOptions {
    * throw `RangeError` at construction.
    */
   latencyChangepoint?: ChangepointOptions;
+  /**
+   * WR-678: DNS SRV endpoint discovery (see `src/srv-discovery.ts`,
+   * WR-211). When set, a physical target of the form
+   * `srv+https://_service._proto.host/path` (or `srv+http://...`) is
+   * resolved through RFC 2782 SRV records on every delivery attempt
+   * — the record set is TTL-cached and re-selected per attempt, so
+   * weighted targets still spread inside the TTL — and the wire copy
+   * goes to the selected host:port with scheme, path, and query
+   * preserved. Discovery is fail-closed: no records, a `.` target,
+   * or a resolver error fails the attempt as a retryable delivery
+   * failure and the sender is never called — the logical host is
+   * never guessed as a fallback. Ordinary http(s) targets are
+   * untouched, and a `srv+` target without this opt-in is delivered
+   * exactly as before (the sender sees it verbatim and fails on the
+   * unknown scheme). Read the counters back via
+   * `getSrvDiscoveryStats()` / `GET /srv-discovery-stats`. Disabled
+   * by default (`undefined`). Invalid values throw `RangeError` at
+   * construction.
+   */
+  srvDiscovery?: SrvDiscoveryOptions;
   /**
    * WR-179: outbound endpoint health scoring (see
    * `src/endpoint-health.ts`). When set, every leader-only delivery
@@ -4690,6 +4716,8 @@ export class RetryQueue {
   private readonly latencyChangepointNow: () => number;
   /** WR-677: cumulative detected regime changes since construction. */
   private latencyChangepointCount = 0;
+  /** WR-678: SRV discovery instance; `undefined` when the feature is off. */
+  private readonly srvDiscovery?: SrvDiscovery;
   /** WR-98: resolved trace-context option; `undefined` = feature off. */
   private readonly traceContextOpts?: ResolvedTraceContextOptions;
   // WR-388: deliberately *not* readonly — `reviseSloMissCallback`
@@ -5883,6 +5911,19 @@ export class RetryQueue {
       });
     } else {
       this.latencyChangepointNow = Date.now;
+    }
+    // WR-678: opt-in SRV discovery. The SrvDiscovery constructor
+    // validates every knob eagerly, so bad config throws `RangeError`
+    // here, never mid-delivery.
+    if (opts.srvDiscovery !== undefined) {
+      if (
+        opts.srvDiscovery === null ||
+        typeof opts.srvDiscovery !== "object" ||
+        Array.isArray(opts.srvDiscovery)
+      ) {
+        throw new RangeError("srvDiscovery must be an options object");
+      }
+      this.srvDiscovery = new SrvDiscovery(opts.srvDiscovery);
     }
     // WR-388: the caller's callback lives in the mutable inner field;
     // `onSloMiss` is a stable dispatch closure reading it live (a plain
@@ -10885,6 +10926,16 @@ export class RetryQueue {
         // leader/follower synchronously inside the sender call and
         // records it on the wire copy before the promise is returned, so
         // the flag is already set when it is read below.
+        // WR-678: a `srv+https://_service._proto.host/path` physical
+        // target is resolved to its SRV-selected host:port for this
+        // attempt only — the queued item keeps the logical target, so
+        // retries re-resolve (TTL cache permitting). A discovery
+        // failure throws here, before the sender runs: fail-closed,
+        // classified retryable by the catch below, never a guessed
+        // fallback host.
+        if (this.srvDiscovery !== undefined && target.startsWith("srv+")) {
+          wireCopy.targetUrl = await this.resolveSrvTargetUrl(target);
+        }
         const sendPromise = this.sender(wireCopy);
         attemptLeads = this.coalescer?.wasLeader(wireCopy) ?? true;
         if (!attemptLeads && probe) {
@@ -12712,6 +12763,58 @@ export class RetryQueue {
       trackedEndpoints: this.latencyChangepointMonitor.endpoints().length,
       changepoints: this.latencyChangepointCount,
     };
+  }
+
+  /**
+   * WR-678: resolve one `srv+http(s)://_service._proto.host/path`
+   * target to the concrete URL this attempt goes to. The hostname's
+   * first two labels are the SRV service/proto (underscore-prefixed);
+   * the rest is the service name. Anything malformed throws
+   * `SrvDiscoveryError` — fail-closed, exactly like an empty record
+   * set or a resolver error, so the attempt fails retryable and no
+   * target is ever guessed.
+   */
+  private async resolveSrvTargetUrl(target: string): Promise<string> {
+    const discovery = this.srvDiscovery as SrvDiscovery;
+    let url: URL;
+    try {
+      url = new URL(target);
+    } catch {
+      throw new SrvDiscoveryError(target, "target is not a valid srv+ URL");
+    }
+    const scheme = url.protocol.slice("srv+".length);
+    if (scheme !== "http:" && scheme !== "https:") {
+      throw new SrvDiscoveryError(
+        url.hostname,
+        `srv+ target must wrap http: or https: (got srv+${scheme})`
+      );
+    }
+    const labels = url.hostname.split(".");
+    if (labels.length < 3 || !labels[0].startsWith("_") || !labels[1].startsWith("_")) {
+      throw new SrvDiscoveryError(
+        url.hostname,
+        "srv+ hostname must look like _service._proto.name"
+      );
+    }
+    const concrete = new URL(target.slice("srv+".length));
+    return discovery.resolveTargetUrl(concrete.toString(), {
+      service: labels[0],
+      proto: labels[1],
+      name: labels.slice(2).join("."),
+    });
+  }
+
+  /**
+   * WR-678: SRV discovery counters — the `SrvDiscovery.getStats()`
+   * object verbatim (cached names, lookups, cache hits, resolver
+   * calls/failures). `undefined` when `srvDiscovery` was never
+   * configured (the unconfigured signal the operator route maps to
+   * 404); a configured queue with no lookup yet reads all zeros.
+   * Counts only — no resolver config, no payload; a pure read that
+   * triggers no dispatch or DNS lookup.
+   */
+  getSrvDiscoveryStats(): SrvDiscoveryStats | undefined {
+    return this.srvDiscovery?.getStats();
   }
 
   /**

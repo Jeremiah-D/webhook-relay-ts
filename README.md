@@ -13840,6 +13840,19 @@ const url = await discovery.resolveTargetUrl("https://events.example.com/hook", 
   rewritten. `getStats()` / `render()` expose lookups, cache hits,
   resolver calls and failures as `relay_srv_discovery_*` (empty until
   the first lookup, the activity-gated convention).
+- **Wired into delivery (WR-678)** — with the opt-in
+  `retry: { srvDiscovery: { ttlMs, resolve } }`, a target of the form
+  `srv+https://_service._proto.host/path` (or `srv+http://...`) is
+  resolved through SRV on every delivery attempt (TTL-cached record
+  set, re-selected per attempt) and the wire request goes to the
+  selected host:port with scheme, path, and query preserved.
+  Discovery failure — no records, a `.` target, a resolver error, or
+  a malformed `srv+` target — fails the attempt as a retryable
+  delivery failure and the sender is never called; no fallback host
+  is ever guessed. Ordinary http(s) targets are untouched. Counters
+  read back via `RetryQueue.getSrvDiscoveryStats()` /
+  `GET /srv-discovery-stats` (404 when the opt-in was never
+  configured).
 
 ## Outbound HTTP Digest authentication (opt-in, RFC 7616)
 

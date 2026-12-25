@@ -11868,6 +11868,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/delivery-deadline-stats" ||
     // WR-677: latency changepoint counters (stats).
     pathname === "/latency-changepoint-stats" ||
+    // WR-678: SRV discovery counters (stats).
+    pathname === "/srv-discovery-stats" ||
     // WR-528: live error-budget config.
     pathname === "/error-budget" ||
     // WR-529: live downstream probe config.
@@ -15757,6 +15759,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDeliveryDeadline = pathname === "/delivery-deadline";
     const isDeliveryDeadlineStats = pathname === "/delivery-deadline-stats";
     const isLatencyChangepointStats = pathname === "/latency-changepoint-stats";
+    const isSrvDiscoveryStats = pathname === "/srv-discovery-stats";
     const isErrorBudget = pathname === "/error-budget";
     const isProbe = pathname === "/probe";
     const isProbeEndpointsConfig = pathname === "/probe-endpoints-config";
@@ -20671,6 +20674,29 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       if (stats === undefined) {
         respondJson(res, 404, {
           error: "latency changepoint detection is not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, stats);
+      return;
+    }
+    if (isSrvDiscoveryStats) {
+      // WR-678: SRV discovery counters -- the object
+      // `queue.getSrvDiscoveryStats()` returns (the WR-211
+      // SrvDiscovery.getStats() shape: hosts, lookups, cacheHits,
+      // resolverCalls, resolverFailures), returned directly as JSON
+      // with no wrapper. Same operator-token guard as the other
+      // operator endpoints (404 when no operator credential -- fail
+      // closed); the read scope suffices. No query parameters, so no
+      // 400 state. Unconfigured discovery answers 404 (the accessor's
+      // undefined is the signal), while a configured relay with no
+      // lookup yet answers 200 all-zeros -- never null. Counts only:
+      // no resolver config, no payload. Pure read: it triggers no
+      // dispatch or DNS lookup. Read-only, no audit event.
+      const stats = queue.getSrvDiscoveryStats();
+      if (stats === undefined) {
+        respondJson(res, 404, {
+          error: "srv discovery is not configured",
         });
         return;
       }

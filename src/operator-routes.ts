@@ -2180,6 +2180,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "JSON latency changepoint counters (trackedEndpoints, changepoints).",
   },
   {
+    path: "/srv-discovery-stats",
+    pattern: exact("/srv-discovery-stats"),
+    methods: ["GET"],
+    summary: "SRV discovery counters",
+    description:
+      "WR-678: the DNS SRV discovery counters (the object RetryQueue.getSrvDiscoveryStats() returns -- the WR-211 SrvDiscovery.getStats() shape { hosts, lookups, cacheHits, resolverCalls, resolverFailures }: SRV names cached, resolve calls served, fresh-cache hits, resolver invocations, and resolver failures), returned directly as JSON with no wrapper; no query parameters; 404 { error: \"srv discovery is not configured\" } when the retry.srvDiscovery opt-in was never configured (the accessor returns undefined then), while a configured relay with no lookup yet answers 200 all-zeros, never null; with the opt-in set, srv+https://_service._proto.host/path targets are resolved through RFC 2782 SRV records per delivery attempt (TTL-cached record set, re-selected per attempt) and discovery failure fails the attempt retryable without ever guessing a fallback host; counts only -- no resolver config and no payload material is returned, reading triggers no dispatch or DNS lookup; read-only, no audit event.",
+    okDescription:
+      "JSON SRV discovery counters (hosts, lookups, cacheHits, resolverCalls, resolverFailures).",
+  },
+  {
     path: "/watermarks",
     pattern: exact("/watermarks"),
     methods: ["GET"],
