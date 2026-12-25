@@ -1418,6 +1418,17 @@ reliability primitives that matter for any signed-payload pipeline.
   in memory only — never logged or audited. Composes with the HMAC /
   Ed25519 / SigV4 stamps; see *Outbound OAuth2 client_credentials
   (opt-in)*. Invalid values throw `RangeError` at startup.
+- Outbound HTTP Digest authentication (`digestAuth`, off by default,
+  WR-680): per endpoint, `{ "<exact targetUrl>": { username,
+  passwordSecretRef } }` answers a downstream `401` Digest challenge
+  (RFC 7616, MD5 / SHA-256, `qop=auth`) with one authenticated resend
+  inside the same delivery attempt, plus one stale-nonce resend; a
+  non-Digest or second non-stale `401` is returned as-is. The config
+  carries only the password *reference*, resolved per authorization
+  (default: an environment variable name) and validated at startup —
+  an unresolvable reference refuses to boot. See *Outbound HTTP
+  Digest authentication (opt-in, RFC 7616)*. Invalid values throw
+  `RangeError` at startup.
 - CloudEvents 1.0 structured envelope (`cloudEvents`, off by default,
   WR-207): per endpoint, `{ "<exact targetUrl>": { source, type,
   subject?, idPrefix?, datacontenttype?, extensions? } }` wraps each
@@ -13922,47 +13933,88 @@ const url = await discovery.resolveTargetUrl("https://events.example.com/hook", 
 
 Some legacy enterprise downstreams gate webhooks on Digest auth
 rather than on a bearer token or a static header: the first request
-goes out unauthenticated, the downstream answers `401` with a
-`WWW-Authenticate: Digest ...` challenge, and the relay retries with
-an `Authorization: Digest ...` header computed from that challenge.
-`src/digest-auth.ts` (WR-212) is that challenge/response client.
+goes out normally, the downstream answers `401` with a
+`WWW-Authenticate: Digest ...` challenge, and the relay resends
+with an `Authorization: Digest ...` header computed from that
+challenge. `digestAuth` (off by default, WR-680; the
+challenge/response client is `src/digest-auth.ts`, WR-212, zero new
+dependencies) wires that into the delivery path per endpoint:
 
 ```ts
-const session = new DigestAuthSession({
-  username: "relay-user",
-  passwordSecretRef: "RELAY_DIGEST_PASSWORD", // a reference, never the raw password
-  passwordResolver: (ref) => process.env[ref] ?? "",
+createRelayServer({
+  // ...
+  digestAuth: {
+    "https://downstream.example/hook": {
+      username: "relay-user", // not secret — safe to log/audit
+      passwordSecretRef: "RELAY_DIGEST_PASSWORD", // a reference, never the raw password
+      // passwordResolver: (ref) => vault.read(ref), // optional, per endpoint
+    },
+  },
+  // optional: resolves passwordSecretRefs for endpoints without
+  // their own passwordResolver; defaults to process.env[ref]
+  digestAuthSecretResolver: (ref) => vault.read(ref),
 });
-const response = await session.fetchWithDigestAuth(fetchFn, "https://downstream.example/hook");
 ```
+
+Each configured endpoint gets one `DigestAuthSession`, constructed
+at startup and held for the sender's lifetime, so the per-nonce
+counters span deliveries (a nonce is only meaningful to the server
+that issued it — sessions are never shared across endpoints or
+rebuilt per attempt). The first request is sent exactly as
+configured, with no Digest stamp; only a `401` carrying a Digest
+challenge earns a resend, computed for the URL actually challenged
+(a challenge after a followed redirect binds that hop's
+path+query), and the resends happen inside the same delivery
+attempt — no retry budget consumed, no circuit verdict recorded
+for the challenge round-trip. Applies to the default sender only
+(http/https; shadow mirrors are never Digest-authenticated), and
+endpoints without an entry keep the exact previous behavior,
+passthrough headers included. On a configured endpoint the relay
+owns the `Authorization` header: an inbound passthrough value is
+stripped, so a sender can never smuggle a forged Digest answer
+downstream. The standalone `DigestAuthSession` /
+`fetchWithDigestAuth` helpers remain available as library
+functions for non-relay callers.
 
 - **Supported subset, fail-closed** — algorithms `MD5` and `SHA-256`
   only (absent means `MD5`); `qop=auth` only (a list offering `auth`
   picks `auth`, a challenge offering only `auth-int` refuses, and a
   challenge with no `qop` uses the legacy no-`nc` form). `-sess`
-  variants, other algorithms, and `userhash=true` all throw
-  `DigestAuthError` instead of guessing a response the downstream
-  must reject.
+  variants, other algorithms, and `userhash=true` are refused
+  instead of guessing a response the downstream must reject (the
+  downstream's `401` stands).
 - **Stale-nonce re-authentication, bounded** — the attempt budget is
   fixed: plain attempt, one authenticated attempt, and — only when
   the second `401` carries `stale=true` — one re-authenticated
   attempt against the fresh nonce (which gets a fresh nonce-count
-  starting at `00000001`). Any other second `401` is returned as-is;
-  this helper authenticates, it does not classify — the delivery
-  layer owns retry / dead-letter decisions for the final status.
+  starting at `00000001`). Any other second `401` — and a
+  non-Digest `401`, or a malformed/unsupported Digest challenge —
+  is returned as-is: the sender authenticates, it does not
+  classify — the delivery layer owns retry / dead-letter decisions
+  for the final status.
 - **Secret discipline** — the config carries `passwordSecretRef`
   (WR-116 / WR-192 convention), resolved per authorization attempt
-  so rotations land without restart, and validated once at
-  construction (fail-fast: the session refuses to boot with a
-  credential it can never use). No error message in this module ever
-  contains the password, and `DigestAuthError` classifies as
-  `non_retryable` in `src/failure.ts` (a config problem retrying
-  cannot fix). Per-nonce counters start at 1 and are never rewound
-  by a failed attempt — a reused `nc` is a replay.
+  through the endpoint's `passwordResolver`, else
+  `digestAuthSecretResolver`, else `process.env[ref]`, so rotations
+  land without restart. Registration is fail-fast: a bad config or
+  an unresolvable reference throws `RangeError` at startup, never
+  mid-delivery (the relay refuses to boot with a credential it can
+  never use); a reference that stops resolving mid-run fails the
+  attempt as `DigestAuthError`, classified `non_retryable` in
+  `src/failure.ts` (a config problem retrying cannot fix). The
+  password never appears in operator routes, logs, audit events,
+  or error messages — at most the username and the reference do.
+  Per-nonce counters start at 1 and are never rewound by a failed
+  attempt — a reused `nc` is a replay.
 - **Orthogonality** — this is challenge/response auth, not the
   WR-192 static header stamp (same value every attempt) and not the
   WR-129 OAuth2 bearer token (minted from a token endpoint, never
-  computed from a `401` challenge).
+  computed from a `401` challenge); it replaces neither. All three
+  own the `Authorization` header, though, so on a challenge resend
+  the Digest answer is the value on the wire — pick one
+  Authorization-owning feature per endpoint. Inbound Digest
+  verification is not wired (the relay's intake keeps its existing
+  schemes), and no operator routes are added.
 
 ## Per-endpoint DNS-over-HTTPS (opt-in)
 

@@ -257,6 +257,28 @@ export {
   signRfc9421Outbound,
 };
 export type { Rfc9421EndpointConfig };
+import {
+  DigestAuthSession,
+  assertValidDigestAuthConfig,
+  digestUriFor,
+  parseDigestChallenge,
+  type DigestAuthConfig,
+} from "./digest-auth.ts";
+export {
+  DigestAuthError,
+  DigestAuthSession,
+  assertValidDigestAuthConfig,
+  buildDigestAuthorization,
+  computeDigestResponse,
+  digestUriFor,
+  formatNonceCount,
+  parseDigestChallenge,
+} from "./digest-auth.ts";
+export type {
+  DigestAlgorithm,
+  DigestAuthConfig,
+  DigestChallenge,
+} from "./digest-auth.ts";
 export {
   createHedgedSender,
   HedgeCancelledError,
@@ -2005,6 +2027,42 @@ export interface RelayServerOptions {
    */
   rfc9421SecretResolver?: SecretResolver;
   /**
+   * Per-endpoint outbound HTTP Digest authentication (WR-680, see
+   * `src/digest-auth.ts`): `{ "<exact targetUrl>": DigestAuthConfig }`
+   * — username + password *reference* (`passwordSecretRef`, the
+   * WR-116 convention; never the raw password). Challenge-driven,
+   * unlike the WR-192 static stamp and the WR-129 bearer flow: the
+   * first request goes out normally, and only a `401` carrying a
+   * `WWW-Authenticate: Digest ...` challenge earns one resend with
+   * `Authorization: Digest ...` computed by that endpoint's
+   * `DigestAuthSession` (plus one more resend when that answer is a
+   * `401` with `stale=true`, against the fresh nonce). A non-Digest
+   * `401`, and a second non-stale `401`, are returned as-is for the
+   * delivery layer to classify — the resends happen inside the same
+   * delivery attempt and consume no retry budget. Sessions are
+   * constructed (and the secret reference resolved) at startup:
+   * a bad config or an unresolvable `passwordSecretRef` throws
+   * `RangeError` at registration, never mid-delivery; the password
+   * itself is re-resolved per authorization, so rotation needs no
+   * restart, and it never appears in operator routes, logs, or audit
+   * events (at most the username / reference do). Applies to the
+   * default sender only (http/https; shadow mirrors are never
+   * Digest-authenticated). Orthogonal to `outboundCredentials` and
+   * `oauth2` — neither is replaced — but all three own the
+   * `Authorization` header, so combining them on one endpoint means
+   * the Digest answer overwrites the static/bearer value on the
+   * challenge resend; operators should pick one. Inbound Digest
+   * verification is not wired.
+   */
+  digestAuth?: Record<string, DigestAuthConfig>;
+  /**
+   * WR-680: resolves `digestAuth` `passwordSecretRef`s for endpoints
+   * whose config carries no `passwordResolver` of its own. Defaults
+   * to `process.env[ref]`; inject a vault/KMS-backed function to keep
+   * passwords out of the environment.
+   */
+  digestAuthSecretResolver?: SecretResolver;
+  /**
    * WR-192: per-endpoint outbound *static* credentials (opt-in, see
    * `src/outbound-credentials.ts`): `{ "<exact targetUrl>":
    * OutboundCredentialConfig[] }` — a downstream that gates webhooks on
@@ -3208,6 +3266,21 @@ function isClientCertRejectedError(err: unknown): boolean {
   );
 }
 
+/**
+ * WR-680: flatten a response header that may arrive as several lines
+ * (`WWW-Authenticate` offering more than one scheme) into the single
+ * comma-joined value the Digest challenge parser reads — it finds
+ * the first `Digest` challenge in a multi-scheme header. `undefined`
+ * stays `undefined`, so a response without the header carries no
+ * challenge on its `HttpDeliveryError`.
+ */
+function joinHeaderValues(
+  value: string | string[] | undefined
+): string | undefined {
+  if (value === undefined) return undefined;
+  return Array.isArray(value) ? value.join(", ") : value;
+}
+
 export function createDefaultSender(
   tlsPins?: Record<string, string[]>,
   keepAlive?: KeepAlivePoolOptions | false,
@@ -3607,7 +3680,33 @@ export function createDefaultSender(
    * injected. An unresolvable ref fails the attempt with
    * `Rfc9421SecretUnavailableError` (classified `non_retryable`).
    */
-  rfc9421SecretResolver?: SecretResolver
+  rfc9421SecretResolver?: SecretResolver,
+  /**
+   * WR-680: per-endpoint outbound HTTP Digest authentication (opt-in,
+   * see `src/digest-auth.ts`): `{ "<exact targetUrl>":
+   * DigestAuthConfig }` — username + password *reference*. One
+   * `DigestAuthSession` is constructed per endpoint here, at sender
+   * construction, which validates the config shape and resolves the
+   * reference once (fail-fast): a bad entry or an unresolvable
+   * `passwordSecretRef` throws `RangeError` at startup, never
+   * mid-delivery. The first request goes out normally; a `401` with
+   * a Digest challenge earns one authenticated resend inside the
+   * same attempt (plus one stale-nonce resend), and any other `401`
+   * is returned as-is. `undefined` keeps the exact pre-WR-680 wire
+   * shape. Appended after `rfc9421SecretResolver` so no positional
+   * slot shifts (WR-481).
+   */
+  digestAuth?: Record<string, DigestAuthConfig>,
+  /**
+   * WR-680: resolves `DigestAuthConfig.passwordSecretRef` for
+   * endpoints whose config carries no `passwordResolver` of its own
+   * (per authorization attempt — rotation without restart).
+   * Defaults to reading `process.env[ref]`; a vault/KMS-backed
+   * function may be injected. A reference that stops resolving
+   * mid-run fails the attempt with `DigestAuthError` (classified
+   * `non_retryable`), naming only the reference.
+   */
+  digestAuthSecretResolver?: SecretResolver
 ): PooledSender {
   if (tlsPins !== undefined) {
     for (const [endpoint, pins] of Object.entries(tlsPins)) {
@@ -4050,6 +4149,59 @@ export function createDefaultSender(
       });
     }
   }
+  // WR-680: per-endpoint Digest sessions, constructed once here and
+  // held for the sender's lifetime — the nonce-count discipline is
+  // per session, and a session is per endpoint (a nonce is only
+  // meaningful to the server that issued it), so sessions must never
+  // be rebuilt per attempt or shared across endpoints. Construction
+  // is the fail-fast gate: `assertValidDigestAuthConfig` checks the
+  // shape and the session constructor resolves `passwordSecretRef`
+  // once, so a bad entry or an unresolvable reference throws
+  // `RangeError` at startup — the relay refuses to boot with a
+  // credential it can never use (the WR-192 rule) — while every
+  // authorization re-resolves, so rotation still lands without a
+  // restart. Each config is copied so a caller mutating their object
+  // afterwards cannot move the live values; the password itself is
+  // never stored here, only the reference and its resolver.
+  const digestAuthSessions = new Map<string, DigestAuthSession>();
+  if (digestAuth !== undefined) {
+    if (
+      digestAuth === null ||
+      typeof digestAuth !== "object" ||
+      Array.isArray(digestAuth)
+    ) {
+      throw new RangeError(
+        "createDefaultSender: `digestAuth` must be a Record<targetUrl, DigestAuthConfig>"
+      );
+    }
+    for (const [endpoint, cfg] of Object.entries(digestAuth)) {
+      if (endpoint === "") {
+        throw new RangeError(
+          "createDefaultSender: `digestAuth` keys must be non-empty endpoint strings"
+        );
+      }
+      try {
+        assertValidDigestAuthConfig(cfg, `digestAuth[${endpoint}]`);
+        digestAuthSessions.set(
+          endpoint,
+          new DigestAuthSession({
+            ...cfg,
+            // Per-config resolver wins; the sender-level resolver is
+            // the fallback, and the session's own default
+            // (`process.env[ref]`) applies when neither is set.
+            ...(cfg.passwordResolver === undefined &&
+            digestAuthSecretResolver !== undefined
+              ? { passwordResolver: digestAuthSecretResolver }
+              : {}),
+          })
+        );
+      } catch (err) {
+        throw new RangeError(
+          `createDefaultSender: invalid digestAuth for ${endpoint}: ${(err as Error).message}`
+        );
+      }
+    }
+  }
   // WR-117: RangeError on invalid values, at startup — never
   // mid-delivery. The registry validates the whole record before any
   // state is touched: zero partial application — a bad record refuses
@@ -4359,6 +4511,14 @@ export function createDefaultSender(
       /** WR-205: a fresh DPoP resource proof for this delivery (`undefined` for non-DPoP endpoints). */
       oauthDpopProof?: string;
       /**
+       * WR-680: the computed `Authorization: Digest ...` value for a
+       * challenge resend (`undefined` on the first, unauthenticated
+       * request and for endpoints without a `digestAuth` entry).
+       * Built by the dispatch loop from the downstream's `401`
+       * challenge via the endpoint's `DigestAuthSession`.
+       */
+      digestAuthorization?: string;
+      /**
        * WR-484: the URL string this request is actually going to — a
        * redirect hop target, or `undefined` for the configured
        * endpoint (`item.targetUrl`). Only the SigV4 signature reads
@@ -4392,6 +4552,18 @@ export function createDefaultSender(
       if (v === undefined) continue;
       if (forwardRule !== undefined && !shouldForwardHeader(forwardRule, k)) continue;
       headers[k] = v;
+    }
+    // WR-680: on a Digest-configured endpoint the relay owns the
+    // `Authorization` header — an inbound passthrough value is
+    // stripped here, before any relay stamp (WR-116/WR-129/WR-192,
+    // then the Digest challenge answer) may set its own, so a sender
+    // can never smuggle a forged Digest answer (or any credential)
+    // downstream on the first, unauthenticated request either.
+    // Unconfigured endpoints keep the exact passthrough behavior.
+    if (wireOpts?.httpTransport !== false && digestAuthSessions.has(item.targetUrl)) {
+      for (const k of Object.keys(headers)) {
+        if (k.toLowerCase() === AUTHORIZATION_HEADER) delete headers[k];
+      }
     }
     // WR-115: per-endpoint payload transform — runs on the raw inbound
     // payload *before* compression (WR-142/WR-40/WR-75) and E2EE sealing
@@ -4672,6 +4844,26 @@ export function createDefaultSender(
     if (outboundCredentialMap !== undefined) {
       applyOutboundCredentials(headers, item.targetUrl, outboundCredentialMap.get(item.targetUrl));
     }
+    // WR-680: Digest challenge answer (opt-in, resend only). Stamped
+    // after the WR-116 SigV4 / WR-129 bearer / WR-192 static
+    // `Authorization` values and before the WR-679 RFC 9421 stamp, so
+    // a covered `authorization` component signs exactly what the
+    // downstream receives. It replaces none of those features — the
+    // first request carries them exactly as configured — but the
+    // header itself is single-valued, so on the challenge resend the
+    // Digest answer is the value on the wire (operators combining
+    // Authorization-owning features on one endpoint should pick
+    // one). Any inbound `authorization` passthrough is stripped
+    // first (the WR-26 anti-forgery rule): a sender can never smuggle
+    // a forged Digest answer downstream. The value is a hash, never
+    // the password. HTTP only — the WebSocket path never carries it
+    // (the dispatch loop only computes it for http/https hops).
+    if (wireOpts?.digestAuthorization !== undefined && wireOpts?.httpTransport !== false) {
+      for (const k of Object.keys(headers)) {
+        if (k.toLowerCase() === AUTHORIZATION_HEADER) delete headers[k];
+      }
+      headers[AUTHORIZATION_HEADER] = wireOpts.digestAuthorization;
+    }
     if (idempotencyKeyCfg !== undefined) {
       // WR-44: derive from (event id, 1-based attempt). The queue stamps
       // `attempt` (0-based, attempts consumed so far) on the sender-bound
@@ -4820,7 +5012,13 @@ export function createDefaultSender(
      * signature read it; every other per-endpoint lookup stays keyed
      * by `item.targetUrl`. Appended last so no positional slot shifts.
      */
-    requestUrl?: string
+    requestUrl?: string,
+    /**
+     * WR-680: the computed Digest `Authorization` value for a
+     * challenge resend (`undefined` on the first request). Appended
+     * last so no positional slot shifts.
+     */
+    digestAuthorization?: string
   ): Promise<DownstreamResponse | void> => {
     // WR-75: the guarded 415→plaintext fallback needs the compression
     // decision outside the attempt promise. The decision is deterministic
@@ -4883,6 +5081,8 @@ export function createDefaultSender(
           oauthDpopProof,
           // WR-484: a redirect hop is signed for its own URL.
           requestUrl,
+          // WR-680: Digest challenge answer, resend only.
+          digestAuthorization,
         });
         if (!forcePlaintext && wire.guardedCompressed) {
           guardedApplied = true;
@@ -5139,7 +5339,13 @@ export function createDefaultSender(
                 new HttpDeliveryError(
                   res.statusCode ?? 0,
                   parseRetryAfterMs(res.headers["retry-after"]),
-                  firstHeaderValue(res.headers["location"])
+                  firstHeaderValue(res.headers["location"]),
+                  // WR-680: a 401's Digest challenge rides the error so
+                  // the dispatch loop can answer it inside this
+                  // attempt (the WR-484 Location pattern). Multiple
+                  // header lines join so a Digest challenge offered
+                  // alongside another scheme is still found.
+                  joinHeaderValues(res.headers["www-authenticate"])
                 )
               );
             }
@@ -5802,7 +6008,13 @@ export function createDefaultSender(
      * SSRF guard binding and the SigV4 signature read it. Appended
      * last so no positional slot shifts.
      */
-    requestUrl?: string
+    requestUrl?: string,
+    /**
+     * WR-680: the computed Digest `Authorization` value for a
+     * challenge resend (`undefined` on the first request). Appended
+     * last so no positional slot shifts.
+     */
+    digestAuthorization?: string
   ): Promise<DownstreamResponse> => {
     // WR-75: same guarded 415→plaintext fallback as the HTTP/1.1 path —
     // the resend rides a fresh H2 stream inside the same delivery
@@ -5876,6 +6088,8 @@ export function createDefaultSender(
             oauthDpopProof,
             // WR-484: a redirect hop is signed for its own URL.
             requestUrl,
+            // WR-680: Digest challenge answer, resend only.
+            digestAuthorization,
           });
           if (!forcePlaintext && wire.guardedCompressed) {
             guardedApplied = true;
@@ -5959,7 +6173,9 @@ export function createDefaultSender(
         throw new HttpDeliveryError(
           res.statusCode,
           parseRetryAfterMs(res.headers["retry-after"]),
-          firstHeaderValue(res.headers["location"])
+          firstHeaderValue(res.headers["location"]),
+          // WR-680: same Digest-challenge carriage as HTTP/1.1.
+          joinHeaderValues(res.headers["www-authenticate"])
         );
       } finally {
         h2pool!.releaseStream(session);
@@ -6153,6 +6369,17 @@ export function createDefaultSender(
     // startup loop already resolved (and compiled the DPoP key for)
     // it under the same key.
     const oauthResolved = oauthCfg !== undefined ? resolvedOauth2.get(item.targetUrl) : undefined;
+    // WR-680: per-endpoint Digest session (exact targetUrl match,
+    // http/https only — Digest is an HTTP challenge scheme; the WS
+    // upgrade path never answers one). The session was constructed
+    // once at sender construction and lives for the sender's
+    // lifetime, so its per-nonce counters span deliveries.
+    // `undefined` for endpoints without an entry keeps the exact
+    // pre-WR-680 behavior: a 401 is returned as-is.
+    const digestSession =
+      url.protocol === "http:" || url.protocol === "https:"
+        ? digestAuthSessions.get(item.targetUrl)
+        : undefined;
     // WR-99: the physical attempt dispatch, wrapped below with the
     // deadline-budget race when the queue stamped a remaining budget.
     // WR-205: `oauthDpopProof` is a fresh per-attempt DPoP resource
@@ -6180,6 +6407,15 @@ export function createDefaultSender(
       let currentUrlString = item.targetUrl;
       let currentToken = oauthToken;
       let currentProof = oauthDpopProof;
+      // WR-680: Digest challenge state for this attempt — the
+      // computed Authorization value once a challenge has been
+      // answered (`undefined` on the first, normal request), and how
+      // many authenticated resends this attempt has already spent
+      // (budget: one, plus one stale-nonce resend — the
+      // `fetchWithDigestAuth` three-segment budget, adapted to this
+      // sender's throw-on-non-2xx transport).
+      let currentDigestAuthorization: string | undefined;
+      let digestResends = 0;
       let hops = 0;
       for (;;) {
         // WR-374: egress data-residency gate — resolve the target hostname
@@ -6251,7 +6487,8 @@ export function createDefaultSender(
                 hopClientCertRotation,
                 currentToken,
                 currentProof,
-                currentUrlString
+                currentUrlString,
+                currentDigestAuthorization
               );
             } catch (err) {
               if (err instanceof Http2UnavailableError) {
@@ -6280,7 +6517,8 @@ export function createDefaultSender(
                   phaseTimeout,
                   callOpts?.signal,
                   hopCaBundle,
-                  currentUrlString
+                  currentUrlString,
+                  currentDigestAuthorization
                 );
               } else {
                 throw err;
@@ -6302,10 +6540,56 @@ export function createDefaultSender(
               phaseTimeout,
               callOpts?.signal,
               hopCaBundle,
-              currentUrlString
+              currentUrlString,
+              currentDigestAuthorization
             );
           }
         } catch (err) {
+          // WR-680: Digest challenge — a 401 carrying a
+          // `WWW-Authenticate: Digest ...` challenge earns one
+          // authenticated resend inside this same attempt (the queue
+          // still sees a single attempt, so the resend consumes no
+          // retry budget and records no circuit verdict), and a
+          // second 401 with `stale=true` earns exactly one more,
+          // against the fresh nonce. Everything else — a non-Digest
+          // 401, a malformed/unsupported Digest challenge, a second
+          // non-stale 401 — rethrows the original error as-is for
+          // the delivery layer to classify, exactly as before this
+          // feature existed. The answer is computed for the hop
+          // actually challenged (`currentUrlString`), so a challenge
+          // after a followed redirect binds the hop's path+query.
+          if (
+            digestSession !== undefined &&
+            err instanceof HttpDeliveryError &&
+            err.statusCode === 401 &&
+            err.wwwAuthenticate !== undefined &&
+            /digest/i.test(err.wwwAuthenticate) &&
+            (currentUrl.protocol === "http:" || currentUrl.protocol === "https:")
+          ) {
+            let challengeStale: boolean;
+            try {
+              challengeStale = parseDigestChallenge(err.wwwAuthenticate).stale;
+            } catch {
+              // Malformed or unsupported (auth-int only, -sess,
+              // userhash, unknown algorithm): fail closed by
+              // returning the downstream's 401, never a guessed
+              // response.
+              throw err;
+            }
+            if (digestResends === 0 || (digestResends === 1 && challengeStale)) {
+              // May throw DigestAuthError when the password
+              // reference stopped resolving mid-run — classified
+              // non_retryable, naming only the reference.
+              currentDigestAuthorization = digestSession.authorizationFor(
+                err.wwwAuthenticate,
+                "POST",
+                digestUriFor(currentUrlString)
+              );
+              digestResends += 1;
+              continue;
+            }
+            throw err;
+          }
           // WR-484: redirect following — a followable 3xx with a usable
           // `Location` becomes the next hop inside this same attempt:
           // no retry budget burned, no backoff recomputed, no circuit
@@ -6340,6 +6624,12 @@ export function createDefaultSender(
             if (next.origin !== currentUrl.origin) {
               currentToken = undefined;
               currentProof = undefined;
+              // WR-680: the Digest answer is bound to the challenged
+              // origin's realm/nonce — it never crosses origins
+              // either. A challenge at the new origin is answered
+              // fresh (the resend budget below still bounds the
+              // whole attempt).
+              currentDigestAuthorization = undefined;
             } else if (oauthResolved?.dpop !== undefined && currentToken !== undefined) {
               currentProof = buildDpopProofJwt({
                 dpop: oauthResolved.dpop,
@@ -13100,6 +13390,47 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       }
     }
   }
+  // WR-680: validate the Digest auth record at registration — even
+  // when a custom sender means the default sender (which builds the
+  // live sessions and also validates) is never constructed, a bad
+  // entry or an unresolvable `passwordSecretRef` refuses to boot
+  // rather than sitting silently inert. Constructing a session here
+  // is the fail-fast gate (shape + one secret resolution); the live
+  // per-endpoint sessions are the default sender's own, built from
+  // the same record below. The password value is never retained or
+  // logged — only the reference travels.
+  if (opts.digestAuth !== undefined) {
+    if (
+      opts.digestAuth === null ||
+      typeof opts.digestAuth !== "object" ||
+      Array.isArray(opts.digestAuth)
+    ) {
+      throw new RangeError(
+        "createRelayServer: `digestAuth` must be a Record<targetUrl, DigestAuthConfig>"
+      );
+    }
+    for (const [endpoint, cfg] of Object.entries(opts.digestAuth)) {
+      if (endpoint === "") {
+        throw new RangeError(
+          "createRelayServer: `digestAuth` keys must be non-empty endpoint strings"
+        );
+      }
+      try {
+        assertValidDigestAuthConfig(cfg, `digestAuth[${endpoint}]`);
+        new DigestAuthSession({
+          ...cfg,
+          ...(cfg.passwordResolver === undefined &&
+          opts.digestAuthSecretResolver !== undefined
+            ? { passwordResolver: opts.digestAuthSecretResolver }
+            : {}),
+        });
+      } catch (err) {
+        throw new RangeError(
+          `createRelayServer: invalid digestAuth for ${endpoint}: ${(err as Error).message}`
+        );
+      }
+    }
+  }
   // WR-437: the live AWS SigV4 signing-config holder, same shape as
   // the WR-436 SNI record above but a `Map` (the shape the sender
   // reads per attempt). `createDefaultSender` captures this map by
@@ -13190,7 +13521,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     );
   const defaultSender =
     opts.sender === undefined
-      ? createDefaultSender(opts.tlsPins, opts.outboundKeepAlive, opts.outboundSigning, opts.proxies, opts.tlsClientCerts, liveCompressOutbound, opts.outboundHttp2, onHttp2Fallback, opts.outboundIdempotencyKey, undefined, opts.outboundEncryption, liveTlsSniOverrides, liveResponseCompression, opts.forwardHeaders, certExpiryMonitor, opts.minTlsVersions, tlsVersionMonitor, opts.compressThreshold, onGzipFallback, onE2eeKeyRotatedAudit, clientCertRotations, sharedDnsCache, opts.retry?.latencyPhases !== undefined, opts.traceContext ?? opts.retry?.traceContext, opts.tlsOcsp, ocspMonitor, meshSenderOpts, endpointRegistry, opts.payloadTransforms, liveAwsSigV4Configs, opts.awsSecretResolver, opts.outboundSchemas, liveOauth2Configs, undefined, opts.compressBrotli, opts.phaseTimeouts, opts.tlsCa, opts.chaos, onChaosInjectedAudit, liveResponseGuard, opts.doh, onDohFallback, proxyHealthMonitor, opts.outboundCredentials, opts.dnsPin, onDnsPinMismatch, liveCloudEvents, opts.outboundSsrfGuard, onOutboundSsrfBlocked, onOutboundSsrfAllowlisted, onOutboundSsrfProxySkipped, opts.egressResidency, onEgressResidencyBlocked, liveDnsLookup, opts.followRedirects, onRedirectFollowed, opts.rfc9421Signing, opts.rfc9421SecretResolver)
+      ? createDefaultSender(opts.tlsPins, opts.outboundKeepAlive, opts.outboundSigning, opts.proxies, opts.tlsClientCerts, liveCompressOutbound, opts.outboundHttp2, onHttp2Fallback, opts.outboundIdempotencyKey, undefined, opts.outboundEncryption, liveTlsSniOverrides, liveResponseCompression, opts.forwardHeaders, certExpiryMonitor, opts.minTlsVersions, tlsVersionMonitor, opts.compressThreshold, onGzipFallback, onE2eeKeyRotatedAudit, clientCertRotations, sharedDnsCache, opts.retry?.latencyPhases !== undefined, opts.traceContext ?? opts.retry?.traceContext, opts.tlsOcsp, ocspMonitor, meshSenderOpts, endpointRegistry, opts.payloadTransforms, liveAwsSigV4Configs, opts.awsSecretResolver, opts.outboundSchemas, liveOauth2Configs, undefined, opts.compressBrotli, opts.phaseTimeouts, opts.tlsCa, opts.chaos, onChaosInjectedAudit, liveResponseGuard, opts.doh, onDohFallback, proxyHealthMonitor, opts.outboundCredentials, opts.dnsPin, onDnsPinMismatch, liveCloudEvents, opts.outboundSsrfGuard, onOutboundSsrfBlocked, onOutboundSsrfAllowlisted, onOutboundSsrfProxySkipped, opts.egressResidency, onEgressResidencyBlocked, liveDnsLookup, opts.followRedirects, onRedirectFollowed, opts.rfc9421Signing, opts.rfc9421SecretResolver, opts.digestAuth, opts.digestAuthSecretResolver)
       : undefined;
   // WR-146: tail-latency hedging for outbound attempts (opt-in). The
   // wrapper sits around whichever sender the queue uses — the default

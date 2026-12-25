@@ -211,8 +211,23 @@ export class HttpDeliveryError extends Error {
    * Absent on non-3xx responses and on responses without a `Location`.
    */
   readonly location?: string;
+  /**
+   * WR-680: the raw `WWW-Authenticate` header of a 401 response, when
+   * the downstream sent one (multiple header lines joined with
+   * `", "`). Carried so the sender's Digest-auth loop can answer the
+   * challenge without re-reading the response; ignored by the failure
+   * classifier (only `statusCode` / `retryAfterMs` classify). Absent
+   * on responses without the header. A challenge carries no credential
+   * material — realm/nonce/qop only — so it is safe to surface.
+   */
+  readonly wwwAuthenticate?: string;
 
-  constructor(statusCode: number, retryAfterMs?: number, location?: string) {
+  constructor(
+    statusCode: number,
+    retryAfterMs?: number,
+    location?: string,
+    wwwAuthenticate?: string
+  ) {
     // Keep the historical message shape so existing log greps and
     // message-matching tests keep working.
     super(`Forward failed with status ${statusCode}`);
@@ -223,6 +238,9 @@ export class HttpDeliveryError extends Error {
     }
     if (location !== undefined) {
       this.location = location;
+    }
+    if (wwwAuthenticate !== undefined) {
+      this.wwwAuthenticate = wwwAuthenticate;
     }
   }
 }
