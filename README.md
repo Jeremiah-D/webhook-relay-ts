@@ -1393,7 +1393,9 @@ reliability primitives that matter for any signed-payload pipeline.
   RSA algorithms are out of scope (the relay's RSA helper uses
   RSA-PSS/SHA-256 with a 32-byte salt, which does not match the RFC's
   `rsa-pss-sha512` parameters). Invalid config throws `RangeError` at
-  sign time.
+  sign time. Wired into the delivery path per endpoint as
+  `rfc9421Signing` (off by default, WR-679): see *RFC 9421 outbound
+  signing (opt-in)* below.
 - AWS SigV4 outbound signing (`awsSigV4`, off by default, WR-116): per
   endpoint, `{ "<exact targetUrl>": { accessKeyId, secretRef, region,
   service } }` stamps `Authorization` + `x-amz-date` per the AWS
@@ -7179,6 +7181,68 @@ fails the attempt loudly instead of signing a lie).
   function (`signAwsSigV4`) cross-validated against an independent
   SigV4 implementation on GET/POST/PUT/DELETE vectors (query sorting,
   RFC 3986 path encoding, duplicate params, non-default ports).
+
+## RFC 9421 outbound signing (opt-in)
+
+Some downstreams (bank gateways, partner settlement hooks) verify
+deliveries with the IETF-standard RFC 9421 HTTP Message Signatures
+instead of — or in addition to — the relay's own stamps.
+`rfc9421Signing` (off by default, WR-679; `src/rfc9421.ts`, zero new
+dependencies) signs per endpoint:
+
+```ts
+createRelayServer({
+  // ...
+  rfc9421Signing: {
+    "https://partner.example.com/hooks/settlement": {
+      keyId: "relay-key-1",        // echoed as keyid — not secret
+      algorithm: "hmac-sha256",    // or "ed25519"
+      secretRef: "PARTNER_RFC9421_KEY", // reference, never the raw key
+      // components: ["@method", "@authority", "@path", "content-digest"], // default
+      // label: "sig1",            // optional signature label
+      // expiresInSeconds: 300,    // optional expires parameter
+    },
+  },
+  // optional: defaults to process.env[ref]
+  rfc9421SecretResolver: (ref) => vault.read(ref),
+});
+```
+
+Each delivery attempt to a configured endpoint stamps `Signature` +
+`Signature-Input` (with `created`, `alg` and `keyid` parameters) over
+the covered components — by default `@method` / `@authority` / `@path`
+/ `content-digest` — computed on the **final** wire bytes, after
+transform (WR-115), compression (WR-40/WR-75/WR-142) and E2EE sealing
+(WR-58). When `content-digest` is covered, a fresh RFC 9530
+`Content-Digest` (`sha-512=:…:`) over those bytes is stamped first, so
+the digest the signature covers is the one on the wire. Covered
+components may also name plain header fields (string shorthand or
+`{ header }`) and `{ queryParam }` for `@query-param`; `@status` is
+rejected at startup (it belongs to responses), as is covering
+`signature` / `signature-input` themselves.
+
+- **Key handling** — the config carries only `secretRef`; key material
+  (an HMAC secret, or a PEM Ed25519 private key for `ed25519`) is
+  resolved per attempt through `rfc9421SecretResolver` (default: the
+  ref names an environment variable), so config snapshots, the
+  operator API and audit logs can never leak it, and rotation works
+  without a restart. A missing key fails the attempt as
+  `Rfc9421SecretUnavailableError` (classified `non_retryable`:
+  retrying a config problem burns the budget for nothing); other
+  signing failures throw `Rfc9421SigningError`, likewise
+  `non_retryable`, and never echo key material.
+- **Orthogonal to WR-26/WR-124/WR-116** — RFC 9421 replaces none of
+  the existing stamps; any combination may be enabled for one
+  endpoint. Inbound `signature` / `signature-input` /
+  `content-digest` headers are stripped before stamping on a
+  configured endpoint (relay-owned stamps always win); unconfigured
+  endpoints keep the exact previous wire shape, passthrough headers
+  included.
+- HTTP only — the WebSocket delivery path is never signed. A followed
+  redirect hop (WR-484) is signed for its own authority/path.
+- Invalid configs throw `RangeError` at startup. Inbound RFC 9421
+  verification is not wired (the relay's intake keeps its existing
+  schemes); `verifyRfc9421()` remains available as a library function.
 
 ## Outbound OAuth2 client_credentials (opt-in)
 

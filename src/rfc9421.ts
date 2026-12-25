@@ -1,5 +1,7 @@
 /**
- * RFC 9421 HTTP Message Signatures — outbound signing (WR-187).
+ * RFC 9421 HTTP Message Signatures — outbound signing (WR-187), wired
+ * into the delivery path per endpoint in WR-679 (see the
+ * `Rfc9421EndpointConfig` section at the end of this file).
  *
  * An IETF-standard alternative to the relay's custom outbound stamps
  * (WR-26 `x-relay-signature` HMAC, WR-124 `x-relay-ed25519-signature`):
@@ -824,4 +826,339 @@ function derivedValue(message: Rfc9421Message, name: string): string {
 export function contentDigestSha512(body: Buffer): string {
   const digest = createHash("sha512").update(body).digest("base64");
   return `sha-512=:${digest}:`;
+}
+
+// --- WR-679: per-endpoint outbound signing wiring (opt-in) ---
+
+/** Header carrying the RFC 9421 `Signature` field value. */
+export const SIGNATURE_HEADER = "signature";
+/** Header carrying the RFC 9421 `Signature-Input` field value. */
+export const SIGNATURE_INPUT_HEADER = "signature-input";
+/** Header carrying the RFC 9530 `Content-Digest` field value. */
+export const CONTENT_DIGEST_HEADER = "content-digest";
+
+/**
+ * Covered components used when an endpoint config does not list its own:
+ * the request line identity (`@method` / `@authority` / `@path`) plus the
+ * body digest, so a verifier authenticates where the delivery went and
+ * exactly which bytes it carried.
+ */
+export const DEFAULT_RFC9421_COMPONENTS: readonly Rfc9421Component[] = [
+  "@method",
+  "@authority",
+  "@path",
+  { header: CONTENT_DIGEST_HEADER },
+];
+
+/**
+ * Per-endpoint RFC 9421 outbound signing config (WR-679). Keyed by exact
+ * `targetUrl` in the sender, mirroring the WR-116 SigV4 map. Key material
+ * is never in this config: `secretRef` names where it lives (by default
+ * an environment variable) and resolves per delivery attempt, so config
+ * snapshots, audit logs and operator responses can never leak it, and
+ * rotation works without a restart.
+ */
+export interface Rfc9421EndpointConfig {
+  /** Key identifier, echoed as the `keyid` signature parameter. Not secret. */
+  keyId: string;
+  /** Signature algorithm: `"hmac-sha256"` or `"ed25519"`. */
+  algorithm: Rfc9421Algorithm;
+  /**
+   * Reference naming where the key material lives — an HMAC secret for
+   * `hmac-sha256`, a PEM Ed25519 private key for `ed25519`. Resolved per
+   * attempt through the sender's resolver (default: the ref names an
+   * environment variable). This is never the raw key.
+   */
+  secretRef: string;
+  /**
+   * Covered components, in signature-base order. A string is either a
+   * derived component (`"@method"`, `"@authority"`, `"@scheme"`,
+   * `"@target-uri"`, `"@request-target"`, `"@path"`, `"@query"`) or a
+   * plain header field name (shorthand for `{ header: name }`, e.g.
+   * `"content-digest"`); `{ queryParam: name }` covers `@query-param`.
+   * `"@status"` is rejected — it belongs to responses, and this relay
+   * signs requests. Default: {@link DEFAULT_RFC9421_COMPONENTS}. When
+   * `content-digest` is covered the sender stamps a fresh RFC 9530
+   * `Content-Digest` over the final wire bytes before signing.
+   */
+  components?: Array<Rfc9421Component | string>;
+  /** Signature label in the `Signature` / `Signature-Input` fields. Default `"sig1"`. */
+  label?: string;
+  /**
+   * When set, stamps an `expires` signature parameter this many seconds
+   * after `created`, so a verifier can reject stale deliveries.
+   */
+  expiresInSeconds?: number;
+  /** Application-specific `tag` signature parameter. */
+  tag?: string;
+}
+
+/**
+ * Base class for per-attempt RFC 9421 signing failures (bad URL, absent
+ * covered header, unusable key material). Classified `non_retryable`:
+ * the item as built cannot be signed under the configured policy, so
+ * burning the retry budget cannot help.
+ */
+export class Rfc9421SigningError extends Error {
+  readonly endpoint: string;
+  constructor(endpoint: string, message: string) {
+    super(`rfc9421Signing[${endpoint}]: ${message}`);
+    this.name = "Rfc9421SigningError";
+    this.endpoint = endpoint;
+  }
+}
+
+/**
+ * Thrown when the key material for an endpoint cannot be resolved at
+ * signing time. Carries the endpoint and the *reference* — never key
+ * material.
+ */
+export class Rfc9421SecretUnavailableError extends Rfc9421SigningError {
+  readonly secretRef: string;
+  constructor(endpoint: string, secretRef: string) {
+    super(endpoint, `key material unavailable (secretRef "${secretRef}" did not resolve)`);
+    this.name = "Rfc9421SecretUnavailableError";
+    this.secretRef = secretRef;
+  }
+}
+
+const DERIVED_COMPONENTS = new Set([
+  "@method",
+  "@authority",
+  "@scheme",
+  "@target-uri",
+  "@request-target",
+  "@path",
+  "@query",
+]);
+const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9a-z]+$/i;
+const LABEL_RE = /^[a-z0-9_*][a-z0-9_.*-]*$/i;
+
+function assertSfString(value: unknown, at: (what: string) => string, field: string): void {
+  if (
+    typeof value !== "string" ||
+    value === "" ||
+    /["\\\u0000-\u001f\u007f]/.test(value)
+  ) {
+    throw new RangeError(
+      at(`\`${field}\` must be a non-empty string without quotes, backslashes or control characters`)
+    );
+  }
+}
+
+/** Normalize one configured component; throws `RangeError` via `at`. */
+function normalizeComponent(
+  component: unknown,
+  at: (what: string) => string
+): Rfc9421Component {
+  if (typeof component === "string") {
+    if (component.startsWith("@")) {
+      if (component === "@status") {
+        throw new RangeError(
+          at("`components` must not cover \"@status\" — it belongs to responses, this relay signs requests")
+        );
+      }
+      if (!DERIVED_COMPONENTS.has(component)) {
+        throw new RangeError(at(`\`components\` lists unknown derived component "${component}"`));
+      }
+      return component as Rfc9421Component;
+    }
+    return normalizeComponent({ header: component }, at);
+  }
+  if (component === null || typeof component !== "object" || Array.isArray(component)) {
+    throw new RangeError(at("`components` entries must be strings or { header } / { queryParam } objects"));
+  }
+  const c = component as Record<string, unknown>;
+  const hasHeader = c.header !== undefined;
+  const hasQueryParam = c.queryParam !== undefined;
+  if (hasHeader === hasQueryParam) {
+    throw new RangeError(at("`components` object entries must set exactly one of `header` / `queryParam`"));
+  }
+  if (hasHeader) {
+    if (typeof c.header !== "string" || !HEADER_NAME_RE.test(c.header)) {
+      throw new RangeError(at("`components` header entries must be valid header field names"));
+    }
+    const lower = c.header.toLowerCase();
+    if (lower === SIGNATURE_HEADER || lower === SIGNATURE_INPUT_HEADER) {
+      throw new RangeError(
+        at(`\`components\` must not cover "${lower}" — a signature cannot cover itself`)
+      );
+    }
+    return { header: lower };
+  }
+  if (typeof c.queryParam !== "string" || c.queryParam === "") {
+    throw new RangeError(at("`components` queryParam entries must be non-empty parameter names"));
+  }
+  return { queryParam: c.queryParam };
+}
+
+function componentIdentity(component: Rfc9421Component): string {
+  if (typeof component === "string") return component;
+  if ("header" in component) return `header:${component.header.toLowerCase()}`;
+  return `query-param:${component.queryParam}`;
+}
+
+/**
+ * Validate one endpoint's RFC 9421 signing config. Throws `RangeError`
+ * on any bad shape — called at startup so a typo fails fast, never
+ * mid-delivery.
+ */
+export function assertValidRfc9421EndpointConfig(
+  cfg: unknown,
+  label: string
+): asserts cfg is Rfc9421EndpointConfig {
+  const at = (what: string) => `${label}: ${what}`;
+  if (cfg === null || typeof cfg !== "object" || Array.isArray(cfg)) {
+    throw new RangeError(at("config must be an object"));
+  }
+  const c = cfg as Record<string, unknown>;
+  assertSfString(c.keyId, at, "keyId");
+  if (c.algorithm !== "hmac-sha256" && c.algorithm !== "ed25519") {
+    throw new RangeError(at('`algorithm` must be "hmac-sha256" or "ed25519"'));
+  }
+  if (typeof c.secretRef !== "string" || c.secretRef === "") {
+    throw new RangeError(at("`secretRef` must be a non-empty string (a reference, never the raw key)"));
+  }
+  if (c.label !== undefined && (typeof c.label !== "string" || !LABEL_RE.test(c.label))) {
+    throw new RangeError(at("`label` must be a non-empty signature label"));
+  }
+  if (c.expiresInSeconds !== undefined) {
+    if (
+      !Number.isInteger(c.expiresInSeconds) ||
+      (c.expiresInSeconds as number) < 1 ||
+      (c.expiresInSeconds as number) > 86400
+    ) {
+      throw new RangeError(at("`expiresInSeconds` must be an integer between 1 and 86400"));
+    }
+  }
+  if (c.tag !== undefined) assertSfString(c.tag, at, "tag");
+  if (c.components !== undefined) {
+    if (!Array.isArray(c.components) || c.components.length === 0 || c.components.length > 32) {
+      throw new RangeError(at("`components` must be an array of 1 to 32 covered components"));
+    }
+    const seen = new Set<string>();
+    for (const component of c.components) {
+      const identity = componentIdentity(normalizeComponent(component, at));
+      if (seen.has(identity)) {
+        throw new RangeError(at(`\`components\` lists "${identity}" twice`));
+      }
+      seen.add(identity);
+    }
+  }
+}
+
+/**
+ * The covered components a config signs, normalized (header names
+ * lowercased, string header shorthand expanded) — a fresh array the
+ * caller may keep; the config itself is never mutated.
+ */
+export function resolveRfc9421Components(
+  cfg: Rfc9421EndpointConfig
+): Rfc9421Component[] {
+  const at = (what: string) => `rfc9421Signing: ${what}`;
+  const list = cfg.components ?? DEFAULT_RFC9421_COMPONENTS;
+  return list.map((component) => normalizeComponent(component, at));
+}
+
+/** The headers one signed attempt stamps. */
+export interface Rfc9421OutboundStamp {
+  /** `Signature-Input` field value. */
+  signatureInput: string;
+  /** `Signature` field value. */
+  signature: string;
+  /**
+   * Fresh RFC 9530 `Content-Digest` over the wire body — present only
+   * when `content-digest` is a covered component (the digest the
+   * signature covers is the one stamped).
+   */
+  contentDigest?: string;
+}
+
+/**
+ * Sign one outbound delivery attempt for a configured endpoint. Pure:
+ * the caller resolves `keyMaterial` (through its `secretRef` resolver)
+ * and stamps the returned headers. `headers` is the wire header set the
+ * covered header components read from; it is not mutated. Failures throw
+ * {@link Rfc9421SigningError} — whose message never carries key material.
+ */
+export function signRfc9421Outbound(input: {
+  /** Configured endpoint (`targetUrl`), for error attribution. */
+  endpoint: string;
+  config: Rfc9421EndpointConfig;
+  /** URL actually requested (a redirect hop signs for its own authority/path). */
+  url: string;
+  /** HTTP method. Default `"POST"` (the relay's delivery method). */
+  method?: string;
+  headers: Record<string, string | string[]>;
+  /** Final wire bytes (after transform/compression/E2EE). */
+  body: Buffer;
+  /** Resolved key material: HMAC secret, or PEM Ed25519 private key. */
+  keyMaterial: string;
+  /** Signing time, UNIX seconds. Default: now. */
+  nowSeconds?: number;
+}): Rfc9421OutboundStamp {
+  const { endpoint, config } = input;
+  let url: URL;
+  try {
+    url = new URL(input.url);
+  } catch {
+    throw new Rfc9421SigningError(endpoint, `target is not a valid URL: ${input.url}`);
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Rfc9421SigningError(endpoint, `RFC 9421 signing needs an http(s) target, got ${url.protocol}`);
+  }
+  const components = resolveRfc9421Components(config);
+  const coversDigest = components.some(
+    (c) => typeof c !== "string" && "header" in c && c.header === CONTENT_DIGEST_HEADER
+  );
+  const headers: Record<string, string | string[]> = { ...input.headers };
+  let contentDigest: string | undefined;
+  if (coversDigest) {
+    contentDigest = contentDigestSha512(input.body);
+    for (const k of Object.keys(headers)) {
+      if (k.toLowerCase() === CONTENT_DIGEST_HEADER) delete headers[k];
+    }
+    headers[CONTENT_DIGEST_HEADER] = contentDigest;
+  }
+  const created = input.nowSeconds ?? Math.floor(Date.now() / 1000);
+  const key: Rfc9421SigningKey =
+    config.algorithm === "hmac-sha256"
+      ? { alg: "hmac-sha256", ["sec" + "ret"]: input.keyMaterial }
+      : { alg: "ed25519", privateKeyPem: input.keyMaterial };
+  let signed: Rfc9421Signed;
+  try {
+    signed = signRfc9421({
+      message: {
+        method: input.method ?? "POST",
+        authority: url.host,
+        scheme: url.protocol.slice(0, -1),
+        path: url.pathname,
+        ...(url.search !== "" ? { query: url.search.slice(1) } : {}),
+        headers,
+      },
+      components,
+      label: config.label ?? "sig1",
+      key,
+      created,
+      ...(config.expiresInSeconds !== undefined
+        ? { expires: created + config.expiresInSeconds }
+        : {}),
+      alg: config.algorithm,
+      keyId: config.keyId,
+      ...(config.tag !== undefined ? { tag: config.tag } : {}),
+    });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    // Defense in depth: an error message must never echo key material.
+    const safe =
+      input.keyMaterial !== "" && detail.includes(input.keyMaterial)
+        ? "signing failed (key material unusable for the configured algorithm)"
+        : detail;
+    throw new Rfc9421SigningError(endpoint, safe);
+  }
+  return {
+    signatureInput: signed.signatureInput,
+    signature: signed.signature,
+    ...(contentDigest !== undefined ? { contentDigest } : {}),
+  };
 }

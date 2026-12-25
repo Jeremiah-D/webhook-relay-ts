@@ -240,6 +240,23 @@ export {
   signAwsSigV4,
 };
 export type { AwsSigV4EndpointConfig, SecretResolver };
+import {
+  CONTENT_DIGEST_HEADER,
+  Rfc9421SecretUnavailableError,
+  Rfc9421SigningError,
+  SIGNATURE_HEADER,
+  SIGNATURE_INPUT_HEADER,
+  assertValidRfc9421EndpointConfig,
+  signRfc9421Outbound,
+  type Rfc9421EndpointConfig,
+} from "./rfc9421.ts";
+export {
+  Rfc9421SecretUnavailableError,
+  Rfc9421SigningError,
+  assertValidRfc9421EndpointConfig,
+  signRfc9421Outbound,
+};
+export type { Rfc9421EndpointConfig };
 export {
   createHedgedSender,
   HedgeCancelledError,
@@ -1958,6 +1975,36 @@ export interface RelayServerOptions {
    */
   awsSecretResolver?: SecretResolver;
   /**
+   * Per-endpoint RFC 9421 HTTP Message Signatures outbound signing
+   * (WR-679, see `src/rfc9421.ts`): `{ "<exact targetUrl>":
+   * Rfc9421EndpointConfig }` — key id + algorithm (`hmac-sha256` /
+   * `ed25519`) + key-material *reference* + optional covered
+   * components (default `@method` / `@authority` / `@path` /
+   * `content-digest`). Each delivery attempt to a configured endpoint
+   * stamps `Signature` + `Signature-Input` (and a fresh RFC 9530
+   * `Content-Digest` over the final wire bytes when `content-digest`
+   * is covered — after transform/compression/E2EE), so any RFC 9421
+   * verifier can check the delivery with no relay-specific code. Key
+   * material is never in this config: `secretRef` is resolved per
+   * attempt through `rfc9421SecretResolver` (default: the ref names an
+   * environment variable), so config snapshots and the operator API
+   * can never leak it, and rotation works without a restart.
+   * Orthogonal to `outboundSigning` (WR-26 HMAC), the WR-124 Ed25519
+   * stamp and `awsSigV4`: any combination may be enabled for one
+   * endpoint; RFC 9421 replaces none of them. A missing key fails the
+   * attempt as `Rfc9421SecretUnavailableError` (classified
+   * `non_retryable`). Applies to the default sender only (shadow
+   * mirrors are never re-signed). Invalid values throw `RangeError`
+   * at startup.
+   */
+  rfc9421Signing?: Record<string, Rfc9421EndpointConfig>;
+  /**
+   * WR-679: resolves `rfc9421Signing` `secretRef`s to key material per
+   * delivery attempt. Defaults to `process.env[ref]`; inject a
+   * vault/KMS-backed function to keep keys out of the environment.
+   */
+  rfc9421SecretResolver?: SecretResolver;
+  /**
    * WR-192: per-endpoint outbound *static* credentials (opt-in, see
    * `src/outbound-credentials.ts`): `{ "<exact targetUrl>":
    * OutboundCredentialConfig[] }` — a downstream that gates webhooks on
@@ -3539,7 +3586,28 @@ export function createDefaultSender(
    * audits these as `redirect_followed`; library users get the hook
    * directly.
    */
-  onRedirectFollowed?: (info: RedirectFollowedInfo) => void
+  onRedirectFollowed?: (info: RedirectFollowedInfo) => void,
+  /**
+   * WR-679: per-endpoint RFC 9421 HTTP Message Signatures outbound
+   * signing (opt-in, see `src/rfc9421.ts`): `{ "<exact targetUrl>":
+   * Rfc9421EndpointConfig }` — key id + algorithm + key-material
+   * *reference* + optional covered components (default `@method` /
+   * `@authority` / `@path` / `content-digest`). Each attempt stamps
+   * `Signature` + `Signature-Input` over the final wire bytes, after
+   * transform/compression/E2EE and orthogonal to the WR-26/WR-124/
+   * WR-116 stamps. Entries are validated at startup (`RangeError`);
+   * `undefined` keeps the exact pre-WR-679 wire shape. Appended after
+   * `onRedirectFollowed` so no positional slot shifts (WR-481).
+   */
+  rfc9421Signing?: Record<string, Rfc9421EndpointConfig>,
+  /**
+   * WR-679: resolves `Rfc9421EndpointConfig.secretRef` to key material
+   * per delivery attempt (rotation without restart). Defaults to
+   * reading `process.env[ref]`; a vault/KMS-backed function may be
+   * injected. An unresolvable ref fails the attempt with
+   * `Rfc9421SecretUnavailableError` (classified `non_retryable`).
+   */
+  rfc9421SecretResolver?: SecretResolver
 ): PooledSender {
   if (tlsPins !== undefined) {
     for (const [endpoint, pins] of Object.entries(tlsPins)) {
@@ -3937,6 +4005,49 @@ export function createDefaultSender(
         );
       }
       if (!(awsSigV4 instanceof Map)) sigv4Configs.set(endpoint, cfg);
+    }
+  }
+  // WR-679: RangeError on invalid values, at startup — never
+  // mid-delivery. Only the shape is validated here; key material
+  // resolves per attempt (rotation without restart), so a missing env
+  // var fails attempts loudly instead of refusing to boot (the WR-116
+  // rule). Each entry is copied (including its `components` list) so a
+  // caller mutating their config object afterwards cannot move the
+  // live values.
+  const rfc9421Configs = new Map<string, Rfc9421EndpointConfig>();
+  if (rfc9421Signing !== undefined) {
+    if (
+      rfc9421Signing === null ||
+      typeof rfc9421Signing !== "object" ||
+      Array.isArray(rfc9421Signing)
+    ) {
+      throw new RangeError(
+        "createDefaultSender: `rfc9421Signing` must be a Record<targetUrl, Rfc9421EndpointConfig>"
+      );
+    }
+    for (const [endpoint, cfg] of Object.entries(rfc9421Signing)) {
+      if (endpoint === "") {
+        throw new RangeError(
+          "createDefaultSender: `rfc9421Signing` keys must be non-empty endpoint strings"
+        );
+      }
+      try {
+        assertValidRfc9421EndpointConfig(cfg, `rfc9421Signing[${endpoint}]`);
+      } catch (err) {
+        throw new RangeError(
+          `createDefaultSender: invalid rfc9421Signing for ${endpoint}: ${(err as Error).message}`
+        );
+      }
+      rfc9421Configs.set(endpoint, {
+        ...cfg,
+        ...(cfg.components !== undefined
+          ? {
+              components: cfg.components.map((c) =>
+                typeof c === "string" ? c : { ...c }
+              ),
+            }
+          : {}),
+      });
     }
   }
   // WR-117: RangeError on invalid values, at startup — never
@@ -4587,6 +4698,55 @@ export function createDefaultSender(
       headers["accept-encoding"] = respCompress.acceptEncoding ?? DEFAULT_OUTBOUND_ACCEPT_ENCODING;
     }
     headers["content-length"] = String(body.length);
+    // WR-679: per-endpoint RFC 9421 HTTP Message Signatures signing
+    // (opt-in). Stamped last, over the final wire body and header set —
+    // after transform/compression/E2EE and after the WR-26/WR-124/
+    // WR-116/WR-129/WR-192 stamps — so covered components (including a
+    // covered `content-length` or `authorization`) read exactly what
+    // the downstream receives. Orthogonal to every other stamp: it
+    // replaces none of them. Skipped for the WebSocket path (RFC 9421
+    // is an HTTP signature scheme). Endpoints without an entry keep
+    // the exact pre-WR-679 wire shape — inbound `signature` /
+    // `signature-input` / `content-digest` passthrough headers are
+    // untouched for them.
+    const rfc9421Cfg = rfc9421Configs.get(item.targetUrl);
+    if (rfc9421Cfg !== undefined && wireOpts?.httpTransport !== false) {
+      // Anti-forgery: inbound Signature / Signature-Input /
+      // Content-Digest passthrough values are dropped first — the
+      // relay's own stamps always win.
+      for (const k of Object.keys(headers)) {
+        const lower = k.toLowerCase();
+        if (
+          lower === SIGNATURE_HEADER ||
+          lower === SIGNATURE_INPUT_HEADER ||
+          lower === CONTENT_DIGEST_HEADER
+        ) {
+          delete headers[k];
+        }
+      }
+      const keyMaterial = (rfc9421SecretResolver ?? defaultSecretResolver)(
+        rfc9421Cfg.secretRef
+      );
+      if (typeof keyMaterial !== "string" || keyMaterial === "") {
+        throw new Rfc9421SecretUnavailableError(item.targetUrl, rfc9421Cfg.secretRef);
+      }
+      const stamp = signRfc9421Outbound({
+        endpoint: item.targetUrl,
+        config: rfc9421Cfg,
+        // WR-484: sign the URL actually requested — a redirect hop is
+        // signed for its own authority/path, not the original
+        // endpoint's (the SigV4 rule).
+        url: wireOpts?.requestUrl ?? item.targetUrl,
+        headers,
+        body,
+        keyMaterial,
+      });
+      if (stamp.contentDigest !== undefined) {
+        headers[CONTENT_DIGEST_HEADER] = stamp.contentDigest;
+      }
+      headers[SIGNATURE_INPUT_HEADER] = stamp.signatureInput;
+      headers[SIGNATURE_HEADER] = stamp.signature;
+    }
     return { headers, body, guardedCompressed, guardedBytesSaved, brotliCompressed, brotliBytesSaved };
   };
 
@@ -12910,6 +13070,36 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         },
       ])
     );
+  // WR-679: validate the RFC 9421 signing record at registration —
+  // even when a custom sender means the default sender (which also
+  // validates) is never built, a bad entry refuses to boot rather
+  // than sitting silently inert. Key material is not resolved here:
+  // `secretRef` resolves per attempt (rotation without restart).
+  if (opts.rfc9421Signing !== undefined) {
+    if (
+      opts.rfc9421Signing === null ||
+      typeof opts.rfc9421Signing !== "object" ||
+      Array.isArray(opts.rfc9421Signing)
+    ) {
+      throw new RangeError(
+        "createRelayServer: `rfc9421Signing` must be a Record<targetUrl, Rfc9421EndpointConfig>"
+      );
+    }
+    for (const [endpoint, cfg] of Object.entries(opts.rfc9421Signing)) {
+      if (endpoint === "") {
+        throw new RangeError(
+          "createRelayServer: `rfc9421Signing` keys must be non-empty endpoint strings"
+        );
+      }
+      try {
+        assertValidRfc9421EndpointConfig(cfg, `rfc9421Signing[${endpoint}]`);
+      } catch (err) {
+        throw new RangeError(
+          `createRelayServer: invalid rfc9421Signing for ${endpoint}: ${(err as Error).message}`
+        );
+      }
+    }
+  }
   // WR-437: the live AWS SigV4 signing-config holder, same shape as
   // the WR-436 SNI record above but a `Map` (the shape the sender
   // reads per attempt). `createDefaultSender` captures this map by
@@ -13000,7 +13190,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     );
   const defaultSender =
     opts.sender === undefined
-      ? createDefaultSender(opts.tlsPins, opts.outboundKeepAlive, opts.outboundSigning, opts.proxies, opts.tlsClientCerts, liveCompressOutbound, opts.outboundHttp2, onHttp2Fallback, opts.outboundIdempotencyKey, undefined, opts.outboundEncryption, liveTlsSniOverrides, liveResponseCompression, opts.forwardHeaders, certExpiryMonitor, opts.minTlsVersions, tlsVersionMonitor, opts.compressThreshold, onGzipFallback, onE2eeKeyRotatedAudit, clientCertRotations, sharedDnsCache, opts.retry?.latencyPhases !== undefined, opts.traceContext ?? opts.retry?.traceContext, opts.tlsOcsp, ocspMonitor, meshSenderOpts, endpointRegistry, opts.payloadTransforms, liveAwsSigV4Configs, opts.awsSecretResolver, opts.outboundSchemas, liveOauth2Configs, undefined, opts.compressBrotli, opts.phaseTimeouts, opts.tlsCa, opts.chaos, onChaosInjectedAudit, liveResponseGuard, opts.doh, onDohFallback, proxyHealthMonitor, opts.outboundCredentials, opts.dnsPin, onDnsPinMismatch, liveCloudEvents, opts.outboundSsrfGuard, onOutboundSsrfBlocked, onOutboundSsrfAllowlisted, onOutboundSsrfProxySkipped, opts.egressResidency, onEgressResidencyBlocked, liveDnsLookup, opts.followRedirects, onRedirectFollowed)
+      ? createDefaultSender(opts.tlsPins, opts.outboundKeepAlive, opts.outboundSigning, opts.proxies, opts.tlsClientCerts, liveCompressOutbound, opts.outboundHttp2, onHttp2Fallback, opts.outboundIdempotencyKey, undefined, opts.outboundEncryption, liveTlsSniOverrides, liveResponseCompression, opts.forwardHeaders, certExpiryMonitor, opts.minTlsVersions, tlsVersionMonitor, opts.compressThreshold, onGzipFallback, onE2eeKeyRotatedAudit, clientCertRotations, sharedDnsCache, opts.retry?.latencyPhases !== undefined, opts.traceContext ?? opts.retry?.traceContext, opts.tlsOcsp, ocspMonitor, meshSenderOpts, endpointRegistry, opts.payloadTransforms, liveAwsSigV4Configs, opts.awsSecretResolver, opts.outboundSchemas, liveOauth2Configs, undefined, opts.compressBrotli, opts.phaseTimeouts, opts.tlsCa, opts.chaos, onChaosInjectedAudit, liveResponseGuard, opts.doh, onDohFallback, proxyHealthMonitor, opts.outboundCredentials, opts.dnsPin, onDnsPinMismatch, liveCloudEvents, opts.outboundSsrfGuard, onOutboundSsrfBlocked, onOutboundSsrfAllowlisted, onOutboundSsrfProxySkipped, opts.egressResidency, onEgressResidencyBlocked, liveDnsLookup, opts.followRedirects, onRedirectFollowed, opts.rfc9421Signing, opts.rfc9421SecretResolver)
       : undefined;
   // WR-146: tail-latency hedging for outbound attempts (opt-in). The
   // wrapper sits around whichever sender the queue uses — the default

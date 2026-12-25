@@ -65,6 +65,7 @@
 import { PayloadTransformError } from "./transform.ts";
 import { OutboundSchemaViolationError } from "./outbound-schema.ts";
 import { SigV4SigningError } from "./sigv4.ts";
+import { Rfc9421SigningError } from "./rfc9421.ts";
 import { SqsSinkConfigError } from "./sqs-sink.ts";
 import { KinesisSinkConfigError } from "./kinesis-sink.ts";
 import { KafkaSinkConfigError } from "./kafka-sink.ts";
@@ -306,6 +307,14 @@ export function classifyFailure(err: unknown): ClassifiedFailure {
   // item, so dead-letter immediately instead of burning the retry
   // budget and the backoff clock.
   if (err instanceof SigV4SigningError) {
+    return { failureClass: "non_retryable" };
+  }
+  // WR-679: an RFC 9421 signing failure is a local config problem
+  // (missing key material, absent covered header, unparsable URL) —
+  // the wire request was never built, let alone sent. Retrying can
+  // never succeed for this item (the WR-116 rule, applied to the
+  // RFC 9421 stamp).
+  if (err instanceof Rfc9421SigningError) {
     return { failureClass: "non_retryable" };
   }
   // WR-210: an unresolvable SQS secret reference is a local config
