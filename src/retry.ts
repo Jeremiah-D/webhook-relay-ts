@@ -13666,6 +13666,50 @@ export class RetryQueue {
   }
 
   /**
+   * WR-682: per-(tenant, endpoint) accepted→delivered latency
+   * histogram rows — the bucket-bound/cumulative-count/sum/count
+   * shape `renderMetrics()` renders as
+   * `relay_delivery_latency_seconds_{bucket,sum,count}`, in
+   * tenant-then-endpoint first-seen order. `undefined` when latency
+   * tracking was never configured, while a configured queue with no
+   * sample yet reads as `[]`. Bounds and sum are in seconds and
+   * `bucketCounts` is cumulative per bound (a sample above the last
+   * bound lands only in `count`, the +Inf bucket) — exactly the
+   * Prometheus semantics, so an operator can check where an alert
+   * threshold falls without scraping the metrics text. Unlike
+   * {@link getLatencyStats} (rolling-window percentiles and SLO
+   * attainment), these counts are cumulative since construction.
+   * Endpoint, tenant, and counts only — no payload and no SLO
+   * knobs; a pure read that takes no sample and fires no callback.
+   * Every row and array is freshly built, so mutating a returned
+   * row moves nothing.
+   */
+  getLatencyHistogramStats(): LatencyHistogramInput[] | undefined {
+    if (this.latencyOpts === undefined) return undefined;
+    const rows: LatencyHistogramInput[] = [];
+    for (const [tenantKey, inner] of this.latencyHist) {
+      const tenant = tenantKey === "" ? undefined : tenantKey;
+      for (const [endpoint, h] of inner) {
+        const bucketCounts: number[] = [];
+        let cumulative = 0;
+        for (const n of h.counts) {
+          cumulative += n;
+          bucketCounts.push(cumulative);
+        }
+        rows.push({
+          endpoint,
+          ...(tenant === undefined ? {} : { tenant }),
+          bucketBounds: this.histBucketsMs.map((b) => b / 1000),
+          bucketCounts,
+          sum: h.sumMs / 1000,
+          count: h.count,
+        });
+      }
+    }
+    return rows;
+  }
+
+  /**
    * WR-474: enable accepted→delivered latency SLO tracking live on a
    * queue constructed without it — the queue-side method behind
    * `RelayServer.enableLatency`. No restart, no state lost: the retry /
@@ -13974,28 +14018,10 @@ export class RetryQueue {
         }
       }
     }
-    const latencyHistograms: LatencyHistogramInput[] = [];
-    if (this.latencyOpts !== undefined) {
-      for (const [tenantKey, inner] of this.latencyHist) {
-        const tenant = tenantKey === "" ? undefined : tenantKey;
-        for (const [endpoint, h] of inner) {
-          const bucketCounts: number[] = [];
-          let cumulative = 0;
-          for (const n of h.counts) {
-            cumulative += n;
-            bucketCounts.push(cumulative);
-          }
-          latencyHistograms.push({
-            endpoint,
-            ...(tenant === undefined ? {} : { tenant }),
-            bucketBounds: this.histBucketsMs.map((b) => b / 1000),
-            bucketCounts,
-            sum: h.sumMs / 1000,
-            count: h.count,
-          });
-        }
-      }
-    }
+    // WR-682: assembled by getLatencyHistogramStats() (undefined when
+    // latency tracking is unconfigured, which also means no sample
+    // can have been recorded) — byte-identical exposition.
+    const latencyHistograms = this.getLatencyHistogramStats() ?? [];
     const probes: ProbeMetricsInput[] = (this.prober?.stats() ?? []).map((s) => ({
       endpoint: s.endpoint,
       success: s.success,

@@ -705,7 +705,21 @@ reliability primitives that matter for any signed-payload pipeline.
   (live-only). Operator read-back (WR-540): `GET /latency-config`
   returns those two knobs verbatim (404 when latency tracking was never
   configured or not yet enabled); read-only, no audit event, and no
-  per-endpoint latency rows.
+  per-endpoint latency rows. Histogram read-back (WR-682): `GET
+  /latency-histogram-stats` (operator token required) returns the
+  per-(tenant, endpoint) accepted→delivered latency histogram rows
+  directly as a JSON array — `endpoint`, `tenant` only when set,
+  `bucketBounds` in seconds (from `retry.metrics.histogramBucketsMs`),
+  cumulative `bucketCounts`, `sum` in seconds, and `count` (the +Inf
+  total; a sample above the last bound lands only there) — in
+  tenant-then-endpoint first-seen order, cumulative since
+  construction (unlike the rolling-window percentiles on `GET
+  /latency`). `404` when latency tracking was never configured; a
+  configured relay with no sample yet answers `200 []`. The same rows
+  render as `relay_delivery_latency_seconds_{bucket,sum,count}` in
+  `GET /metrics`; `queue.getLatencyHistogramStats()` is the in-process
+  accessor. Endpoint, tenant, and counts only — no payload, no SLO
+  knobs; read-only, no audit event.
 - `src/changepoint.ts` — online changepoint detection for per-endpoint
   accepted→delivered latency (`LatencyChangepointDetector` /
   `LatencyChangepointMonitor`). A Page-Hinkley test watches the latency

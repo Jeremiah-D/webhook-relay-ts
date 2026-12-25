@@ -2200,6 +2200,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "JSON array of queue-depth breach counter rows (endpoint, breaches).",
   },
   {
+    path: "/latency-histogram-stats",
+    pattern: exact("/latency-histogram-stats"),
+    methods: ["GET"],
+    summary: "Latency histogram rows by tenant and endpoint",
+    description:
+      "WR-682: the per-(tenant, endpoint) accepted-to-delivered latency histogram rows (the rows RetryQueue.getLatencyHistogramStats() returns -- endpoint, tenant only when set, bucketBounds in seconds without +Inf, cumulative bucketCounts per bound, sum in seconds, count as the +Inf total; a sample above the last bound lands only in count), in tenant-then-endpoint first-seen order, returned directly as a JSON array with no wrapper; no query parameters; 404 { error: \"latency tracking is not configured\" } when latency tracking was never configured (the accessor returns undefined then -- the same wording as GET /latency-config), while a configured relay with no sample yet answers 200 [], never null; until now the histogram was visible only as the relay_delivery_latency_seconds_{bucket,sum,count} series in the Prometheus text of GET /metrics, and GET /latency carries only rolling-window percentiles and SLO attainment, so where samples land against the bucket bounds (and where a histogram alert threshold falls) was not confirmable as JSON; endpoint, tenant, and counts only -- no payload material and no SLO knobs are returned, reading takes no sample and fires no slo_missed, and bucket bounds cannot be revised over this route; read-only, no audit event.",
+    okDescription:
+      "JSON array of latency histogram rows (endpoint, tenant?, bucketBounds, bucketCounts, sum, count).",
+  },
+  {
     path: "/watermarks",
     pattern: exact("/watermarks"),
     methods: ["GET"],

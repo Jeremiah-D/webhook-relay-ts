@@ -217,6 +217,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/latency-changepoint-stats", ["GET"]],
   ["/srv-discovery-stats", ["GET"]],
   ["/queue-depth-breach-stats", ["GET"]],
+  ["/latency-histogram-stats", ["GET"]],
   ["/watermarks", ["GET"]],
   ["/health/summary", ["GET"]],
   ["/events", ["GET"]],

@@ -12090,6 +12090,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/queue-depth-stats" ||
     // WR-681: per-endpoint queue-depth breach episode counter rows (stats).
     pathname === "/queue-depth-breach-stats" ||
+    // WR-682: per-(tenant, endpoint) latency histogram rows (stats).
+    pathname === "/latency-histogram-stats" ||
     // WR-636: live manual-pause table (endpoints).
     pathname === "/paused-endpoints" ||
     // WR-637: installed dry-run drill configurations (endpoints).
@@ -16162,6 +16164,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isQueueDepthStats = pathname === "/queue-depth-stats";
     // WR-681: per-endpoint queue-depth breach episode counter rows.
     const isQueueDepthBreachStats = pathname === "/queue-depth-breach-stats";
+    // WR-682: per-(tenant, endpoint) latency histogram rows.
+    const isLatencyHistogramStats = pathname === "/latency-histogram-stats";
     // WR-636: live manual-pause table.
     const isPausedEndpoints = pathname === "/paused-endpoints";
     // WR-637: installed dry-run drill configurations.
@@ -19231,6 +19235,40 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       const stats = queue.getQueueDepthBreachStats();
       if (stats === undefined) {
         respondJson(res, 404, { error: "queue-depth alerting is not configured" });
+        return;
+      }
+      respondJson(res, 200, stats);
+      return;
+    }
+    if (isLatencyHistogramStats) {
+      // WR-682: per-(tenant, endpoint) accepted→delivered latency
+      // histogram rows -- the rows
+      // `queue.getLatencyHistogramStats()` returns (endpoint,
+      // tenant only when set, bucketBounds in seconds,
+      // cumulative bucketCounts, sum in seconds, count -- the
+      // +Inf total), in tenant-then-endpoint first-seen order,
+      // returned directly as a JSON array with no wrapper (the
+      // WR-676/681 precedent), so the operator can check as JSON
+      // where each endpoint's samples land against the bucket
+      // bounds; until now the histogram was visible only as the
+      // relay_delivery_latency_seconds_{bucket,sum,count} series
+      // in the Prometheus text of GET /metrics, and GET /latency
+      // carries only rolling-window percentiles and SLO
+      // attainment, never the bucket counts. Same operator-token
+      // guard as the other operator endpoints (404 when no
+      // operator credential -- fail closed); the read scope
+      // suffices. No query parameters, so no 400 state.
+      // Unconfigured latency tracking answers 404 with the
+      // /latency-config wording (the accessor's undefined is the
+      // signal), while a configured relay with no sample yet
+      // answers 200 [] -- never null. Endpoint, tenant, and
+      // counts only: no payload, no SLO knobs. Pure read: it
+      // takes no sample, fires no slo_missed, and bucket bounds
+      // cannot be revised over this route. Read-only, no audit
+      // event.
+      const stats = queue.getLatencyHistogramStats();
+      if (stats === undefined) {
+        respondJson(res, 404, { error: "latency tracking is not configured" });
         return;
       }
       respondJson(res, 200, stats);
