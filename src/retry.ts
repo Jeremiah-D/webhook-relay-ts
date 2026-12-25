@@ -14136,11 +14136,11 @@ export class RetryQueue {
     // WR-153: one counter row per endpoint whose depth has actually
     // breached a configured threshold — activity-gated, so a relay
     // with the feature off (or never breached) exposes no
-    // `relay_queue_depth_breach_total` series at all. The queue's
-    // cumulative episode counts are the source.
-    const queueDepthBreach: QueueDepthBreachMetricsInput[] = [...this.queueDepthBreachCounts]
-      .filter(([, breaches]) => breaches > 0)
-      .map(([endpoint, breaches]) => ({ endpoint, breaches }));
+    // `relay_queue_depth_breach_total` series at all. WR-681:
+    // assembled by getQueueDepthBreachStats() (undefined when
+    // unconfigured, which also means no breach can have been
+    // recorded).
+    const queueDepthBreach = this.getQueueDepthBreachStats() ?? [];
     // WR-113: one counter row per ordered endpoint with recorded
     // activity — activity-gated, so a relay with the feature off (or
     // never exercised) exposes no `relay_ordered_*` series at all.
@@ -17273,6 +17273,27 @@ export class RetryQueue {
       }
     }
     return rows;
+  }
+
+  /**
+   * WR-681: cumulative queue-depth breach episodes — one row per
+   * endpoint that has actually breached its configured threshold, in
+   * first-seen order. `undefined` when queue-depth alerting was
+   * never configured (the {@link queueDepthAlertConfigured} signal),
+   * while a configured queue with no breach yet reads as `[]`.
+   * Unlike {@link getQueueDepthStats}, which only carries endpoints
+   * with a live queued delivery, these rows survive the backlog
+   * draining, so an endpoint that breached and recovered stays
+   * visible. This is the row source `renderMetrics()` renders as
+   * `relay_queue_depth_breach_total{endpoint}`. Endpoint and count
+   * only — no threshold config and no payload; a pure read that
+   * triggers no depth evaluation or callback.
+   */
+  getQueueDepthBreachStats(): QueueDepthBreachMetricsInput[] | undefined {
+    if (!this.queueDepthAlertConfigured()) return undefined;
+    return [...this.queueDepthBreachCounts]
+      .filter(([, breaches]) => breaches > 0)
+      .map(([endpoint, breaches]) => ({ endpoint, breaches }));
   }
 
   /**

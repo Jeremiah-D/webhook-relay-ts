@@ -3661,6 +3661,18 @@ live queued delivery (`endpoint`, `depth`, `threshold` only when an
 alert threshold is configured, `breached`), `{ stats: [] }` when idle
 (no unconfigured 404 state); read-only, no audit event.
 
+Cumulative breach episodes (WR-681): `GET /queue-depth-breach-stats`
+(operator token required) returns the per-endpoint breach counter rows
+directly as a JSON array — one `{ endpoint, breaches }` row per endpoint
+that has actually breached, in first-seen order, surviving the backlog
+draining (unlike the live-depth table above). `404` when queue-depth
+alerting was never configured; a configured relay with no breach yet
+answers `200 []`. The same rows render as
+`relay_queue_depth_breach_total{endpoint}` in `GET /metrics`;
+`queue.getQueueDepthBreachStats()` is the in-process accessor. Endpoint
+and count only — no threshold config, no payload; read-only, no audit
+event.
+
 - **Edge-triggered, self re-arming** — reaching the threshold fires exactly
   once; staying above it fires nothing more. The gate re-arms only after
   the depth drops back below the threshold, so the next episode fires

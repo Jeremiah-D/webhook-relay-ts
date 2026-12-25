@@ -12088,6 +12088,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/otel-tracing-stats" ||
     // WR-635: live per-endpoint queue-depth rows (stats).
     pathname === "/queue-depth-stats" ||
+    // WR-681: per-endpoint queue-depth breach episode counter rows (stats).
+    pathname === "/queue-depth-breach-stats" ||
     // WR-636: live manual-pause table (endpoints).
     pathname === "/paused-endpoints" ||
     // WR-637: installed dry-run drill configurations (endpoints).
@@ -16158,6 +16160,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isOtelTracingStats = pathname === "/otel-tracing-stats";
     // WR-635: live per-endpoint queue-depth rows.
     const isQueueDepthStats = pathname === "/queue-depth-stats";
+    // WR-681: per-endpoint queue-depth breach episode counter rows.
+    const isQueueDepthBreachStats = pathname === "/queue-depth-breach-stats";
     // WR-636: live manual-pause table.
     const isPausedEndpoints = pathname === "/paused-endpoints";
     // WR-637: installed dry-run drill configurations.
@@ -19198,6 +19202,38 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // event; alert thresholds still go through the startup
       // `queueDepthAlert` option and its programmatic revisions.
       respondJson(res, 200, { stats: queue.getQueueDepthStats() });
+      return;
+    }
+    if (isQueueDepthBreachStats) {
+      // WR-681: per-endpoint cumulative queue-depth breach episode
+      // counter rows -- the rows
+      // `queue.getQueueDepthBreachStats()` returns (one per endpoint
+      // that has actually breached its configured threshold, in
+      // first-seen order, each { endpoint, breaches }), returned
+      // directly as a JSON array with no wrapper (the WR-676
+      // precedent), so the operator can check as JSON which
+      // endpoints have breached and how often; until now the counts
+      // were visible only as the relay_queue_depth_breach_total
+      // counter in the Prometheus text of GET /metrics, and
+      // GET /queue-depth-stats (WR-635) carries only endpoints with
+      // a live queued delivery, so a breached-then-drained endpoint
+      // left no JSON trace. Same operator-token guard as the other
+      // operator endpoints (404 when no operator credential -- fail
+      // closed); the read scope suffices. No query parameters, so
+      // no 400 state. Unconfigured queue-depth alerting answers 404
+      // with the reviseQueueDepthBreachCallback wording (the
+      // accessor's undefined is the signal), while a configured
+      // relay with no breach yet answers 200 [] -- never null.
+      // Endpoint and count only: no threshold config, no payload.
+      // Pure read: it triggers no depth evaluation or callback, and
+      // thresholds cannot be revised over this route. Read-only, no
+      // audit event.
+      const stats = queue.getQueueDepthBreachStats();
+      if (stats === undefined) {
+        respondJson(res, 404, { error: "queue-depth alerting is not configured" });
+        return;
+      }
+      respondJson(res, 200, stats);
       return;
     }
     if (isPausedEndpoints) {
