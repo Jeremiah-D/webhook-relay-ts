@@ -1896,6 +1896,44 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "JSON delivery receipt store counters ({ stored, dropped, journalEnabled }).",
   },
   {
+    path: "/delivery-receipts",
+    pattern: exact("/delivery-receipts"),
+    methods: ["GET"],
+    summary: "Delivery receipt rows",
+    description:
+      "WR-686: the per-delivery receipt rows (the DeliveryReceipt[] RetryQueue.getDeliveryReceipts(filter) returns -- deliveryId, endpoint, attempt (1-based, the attempt that settled it), latencyMs, statusCode when the sender saw a response, outcome (delivered | dead_letter), at, and traceId / tenant when present, never a payload -- as a bare JSON array, newest first); query parameters mirror DeliveryReceiptFilter: endpoint, outcome, since / until (inclusive bounds on at), limit (newest N), and no parameters returns the whole bounded ring; tenant appears inside rows but is not a filter; a bad outcome, a non-finite since / until, or a limit that is not a positive integer answers 400 fail-closed before the store is touched; 404 { error: \"delivery receipts are not configured\" } when delivery receipts are not configured (the same phrase GET /delivery-receipts-stats (WR-653) uses), while a configured empty ring is 200 [] and a live enableDeliveryReceipts flips the 404 to that 200, so whether a given delivery landed or dead-lettered, on which attempt, with what last status code is confirmable out of process for reconciliation instead of only from in-process getDeliveryReceipts() calls or the journal file (the config read-back on GET /delivery-receipts-config (WR-586) says how the store is bounded and the counters on GET /delivery-receipts-stats say how many rows the ring holds, neither what the rows say); reading triggers no record or export and moves neither stored nor dropped, and the store cannot be enabled or revised over HTTP; read-only, no audit event.",
+    okDescription:
+      "JSON array of delivery receipt rows, newest first ({ deliveryId, endpoint, attempt, latencyMs, statusCode?, outcome, at, traceId?, tenant? }[]).",
+    queryParams: [
+      {
+        name: "endpoint",
+        type: "string",
+        description: "Only receipts for this endpoint (target URL).",
+      },
+      {
+        name: "outcome",
+        type: "string",
+        description: "Only receipts with this terminal outcome.",
+        enum: ["delivered", "dead_letter"],
+      },
+      {
+        name: "since",
+        type: "integer",
+        description: "Inclusive lower bound on at (ms epoch).",
+      },
+      {
+        name: "until",
+        type: "integer",
+        description: "Inclusive upper bound on at (ms epoch).",
+      },
+      {
+        name: "limit",
+        type: "integer",
+        description: "Maximum receipts returned, newest first; must be a positive integer.",
+      },
+    ],
+  },
+  {
     path: "/syslog-sink-stats",
     pattern: exact("/syslog-sink-stats"),
     methods: ["GET"],

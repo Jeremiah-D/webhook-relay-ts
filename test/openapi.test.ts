@@ -186,6 +186,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/inbound-schema-stats", ["GET"]],
   ["/audit-sink-stats", ["GET"]],
   ["/delivery-receipts-stats", ["GET"]],
+  ["/delivery-receipts", ["GET"]],
   ["/syslog-sink-stats", ["GET"]],
   ["/probe-stats", ["GET"]],
   ["/quota-stats", ["GET"]],

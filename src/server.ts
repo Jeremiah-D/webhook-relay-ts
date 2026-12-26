@@ -72,7 +72,7 @@ import {
   type ResolvedHttpHardening,
 } from "./http-hardening.ts";
 import type { LatencyPhaseOptions, OrderedAuditEvent, OrderedEndpointStats, OrderedModeOptions, OrderedRevision } from "./retry.ts";
-import type { BulkheadRevision, BulkheadRevisionSnapshot, CircuitProbeRevision, CircuitThresholdPatch, DeliveryReceiptStats, DeliveryReceiptsConfig, DeliveryWindowListEntry, DeliveryWindowSnapshot, EndpointConcurrencySnapshot, EndpointDegradedCallbacksRevision, EndpointDependencyCallbacksRevision, EndpointDependencyTransitionInfo, EndpointQuotaSnapshot, EndpointRetryBudgetSnapshot, EndpointRetryPolicyRevision, GlobalConcurrencyStats, GlobalRateLimitRevision, GlobalRateLimitStats, HolidayCalendarConfig, HolidayCalendarSnapshot, MinNormalShareSnapshot, ResolvedCircuitProbe, ResolvedCircuitThresholds, ResolvedEndpointRetryPolicy, StatusRetryPolicyConfig, TenantBudgetSnapshot, TenantConcurrencySnapshot, TenantRetryBudgetRevision } from "./retry.ts";
+import type { BulkheadRevision, BulkheadRevisionSnapshot, CircuitProbeRevision, CircuitThresholdPatch, DeliveryReceipt, DeliveryReceiptFilter, DeliveryReceiptStats, DeliveryReceiptsConfig, DeliveryWindowListEntry, DeliveryWindowSnapshot, EndpointConcurrencySnapshot, EndpointDegradedCallbacksRevision, EndpointDependencyCallbacksRevision, EndpointDependencyTransitionInfo, EndpointQuotaSnapshot, EndpointRetryBudgetSnapshot, EndpointRetryPolicyRevision, GlobalConcurrencyStats, GlobalRateLimitRevision, GlobalRateLimitStats, HolidayCalendarConfig, HolidayCalendarSnapshot, MinNormalShareSnapshot, ResolvedCircuitProbe, ResolvedCircuitThresholds, ResolvedEndpointRetryPolicy, StatusRetryPolicyConfig, TenantBudgetSnapshot, TenantConcurrencySnapshot, TenantRetryBudgetRevision } from "./retry.ts";
 import type { QueueDepthBreachInfo } from "./queue-depth.ts";
 import {
   DEFAULT_STATUS_RETRY_MULTIPLIER,
@@ -11621,6 +11621,20 @@ export interface RelayServer extends Server {
    */
   getDeliveryReceiptStats?: () => DeliveryReceiptStats | undefined;
   /**
+   * WR-686: per-delivery receipt rows, newest first -- the
+   * `DeliveryReceipt[]` `RetryQueue.getDeliveryReceipts(filter)`
+   * returns (deliveryId / endpoint / attempt / latencyMs /
+   * statusCode? / outcome / at / traceId? / tenant?, never a
+   * payload). Always set; `undefined` when delivery receipts are
+   * disabled. A WR-471 live enable moves this read-back
+   * immediately. Direct queue users call
+   * `RetryQueue.getDeliveryReceipts()` instead -- the queue method
+   * is equally valid there, since the store lives in the queue.
+   */
+  getDeliveryReceipts?: (
+    filter?: DeliveryReceiptFilter
+  ) => DeliveryReceipt[] | undefined;
+  /**
    * WR-331: revise one endpoint's live half-open probe knobs at
    * runtime — no restart. The patch merges over the endpoint's live
    * effective probe values; an illegal patch (or an empty patch)
@@ -12278,6 +12292,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/audit-sink-stats" ||
     // WR-653: delivery-receipt store counters (stats).
     pathname === "/delivery-receipts-stats" ||
+    // WR-686: per-delivery receipt rows (newest first).
+    pathname === "/delivery-receipts" ||
     // WR-654: audit-event syslog sink delivery counters (stats).
     pathname === "/syslog-sink-stats" ||
     // WR-655: live per-endpoint downstream probe rows (stats).
@@ -16268,6 +16284,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isAuditSinkStats = pathname === "/audit-sink-stats";
     // WR-653: delivery-receipt store counters.
     const isDeliveryReceiptsStats = pathname === "/delivery-receipts-stats";
+    // WR-686: per-delivery receipt rows.
+    const isDeliveryReceipts = pathname === "/delivery-receipts";
     // WR-654: audit-event syslog sink delivery counters.
     const isSyslogSinkStats = pathname === "/syslog-sink-stats";
     // WR-655: live per-endpoint downstream probe rows.
@@ -20778,6 +20796,86 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, snapshot);
+      return;
+    }
+    if (isDeliveryReceipts) {
+      // WR-686: per-delivery receipt rows -- the `DeliveryReceipt[]`
+      // `queue.getDeliveryReceipts(filter)` returns, newest first,
+      // as a bare JSON array with no wrapper, so the operator can
+      // answer "did this delivery land or dead-letter, on which
+      // attempt, with what last status code" out of process --
+      // until now the rows were visible only to in-process
+      // `getDeliveryReceipts()` callers or by reading the journal
+      // file, while `GET /delivery-receipts-config` (WR-586) says
+      // how the store is bounded and `GET /delivery-receipts-stats`
+      // (WR-653) says how many rows the ring holds and how many it
+      // evicted, neither what the rows say. Query parameters mirror
+      // `DeliveryReceiptFilter` exactly: `endpoint`, `outcome`
+      // (`delivered` | `dead_letter`), `since` / `until` (inclusive
+      // bounds on `at`), and `limit` (newest N); no parameters
+      // returns the whole bounded ring. `tenant` appears inside
+      // rows but is not a filter -- the filter type has no such
+      // field. Bad input fails closed with 400 before the store is
+      // touched: an `outcome` outside the two terminal values, a
+      // non-finite `since` / `until`, or a `limit` that is not a
+      // positive integer (the store query would answer limit <= 0
+      // with one row, which the HTTP layer must not pass through).
+      // Same operator-token guard as the other operator endpoints
+      // (404 when no operatorToken -- fail closed). The getter is
+      // always mounted and hands back `undefined` exactly when
+      // receipts are disabled, so that 404s with the same phrase
+      // `GET /delivery-receipts-stats` uses; a configured empty
+      // ring is a 200 `[]`, and a WR-471 live enable flips the 404
+      // to that 200. Rows carry no payload; reading triggers no
+      // record or export and moves neither `stored` nor `dropped`.
+      // Read-only, no audit event.
+      const params = new URL(
+        req.url ?? "/delivery-receipts",
+        "http://internal"
+      ).searchParams;
+      const filter: DeliveryReceiptFilter = {};
+      const endpoint = params.get("endpoint");
+      if (endpoint !== null) filter.endpoint = endpoint;
+      const outcome = params.get("outcome");
+      if (outcome !== null) {
+        if (outcome !== "delivered" && outcome !== "dead_letter") {
+          respondJson(res, 400, {
+            error: "outcome must be delivered or dead_letter",
+          });
+          return;
+        }
+        filter.outcome = outcome;
+      }
+      for (const name of ["since", "until"] as const) {
+        const raw = params.get(name);
+        if (raw === null) continue;
+        const value = Number(raw);
+        if (raw.trim() === "" || !Number.isFinite(value)) {
+          respondJson(res, 400, {
+            error: `${name} must be a finite number`,
+          });
+          return;
+        }
+        filter[name] = value;
+      }
+      const limitRaw = params.get("limit");
+      if (limitRaw !== null) {
+        if (!/^\d+$/.test(limitRaw) || Number(limitRaw) <= 0) {
+          respondJson(res, 400, {
+            error: "limit must be a positive integer",
+          });
+          return;
+        }
+        filter.limit = Number(limitRaw);
+      }
+      const rows = server.getDeliveryReceipts!(filter);
+      if (rows === undefined) {
+        respondJson(res, 404, {
+          error: "delivery receipts are not configured",
+        });
+        return;
+      }
+      respondJson(res, 200, rows);
       return;
     }
     if (isSyslogSinkStats) {
@@ -34636,6 +34734,16 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   // deliveries and bound revisions move it immediately.
   server.getDeliveryReceiptStats = (): DeliveryReceiptStats | undefined =>
     queue.getDeliveryReceiptStats();
+
+  // WR-686: per-delivery receipt rows. Always mounted -- the
+  // getter hands back `undefined` exactly when receipts are
+  // disabled, so a WR-471 live enable moves the read-back at once
+  // (the WR-586/653 mount-always precedent). Read live from the
+  // queue, newest first, row copies -- mutating a returned row
+  // never moves the ring.
+  server.getDeliveryReceipts = (
+    filter?: DeliveryReceiptFilter
+  ): DeliveryReceipt[] | undefined => queue.getDeliveryReceipts(filter);
 
   // WR-331: live half-open probe revision / removal for one
   // endpoint. Mirrors the WR-319 threshold layer: the queue does

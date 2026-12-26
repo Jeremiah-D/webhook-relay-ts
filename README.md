@@ -5133,7 +5133,8 @@ const queue = new RetryQueue({
   `server.getDeliveryReceiptsConfig()` returns; 404 when delivery
   receipts are not configured. Read-only, no audit event; the response
   carries the four config fields only, never per-receipt rows (those
-  stay on `getDeliveryReceipts()` / `exportDeliveryReceipts()`).
+  are on `GET /delivery-receipts`, WR-686 below, and in-process on
+  `getDeliveryReceipts()` / `exportDeliveryReceipts()`).
 - **Store counters read-back (WR-653)** — the ring counters are
   readable at any time via the operator route
   `GET /delivery-receipts-stats` — `{ stored, dropped, journalEnabled }`
@@ -5144,6 +5145,21 @@ const queue = new RetryQueue({
   configured; a live `enableDeliveryReceipts` flips it to a 200 zero
   snapshot. Read-only, no audit event; no per-receipt rows appear and
   reading never resets the counters.
+- **Receipt rows read-back (WR-686)** — the rows themselves are
+  readable via the operator route `GET /delivery-receipts` — a bare
+  JSON array, newest first, the same rows `getDeliveryReceipts()`
+  returns (`deliveryId` / `endpoint` / `attempt` / `latencyMs` /
+  `statusCode?` / `outcome` / `at` / `traceId?` / `tenant?`, never a
+  payload). Query parameters mirror `DeliveryReceiptFilter`:
+  `endpoint`, `outcome` (`delivered` | `dead_letter`), `since` /
+  `until` (inclusive bounds on `at`), and `limit` (newest N); no
+  parameters returns the whole bounded ring. `tenant` appears inside
+  rows but is not a filter. A bad `outcome`, a non-finite `since` /
+  `until`, or a `limit` that is not a positive integer answers 400
+  fail-closed; 404 when delivery receipts are not configured, while a
+  configured empty ring is `200 []`. Read-only, no audit event;
+  reading triggers no record or export and moves neither `stored`
+  nor `dropped`.
 
 ## Per-tenant monthly delivery budgets
 
