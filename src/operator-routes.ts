@@ -2230,6 +2230,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "JSON array of failover switch counter rows (endpoint, from, to, switches).",
   },
   {
+    path: "/circuit-blocked-stats",
+    pattern: exact("/circuit-blocked-stats"),
+    methods: ["GET"],
+    summary: "Circuit-blocked parked-attempt counter rows by tenant and endpoint",
+    description:
+      "WR-685: the cumulative circuit-parked attempt counter rows (the rows RetryQueue.getCircuitBlockedStats() returns -- one per (tenant, endpoint) pair that has actually parked, each { endpoint, tenant?, blocked } with tenant only when set, in first-seen order), returned directly as a JSON array with no wrapper; no query parameters; an unconfigured relay -- or a configured one where nothing has parked yet -- answers 200 [], never null and never 404 (the accessor returns [] then, the same convention as GET /circuit-stats, WR-614); until now the parked volume existed only as the in-process circuitBlockedCount() scalar -- no Prometheus series carries it, and GET /circuit-stats carries only the live breaker state table (state, consecutiveFailures, trips, errorRate), so how many attempts a downstream outage actually held back, and which tenant bore them, was not confirmable out of process; the rows sum to circuitBlockedCount(), count half-open probe-slot refusals as well as open-circuit parks, and are cumulative since construction -- circuit recovery and threshold retunes do not reset them; endpoint, tenant, and blocked only -- no failureThreshold/cooldownMs/half-open knobs and no payload material are returned, and reading parks, probes, and fires nothing; read-only, no audit event.",
+    okDescription:
+      "JSON array of circuit-blocked counter rows (endpoint, tenant when set, blocked).",
+  },
+  {
     path: "/watermarks",
     pattern: exact("/watermarks"),
     methods: ["GET"],

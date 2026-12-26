@@ -12096,6 +12096,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/canary-rollout-event-stats" ||
     // WR-684: per-(endpoint, from, to) failover switch counter rows (stats).
     pathname === "/failover-switch-stats" ||
+    // WR-685: per-(tenant, endpoint) circuit-parked attempt counter rows (stats).
+    pathname === "/circuit-blocked-stats" ||
     // WR-636: live manual-pause table (endpoints).
     pathname === "/paused-endpoints" ||
     // WR-637: installed dry-run drill configurations (endpoints).
@@ -16174,6 +16176,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isCanaryRolloutEventStats = pathname === "/canary-rollout-event-stats";
     // WR-684: per-(endpoint, from, to) failover switch counter rows.
     const isFailoverSwitchStats = pathname === "/failover-switch-stats";
+    // WR-685: per-(tenant, endpoint) circuit-parked attempt counter rows.
+    const isCircuitBlockedStats = pathname === "/circuit-blocked-stats";
     // WR-636: live manual-pause table.
     const isPausedEndpoints = pathname === "/paused-endpoints";
     // WR-637: installed dry-run drill configurations.
@@ -19339,6 +19343,34 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // payload. Pure read: it fires no switch or callback.
       // Read-only, no audit event.
       respondJson(res, 200, queue.getFailoverSwitchStats());
+      return;
+    }
+    if (isCircuitBlockedStats) {
+      // WR-685: cumulative circuit-parked attempt counter rows --
+      // the rows `queue.getCircuitBlockedStats()` returns (one per
+      // (tenant, endpoint) pair that has actually parked, each
+      // { endpoint, tenant?, blocked } with tenant only when set, in
+      // first-seen order), returned directly as a JSON array with no
+      // wrapper (the WR-676/681/682/683/684 precedent), so the
+      // operator can check as JSON how many attempts a downstream
+      // outage held back and which tenant bore them; until now the
+      // parked volume existed only as the in-process
+      // circuitBlockedCount() scalar -- no Prometheus series carries
+      // it, and GET /circuit-stats (WR-614) carries only the live
+      // breaker state table, never the parked volume (which circuit
+      // recovery and threshold retunes do not reset; the rows sum to
+      // circuitBlockedCount() and count half-open probe-slot
+      // refusals too). Same operator-token guard as the other
+      // operator endpoints (404 when no operator credential -- fail
+      // closed); the read scope suffices. No query parameters, so no
+      // 400 state. The accessor never returns `undefined`, so there
+      // is no unconfigured 404 state: an unconfigured relay -- or a
+      // configured one where nothing has parked yet -- answers 200
+      // [] (the WR-614 convention). Endpoint, tenant, and blocked
+      // only: no failureThreshold/cooldownMs/half-open knobs, no
+      // payload. Pure read: it parks, probes, and fires nothing.
+      // Read-only, no audit event.
+      respondJson(res, 200, queue.getCircuitBlockedStats());
       return;
     }
     if (isPausedEndpoints) {

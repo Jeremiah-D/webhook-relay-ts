@@ -1568,7 +1568,20 @@ reliability primitives that matter for any signed-payload pipeline.
   endpoints are currently parked open is visible without in-process
   access (read-only, no audit event; the delivery payload is not
   exposed and the breaker thresholds are not read back — those stay
-  on `GET /circuit-breaker-config`, WR-555). WR-455 lets the same call enable the breaker
+  on `GET /circuit-breaker-config`, WR-555). The cumulative parked
+  volume behind `circuitBlockedCount()` is likewise readable as JSON
+  at `GET /circuit-blocked-stats` (WR-685, operator-token guarded,
+  read-only, no audit event) — one `{ endpoint, tenant?, blocked }`
+  row per (tenant, endpoint) pair that has actually parked (`tenant`
+  only when set), in first-seen order, returned directly as a JSON
+  array (`200 []`, no 404, while the breaker is unconfigured or
+  nothing has parked yet); the rows sum to `circuitBlockedCount()`,
+  count half-open probe-slot refusals as well as open-circuit parks,
+  and are cumulative since construction — circuit recovery and
+  threshold retunes do not reset them — so how many attempts an
+  outage held back, and which tenant bore them, stays visible after
+  the circuit closes, with no thresholds or payload returned.
+  WR-455 lets the same call enable the breaker
   on a relay that started without one: the patch resolves over the
   built-in defaults (5 / 30000ms / consecutive-failures / 20 / 0.5 / 10),
   the enable is audited with `previous: null`, and the getter is mounted

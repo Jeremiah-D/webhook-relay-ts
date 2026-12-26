@@ -1463,6 +1463,21 @@ export interface EndpointDependencyStats {
 }
 
 /**
+ * WR-685: one (tenant, endpoint) pair whose delivery attempts have
+ * been parked by an open (or probe-busy half-open) circuit. Only
+ * pairs that have actually parked appear; `blocked` is cumulative
+ * since construction and is never reset by circuit recovery.
+ */
+export interface CircuitBlockedStats {
+  /** The endpoint (`targetUrl`) whose circuit parked the attempts. */
+  endpoint: string;
+  /** Tenant id (WR-48); absent for the default tenant. */
+  tenant?: string;
+  /** Cumulative attempts parked because the circuit refused them. */
+  blocked: number;
+}
+
+/**
  * Fired when a delivery attempt fails and a retry is scheduled (WR-43).
  * The raw material for per-trace delivery snapshots
  * (`GET /deliveries/:traceId`): every non-terminal failure yields one line
@@ -4644,6 +4659,13 @@ export class RetryQueue {
   private readonly armedNextAt = new Map<string, number>();
   /** Attempts parked because the endpoint's circuit was open. */
   private circuitBlocked = 0;
+  /**
+   * WR-685: the same parked attempts split per (tenant, endpoint),
+   * keyed by `tenantScopeKey` in first-seen order. Incremented at the
+   * exact site that bumps the `circuitBlocked` scalar, so the rows
+   * always sum to `circuitBlockedCount()`.
+   */
+  private readonly circuitBlockedBy = new Map<string, CircuitBlockedStats>();
   /** WR-199: endpoint dependency graph; undefined when unconfigured. */
   private readonly endpointDependencies?: EndpointDependencyGraph;
   /** WR-199: dependency-health recheck delay for parked dependents. */
@@ -10592,6 +10614,18 @@ export class RetryQueue {
         // known-down endpoint. A little jitter keeps many parked items from
         // re-checking in lockstep.
         this.circuitBlocked += 1;
+        // WR-685: per-(tenant, endpoint) split of the same park.
+        const blockedKey = tenantScopeKey(tenant, target);
+        const blockedRow = this.circuitBlockedBy.get(blockedKey);
+        if (blockedRow === undefined) {
+          this.circuitBlockedBy.set(blockedKey, {
+            endpoint: target,
+            ...(tenant === undefined ? {} : { tenant }),
+            blocked: 1,
+          });
+        } else {
+          blockedRow.blocked += 1;
+        }
         this.schedule(id, breaker.retryInMs(target) + this.random() * 100);
         return;
       }
@@ -17177,6 +17211,32 @@ export class RetryQueue {
   /** Attempts parked because the endpoint's circuit was open. */
   circuitBlockedCount(): number {
     return this.circuitBlocked;
+  }
+
+  /**
+   * WR-685: cumulative circuit-parked attempts — one row per
+   * (tenant, endpoint) pair that has actually parked, each
+   * `{ endpoint, tenant?, blocked }` (`tenant` only when set, the
+   * {@link getCircuitStats} row shape), in first-seen order. The
+   * rows always sum to {@link circuitBlockedCount}: both counters
+   * increment at the same site, when `shouldAllow` refuses an
+   * attempt (circuit open, or half-open with its probe slot busy)
+   * and the attempt parks without consuming retry budget. Unlike
+   * {@link getCircuitStats} (the live breaker state table), these
+   * rows keep the parked volume after the fact, so how much traffic
+   * a downstream outage held back — and which tenant bore it — stays
+   * visible once the circuit closes again. The counts are cumulative
+   * since construction: recovery, re-trips, and threshold retunes
+   * never reset them. Empty when the breaker is not configured or
+   * nothing has parked yet — never `undefined`, so there is no
+   * unconfigured signal to 404 on (the {@link getCircuitStats}
+   * convention). Endpoint, tenant, and blocked only — no
+   * failureThreshold/cooldownMs/half-open knobs and no payload; a
+   * pure read that parks, probes, and fires nothing. Every row is a
+   * fresh copy, so mutating a returned row moves nothing.
+   */
+  getCircuitBlockedStats(): CircuitBlockedStats[] {
+    return [...this.circuitBlockedBy.values()].map((row) => ({ ...row }));
   }
 
   /**
