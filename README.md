@@ -5249,7 +5249,18 @@ const server = createRelayServer({
   lands on is visible without in-process access (read-only, no audit
   event; the delivery payload is not exposed and the failover
   thresholds are not read back — those stay on `GET /failover`,
-  WR-517).
+  WR-517). The cumulative per-edge switch counters behind
+  `relay_failover_switches_total` are likewise readable as JSON at
+  `GET /failover-switch-stats` (WR-684, operator-token guarded,
+  read-only, no audit event) — one `{ endpoint, from, to, switches }`
+  row per edge that has actually switched, in first-seen order,
+  returned directly as a JSON array (`200 []`, no 404, while failover
+  is unconfigured or nothing has switched yet), so flapping between
+  two targets, a manual `resetFailover` failback (its own
+  standby → primary row), and which standby of several actually takes
+  traffic are visible without parsing the Prometheus text; the counts
+  are cumulative since construction and a `reviseFailover` retune
+  does not reset them, and no thresholds or payload are returned.
 - **Live revision (WR-349)** — `relay.reviseFailover(endpoint, patch)`
   / `queue.reviseFailover(endpoint, patch)` retunes one endpoint's
   switching thresholds at runtime (`failureThreshold` /

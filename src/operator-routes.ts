@@ -2220,6 +2220,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "JSON array of canary rollout transition counter rows (endpoint, candidate, event, count).",
   },
   {
+    path: "/failover-switch-stats",
+    pattern: exact("/failover-switch-stats"),
+    methods: ["GET"],
+    summary: "Failover switch counter rows by endpoint, from, and to",
+    description:
+      "WR-684: the cumulative failover switch counter rows (the rows RetryQueue.getFailoverSwitchStats() returns -- one per (endpoint, from, to) edge that has actually switched, each { endpoint, from, to, switches }, in first-seen order), returned directly as a JSON array with no wrapper; no query parameters; an unconfigured relay -- or a configured one with no switch yet -- answers 200 [], never null and never 404 (the accessor returns [] then, the same convention as GET /failover-stats, WR-612); until now the per-edge counts were visible only as the relay_failover_switches_total counter in the Prometheus text of GET /metrics, and GET /failover-stats carries only the live activeTarget table with its per-endpoint switch total, so which from-to edge the switches happened on -- flapping between two targets, a manual resetFailover failback as its own standby-to-primary row, which standby of several actually takes traffic -- was not confirmable as JSON; the counts are cumulative since construction and a reviseFailover threshold retune does not reset them; endpoint, from, to, and switches only -- no failureThreshold/autoFailback/failbackIntervalMs knobs and no payload material are returned, and reading fires no switch or callback; read-only, no audit event.",
+    okDescription:
+      "JSON array of failover switch counter rows (endpoint, from, to, switches).",
+  },
+  {
     path: "/watermarks",
     pattern: exact("/watermarks"),
     methods: ["GET"],

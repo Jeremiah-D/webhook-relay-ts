@@ -219,6 +219,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/queue-depth-breach-stats", ["GET"]],
   ["/latency-histogram-stats", ["GET"]],
   ["/canary-rollout-event-stats", ["GET"]],
+  ["/failover-switch-stats", ["GET"]],
   ["/watermarks", ["GET"]],
   ["/health/summary", ["GET"]],
   ["/events", ["GET"]],

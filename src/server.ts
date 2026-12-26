@@ -12094,6 +12094,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/latency-histogram-stats" ||
     // WR-683: per-(endpoint, candidate, event) canary transition counter rows (stats).
     pathname === "/canary-rollout-event-stats" ||
+    // WR-684: per-(endpoint, from, to) failover switch counter rows (stats).
+    pathname === "/failover-switch-stats" ||
     // WR-636: live manual-pause table (endpoints).
     pathname === "/paused-endpoints" ||
     // WR-637: installed dry-run drill configurations (endpoints).
@@ -16170,6 +16172,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isLatencyHistogramStats = pathname === "/latency-histogram-stats";
     // WR-683: per-(endpoint, candidate, event) canary transition counter rows.
     const isCanaryRolloutEventStats = pathname === "/canary-rollout-event-stats";
+    // WR-684: per-(endpoint, from, to) failover switch counter rows.
+    const isFailoverSwitchStats = pathname === "/failover-switch-stats";
     // WR-636: live manual-pause table.
     const isPausedEndpoints = pathname === "/paused-endpoints";
     // WR-637: installed dry-run drill configurations.
@@ -19306,6 +19310,35 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // read: it fires no transition or callback. Read-only, no
       // audit event.
       respondJson(res, 200, queue.getCanaryEventStats());
+      return;
+    }
+    if (isFailoverSwitchStats) {
+      // WR-684: cumulative failover switch counter rows -- the rows
+      // `queue.getFailoverSwitchStats()` returns (one per (endpoint,
+      // from, to) edge that has actually switched, each
+      // { endpoint, from, to, switches }, in first-seen order),
+      // returned directly as a JSON array with no wrapper (the
+      // WR-676/681/682/683 precedent), so the operator can check as
+      // JSON which edge the switches happened on -- flapping between
+      // two targets, a manual resetFailover failback as its own
+      // standby-to-primary row, which standby of several actually
+      // takes traffic; until now the per-edge counts were visible
+      // only as the relay_failover_switches_total counter in the
+      // Prometheus text of GET /metrics, and GET /failover-stats
+      // (WR-612) carries only the live activeTarget table with its
+      // per-endpoint switch total, never the per-edge split (which a
+      // reviseFailover threshold retune does not reset). Same
+      // operator-token guard as the other operator endpoints (404
+      // when no operator credential -- fail closed); the read scope
+      // suffices. No query parameters, so no 400 state. The accessor
+      // never returns `undefined`, so there is no unconfigured 404
+      // state: an unconfigured relay -- or a configured one with no
+      // switch yet -- answers 200 [] (the WR-612 convention).
+      // Endpoint, from, to, and switches only: no
+      // failureThreshold/autoFailback/failbackIntervalMs knobs, no
+      // payload. Pure read: it fires no switch or callback.
+      // Read-only, no audit event.
+      respondJson(res, 200, queue.getFailoverSwitchStats());
       return;
     }
     if (isPausedEndpoints) {

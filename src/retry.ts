@@ -14036,8 +14036,9 @@ export class RetryQueue {
       .map((s) => ({ endpoint: s.endpoint, activations: s.guardActivations }));
     // WR-39: one series per (endpoint, from, to) triple that actually
     // switched; absent entirely when failover is unconfigured or never
-    // fired.
-    const failover: FailoverMetricsInput[] = [...this.failoverSwitchCounts.values()];
+    // fired. WR-684: assembled by getFailoverSwitchStats() (fresh row
+    // copies, first-seen order) — byte-identical exposition.
+    const failover: FailoverMetricsInput[] = this.getFailoverSwitchStats();
     // WR-214: one series per (endpoint, candidate, event) triple that
     // actually transitioned; absent entirely when canary rollout is
     // unconfigured or never fired. WR-683: assembled by
@@ -16787,6 +16788,30 @@ export class RetryQueue {
    */
   getFailoverStats(): FailoverEndpointStats[] {
     return this.failover?.stats() ?? [];
+  }
+
+  /**
+   * WR-684: cumulative failover switch counters — one row per
+   * (endpoint, from, to) edge that has actually switched, in
+   * first-seen order. This is the row source `renderMetrics()`
+   * renders as `relay_failover_switches_total{endpoint,from,to}`.
+   * Unlike {@link getFailoverStats} (the live activeTarget table with
+   * its per-endpoint switch total), these rows keep the per-edge
+   * split, so flapping between two targets — and which standby of
+   * several actually takes traffic — stays visible after the fact.
+   * The counts are cumulative since construction: a manual
+   * `resetFailover` failback is its own (standby → primary) row, and
+   * a `reviseFailover` threshold retune does not reset them. Empty
+   * when failover is not configured or no switch has fired yet —
+   * never `undefined`, so there is no unconfigured signal to 404 on
+   * (the {@link getFailoverStats} convention). Endpoint, from, to,
+   * and switches only — no failureThreshold/autoFailback/
+   * failbackIntervalMs knobs and no payload; a pure read that fires
+   * no switch or callback. Every row is a fresh copy, so mutating a
+   * returned row moves nothing.
+   */
+  getFailoverSwitchStats(): FailoverMetricsInput[] {
+    return [...this.failoverSwitchCounts.values()].map((row) => ({ ...row }));
   }
 
   /**
