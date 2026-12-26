@@ -2210,6 +2210,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
       "JSON array of latency histogram rows (endpoint, tenant?, bucketBounds, bucketCounts, sum, count).",
   },
   {
+    path: "/canary-rollout-event-stats",
+    pattern: exact("/canary-rollout-event-stats"),
+    methods: ["GET"],
+    summary: "Canary rollout transition counter rows by endpoint, candidate, and event",
+    description:
+      "WR-683: the cumulative canary rollout transition counter rows (the rows RetryQueue.getCanaryEventStats() returns -- one per (endpoint, candidate, event) triple that has actually transitioned, each { endpoint, candidate, event, count } with event one of canary_step_advanced / canary_rolled_back / canary_promoted, in first-seen order), returned directly as a JSON array with no wrapper; no query parameters; an unconfigured relay -- or a configured one with no transition yet -- answers 200 [], never null and never 404 (the accessor returns [] then, unlike the WR-580 GET /canary-rollout-config per-endpoint read-back, which 404s for an endpoint with no rollout configured -- the asymmetry is the getter's own signal, the same convention as GET /canary-stats); until now the counts were visible only as the relay_canary_rollout_events_total counter in the Prometheus text of GET /metrics, and GET /canary-stats (WR-620) carries only the live state/step/percent table, so how many times each ramp has advanced, rolled back, or promoted since construction -- including across a reviseCanaryRollout experiment restart, which does not reset the counters -- was not confirmable as JSON; endpoint, candidate, event, and count only -- no steps/dwellMs/threshold knobs and no payload material are returned, and reading fires no transition or callback; read-only, no audit event.",
+    okDescription:
+      "JSON array of canary rollout transition counter rows (endpoint, candidate, event, count).",
+  },
+  {
     path: "/watermarks",
     pattern: exact("/watermarks"),
     methods: ["GET"],

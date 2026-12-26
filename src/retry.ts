@@ -14040,8 +14040,10 @@ export class RetryQueue {
     const failover: FailoverMetricsInput[] = [...this.failoverSwitchCounts.values()];
     // WR-214: one series per (endpoint, candidate, event) triple that
     // actually transitioned; absent entirely when canary rollout is
-    // unconfigured or never fired.
-    const canary: CanaryRolloutMetricsInput[] = [...this.canaryEventCounts.values()];
+    // unconfigured or never fired. WR-683: assembled by
+    // getCanaryEventStats() (fresh row copies, first-seen order) —
+    // byte-identical exposition.
+    const canary: CanaryRolloutMetricsInput[] = this.getCanaryEventStats();
     // WR-66: one series per (endpoint, target) pair that actually
     // received a dispatch; absent entirely when weighted mode is not in
     // use. The dispatcher's own cumulative counts are the source — the
@@ -16794,6 +16796,28 @@ export class RetryQueue {
    */
   getCanaryStats(): CanaryRolloutEndpointStats[] {
     return this.canary?.stats() ?? [];
+  }
+
+  /**
+   * WR-683: cumulative canary rollout transition counters — one row
+   * per (endpoint, candidate, event) triple that has actually
+   * transitioned, in first-seen order. This is the row source
+   * `renderMetrics()` renders as
+   * `relay_canary_rollout_events_total{endpoint,candidate,event}`.
+   * Unlike {@link getCanaryStats} (the live state/step/percent table),
+   * these counts are cumulative since construction: a
+   * `reviseCanaryRollout` that restarts the experiment (fresh step
+   * clock and budget) does not reset them. Empty when canary rollout
+   * is not configured or no transition has fired yet — never
+   * `undefined`, so there is no unconfigured signal to 404 on (the
+   * {@link getCanaryStats} convention, unlike the per-endpoint
+   * `getCanaryRollout` tuning read-back). Endpoint, candidate, event,
+   * and count only — no steps/dwellMs/threshold knobs and no payload;
+   * a pure read that fires no callback. Every row is a fresh copy, so
+   * mutating a returned row moves nothing.
+   */
+  getCanaryEventStats(): CanaryRolloutMetricsInput[] {
+    return [...this.canaryEventCounts.values()].map((row) => ({ ...row }));
   }
 
   /**

@@ -5349,7 +5349,16 @@ const server = createRelayServer({
   `stepSamples`, `stepFailures`, `candidateDispatched`, configuration
   order), and `{ stats: [] }` with no 404 when no canary rollout is
   configured; the `steps`/`dwellMs`/threshold knobs are not exposed
-  there. The observer is live-revisable
+  there. The cumulative transition counters themselves are likewise
+  readable as JSON at `GET /canary-rollout-event-stats` (WR-683,
+  operator-token guarded) — `queue.getCanaryEventStats()` rows
+  (`endpoint`, `candidate`, `event`, `count`, first-seen order)
+  returned directly as an array, `200 []` with no 404 when no canary
+  rollout is configured or no transition has fired yet (unlike the
+  per-endpoint `GET /canary-rollout-config` 404 below); a live ramp
+  revision restarting the experiment does not reset the counts, and
+  no `steps`/`dwellMs`/threshold knobs are exposed there either. The
+  observer is live-revisable
   (WR-393) via `reviseCanaryRolloutEventCallback` on the queue and the
   server (`null` clears back to audit-only); a revision never
   re-delivers a transition already reported.

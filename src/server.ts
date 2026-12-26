@@ -12092,6 +12092,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/queue-depth-breach-stats" ||
     // WR-682: per-(tenant, endpoint) latency histogram rows (stats).
     pathname === "/latency-histogram-stats" ||
+    // WR-683: per-(endpoint, candidate, event) canary transition counter rows (stats).
+    pathname === "/canary-rollout-event-stats" ||
     // WR-636: live manual-pause table (endpoints).
     pathname === "/paused-endpoints" ||
     // WR-637: installed dry-run drill configurations (endpoints).
@@ -16166,6 +16168,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isQueueDepthBreachStats = pathname === "/queue-depth-breach-stats";
     // WR-682: per-(tenant, endpoint) latency histogram rows.
     const isLatencyHistogramStats = pathname === "/latency-histogram-stats";
+    // WR-683: per-(endpoint, candidate, event) canary transition counter rows.
+    const isCanaryRolloutEventStats = pathname === "/canary-rollout-event-stats";
     // WR-636: live manual-pause table.
     const isPausedEndpoints = pathname === "/paused-endpoints";
     // WR-637: installed dry-run drill configurations.
@@ -19272,6 +19276,36 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, stats);
+      return;
+    }
+    if (isCanaryRolloutEventStats) {
+      // WR-683: cumulative canary rollout transition counter rows --
+      // the rows `queue.getCanaryEventStats()` returns (one per
+      // (endpoint, candidate, event) triple that has actually
+      // transitioned, each { endpoint, candidate, event, count } with
+      // event one of canary_step_advanced / canary_rolled_back /
+      // canary_promoted, in first-seen order), returned directly as a
+      // JSON array with no wrapper (the WR-676/681/682 precedent), so
+      // the operator can check as JSON how many times each ramp has
+      // advanced, rolled back, or promoted since construction;
+      // until now the counts were visible only as the
+      // relay_canary_rollout_events_total counter in the Prometheus
+      // text of GET /metrics, and GET /canary-stats (WR-620) carries
+      // only the live state/step/percent table, never the cumulative
+      // transition history (which a reviseCanaryRollout experiment
+      // restart does not reset). Same operator-token guard as the
+      // other operator endpoints (404 when no operator credential --
+      // fail closed); the read scope suffices. No query parameters,
+      // so no 400 state. The accessor never returns `undefined`, so
+      // there is no unconfigured 404 state: an unconfigured relay --
+      // or a configured one with no transition yet -- answers
+      // 200 [] (the asymmetry vs the WR-580 per-endpoint
+      // /canary-rollout-config 404 is the getter's own signal, the
+      // WR-620 convention). Endpoint, candidate, event, and count
+      // only: no steps/dwellMs/threshold knobs, no payload. Pure
+      // read: it fires no transition or callback. Read-only, no
+      // audit event.
+      respondJson(res, 200, queue.getCanaryEventStats());
       return;
     }
     if (isPausedEndpoints) {
