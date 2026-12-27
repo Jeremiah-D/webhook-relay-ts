@@ -7488,6 +7488,28 @@ export class RetryQueue {
   }
 
   /**
+   * WR-689: manually purge one dead-letter entry at an operator's
+   * request (the queue half of `POST /dead-letter/{id}/purge`).
+   * Deliberately a separate method from the WR-493 S3-offloader hook
+   * above, whose boolean semantics stay unchanged: a manual purge
+   * must distinguish "no such entry" from "a replay currently claims
+   * this id", because deleting an entry out from under an in-progress
+   * WR-23/WR-31 replay would lose it mid-flight. The claim check runs
+   * first — a claimed id reports `"claimed"` even when the replay has
+   * already spliced the entry out of the list — and the entry is left
+   * untouched. Otherwise the removal reuses the same journaled,
+   * counted path as every other purge (`removeDeadLetterEntry`), so
+   * the entry never resurrects after a restart and
+   * `getDeadLetterStats().purged` moves by one. No audit event is
+   * emitted here: the HTTP layer audits `dead_letter_manually_purged`
+   * on `"purged"`, mirroring `dead_letter_replayed`.
+   */
+  purgeDeadLetterManually(id: string): "purged" | "not_found" | "claimed" {
+    if (this.isClaimedByReplay(id)) return "claimed";
+    return this.removeDeadLetterEntry(id) !== undefined ? "purged" : "not_found";
+  }
+
+  /**
    * WR-128: open a dead-letter entry's payload for operator export.
    * Entries sealed at rest (WR-11) are transparently decrypted;
    * cleartext entries are returned as-is. Throws when the entry is

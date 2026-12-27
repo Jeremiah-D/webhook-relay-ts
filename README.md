@@ -2534,7 +2534,16 @@ reliability primitives that matter for any signed-payload pipeline.
   Operator endpoints `GET /dead-letter` (list dead letters with
   attempts/lastError/timestamp metadata, no raw payloads),
   `POST /dead-letter/:id/replay` (manually re-queue a dead letter, audited as
-  `dead_letter_replayed`), and `GET /deliveries/:traceId` (per-trace delivery
+  `dead_letter_replayed`), `POST /dead-letter/:id/purge` (WR-689: manually
+  delete one dead letter immediately — e.g. a sensitive payload, an
+  upstream-retracted event, or a compliance erasure — audited as
+  `dead_letter_manually_purged` with id/keyId only; an entry claimed by an
+  in-progress replay answers 409 and is retained, an unknown id a
+  fail-closed 404. This is distinct from the retention sweep's automatic
+  TTL purge below, which only removes entries past their TTL, and from the
+  dead-letter S3 offloader's delete-local-after-upload purge, which is
+  unaudited best-effort bookkeeping after a successful upload), and
+  `GET /deliveries/:traceId` (per-trace delivery
   lifecycle snapshot: state machine timeline, retry trajectory with per-attempt
   errors, latency, replay records) are guarded by an `operatorToken` bearer token and
   disabled (404, fail closed) when it is unset. `GET /openapi.json` serves the

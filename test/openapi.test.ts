@@ -33,6 +33,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/dead-letter/replay", ["POST"]],
   ["/dead-letter/replay/approve-request", ["POST"]],
   ["/dead-letter/{id}/replay", ["POST"]],
+  ["/dead-letter/{id}/purge", ["POST"]],
   ["/dead-letter/auto-replay/status", ["GET"]],
   ["/dead-letter/auto-replay/pause", ["POST"]],
   ["/dead-letter/auto-replay/resume", ["POST"]],
@@ -510,6 +511,7 @@ describe("WR-111 GET /openapi.json endpoint", () => {
     // A concrete pathname per registry entry (path params substituted).
     const concrete: Record<string, string> = {
       "/dead-letter/{id}/replay": "/dead-letter/probe-id/replay",
+      "/dead-letter/{id}/purge": "/dead-letter/probe-id/purge",
       "/scheduled/{id}/{action}": "/scheduled/probe-id/pause",
       "/deliveries/{traceId}": "/deliveries/probe-trace",
     };

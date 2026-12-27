@@ -2100,6 +2100,7 @@ export interface RelayServerOptions {
   /**
    * Bearer token guarding the operator endpoints (`GET /dead-letter`,
    * `GET /dead-letter/stats`, `POST /dead-letter/:id/replay`,
+   * `POST /dead-letter/:id/purge` (WR-689 manual dead-letter deletion),
    * `POST /dead-letter/replay`, the `/dead-letter/auto-replay/*`
    * controls, `GET /audit`, `GET /latency`, `GET /events`,
    * `GET /metrics`, `GET /deliveries/:traceId`). When unset, those
@@ -2116,7 +2117,7 @@ export interface RelayServerOptions {
    * `GET /dead-letter`, `GET /dead-letter/stats`,
    * `GET /dead-letter/auto-replay/status`, `GET /scheduled`) and `admin`
    * (everything `read` covers plus every mutating operator path:
-   * dead-letter replays, auto-replay pause/resume/trigger,
+   * dead-letter replays and manual purges, auto-replay pause/resume/trigger,
    * `POST /config/endpoint`, endpoint pause/resume, schedule
    * pause/resume). The legacy `operatorToken` keeps working with full
    * `admin` semantics when set; when both are configured, either
@@ -16405,6 +16406,11 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const scheduleActionMatch = /^\/scheduled\/([^/]+)\/(pause|resume|cancel)$/.exec(pathname);
     const deliveryMatch = /^\/deliveries\/([^/]+)$/.exec(pathname);
     const replayMatch = /^\/dead-letter\/([^/]+)\/replay$/.exec(pathname);
+    // WR-689: manual single dead-letter purge. `isOperatorPath` already
+    // covers it via the `/dead-letter/` prefix; recognition, the 405
+    // method check, and the WR-82 admin scope check come from the
+    // operator route registry entry like every other operator route.
+    const purgeMatch = /^\/dead-letter\/([^/]+)\/purge$/.exec(pathname);
     // WR-182: fail2ban operator surface — GET lists the active bans,
     // POST lifts one ban early. Both are declared in the operator route
     // registry (`src/operator-routes.ts`), so recognition, method
@@ -23682,6 +23688,38 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 405, { error: "method not allowed" });
+      return;
+    }
+    if (purgeMatch !== null) {
+      // WR-689: POST /dead-letter/{id}/purge — manually delete one
+      // dead-letter entry. The shared operator authentication above
+      // already ran (404 when no operator credential is configured —
+      // fail closed; 403 on a bad/missing bearer; WR-82 admin scope
+      // for the mutating method; 405 for non-POST via the registry).
+      // The queue's tri-state guard keeps an entry claimed by an
+      // in-progress replay (409, retained, unaudited); an unknown or
+      // already-purged id is a fail-closed 404 with no audit event.
+      // Success audits `dead_letter_manually_purged` with id + keyId
+      // only — mirroring `dead_letter_replayed`, never payload or
+      // endpoint material.
+      const purgeId = decodeURIComponent(purgeMatch[1]);
+      const outcome = queue.purgeDeadLetterManually(purgeId);
+      if (outcome === "claimed") {
+        respondJson(res, 409, {
+          error: "dead-letter entry is claimed by an in-progress replay",
+        });
+        return;
+      }
+      if (outcome === "not_found") {
+        respondJson(res, 404, { error: "unknown dead-letter id" });
+        return;
+      }
+      opts.auditLog.append({
+        event: "dead_letter_manually_purged",
+        keyId: operatorKeyId,
+        id: purgeId,
+      });
+      respondJson(res, 200, { id: purgeId, purged: true });
       return;
     }
     const id = decodeURIComponent(replayMatch![1]);

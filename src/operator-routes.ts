@@ -289,6 +289,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     },
   },
   {
+    path: "/dead-letter/{id}/purge",
+    pattern: /^\/dead-letter\/([^/]+)\/purge$/,
+    methods: ["POST"],
+    summary: "Manually purge one dead letter",
+    description:
+      "WR-689: permanently delete a single dead-letter entry on operator request (e.g. a sensitive payload, an upstream-retracted event, or a compliance erasure) instead of waiting for the retention TTL. Audited as `dead_letter_manually_purged` (id + operator keyId only, never payload/endpoint material). The queue guard is a dedicated tri-state method (`RetryQueue.purgeDeadLetterManually`): an entry currently claimed by an in-progress replay answers 409 and is retained, an unknown or already-purged id answers a fail-closed 404 with no audit event, and the WR-493 S3-offloader purge hook keeps its existing boolean semantics untouched. Distinct from retention auto-purge (TTL sweep, audited as `dead_letter_purged`) and from the S3 offloader's delete-local-after-upload purge (best-effort bookkeeping, deliberately unaudited). No bulk/filter purge and no payload read over HTTP.",
+    okDescription: "`{ id, purged: true }`, 409 when a replay claims the entry, or 404 for an unknown id.",
+    pathParams: [{ name: "id", description: "The dead-letter entry id." }],
+  },
+  {
     path: "/dead-letter/auto-replay/status",
     pattern: exact("/dead-letter/auto-replay/status"),
     methods: ["GET"],
