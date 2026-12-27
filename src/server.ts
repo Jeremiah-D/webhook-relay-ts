@@ -12365,6 +12365,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/stale-pause" ||
     // WR-619: live per-endpoint stale-pause activity rows (stats).
     pathname === "/stale-pause-stats" ||
+    // WR-691: manual stale-endpoint sweep trigger (POST-only).
+    pathname === "/stale-pause/sweep" ||
     // WR-532: live dead-letter auto-replay schedule config.
     pathname === "/auto-replay-schedule" ||
     // WR-533: live dead-letter replay idempotency guard config.
@@ -16336,6 +16338,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isWeightTuning = pathname === "/weight-tuning";
     const isStalePause = pathname === "/stale-pause";
     const isStalePauseStats = pathname === "/stale-pause-stats";
+    // WR-691: manual stale-endpoint sweep trigger.
+    const isStalePauseSweep = pathname === "/stale-pause/sweep";
     const isAutoReplaySchedule = pathname === "/auto-replay-schedule";
     const isReplayIdempotency = pathname === "/replay-idempotency";
     const isReplayIdempotencyStats = pathname === "/replay-idempotency-stats";
@@ -21764,6 +21768,41 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // the `staleAfterDays` / `sweepIntervalMs` knobs are not read
       // back here (those stay on WR-531). Read-only, no audit event.
       respondJson(res, 200, { stats: queue.getStalePauseStats() });
+      return;
+    }
+    if (isStalePauseSweep) {
+      // WR-691: POST /stale-pause/sweep — run one stale-endpoint
+      // sweep immediately, outside the sweepIntervalMs schedule (the
+      // manual counterpart of the WR-531 read-back and the WR-619
+      // activity table, mirroring POST /dead-letter-retention/sweep).
+      // The shared operator authentication above already ran (404
+      // when no operator credential is configured — fail closed;
+      // 403 on a bad/missing bearer; WR-82 admin scope for the
+      // mutating method; 405 for non-POST via the registry). Stale
+      // pause itself unconfigured is likewise a 404, like the
+      // read-back — the queue's sweepStaleEndpoints answers
+      // { paused: [] } then, indistinguishable from a configured
+      // sweep with nothing stale, so stalePauseConfigured() decides.
+      // The sweep is the queue's existing sweepStaleEndpoints — same
+      // idle/pending/already-paused guards as the scheduled sweep,
+      // each real pause keeping its `endpoint_auto_paused` audit and
+      // relay_endpoint_auto_pauses_total count via the existing
+      // wiring (no double-logging here). The trigger itself audits
+      // `stale_pause_sweep_triggered` with the paused count and the
+      // operator keyId, including zero-result sweeps, so a manual
+      // trigger is always attributable. The response is the sweep
+      // result verbatim: endpoint/idle metadata only, never payloads.
+      if (!queue.stalePauseConfigured()) {
+        respondJson(res, 404, { error: "stale pause is not configured" });
+        return;
+      }
+      const result = queue.sweepStaleEndpoints();
+      opts.auditLog.append({
+        event: "stale_pause_sweep_triggered",
+        keyId: operatorKeyId,
+        paused: result.paused.length,
+      });
+      respondJson(res, 200, result);
       return;
     }
     if (isAutoReplaySchedule) {

@@ -70,6 +70,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/weight-tuning", ["GET"]],
   ["/stale-pause", ["GET"]],
   ["/stale-pause-stats", ["GET"]],
+  ["/stale-pause/sweep", ["POST"]],
   ["/auto-replay-schedule", ["GET"]],
   ["/replay-idempotency", ["GET"]],
   ["/replay-idempotency-stats", ["GET"]],

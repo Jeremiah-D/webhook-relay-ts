@@ -672,6 +672,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON stale pause stats rows (stats).",
   },
   {
+    path: "/stale-pause/sweep",
+    pattern: exact("/stale-pause/sweep"),
+    methods: ["POST"],
+    summary: "Trigger one stale-endpoint sweep now",
+    description:
+      "WR-691: run one stale-endpoint auto-pause sweep immediately, outside the sweepIntervalMs schedule — the manual counterpart of the WR-531 config read-back and the WR-619 activity table, mirroring POST /dead-letter-retention/sweep. Auto-pauses every endpoint idle at least staleAfterDays with nothing pending through the same queue path as the scheduled sweep (each real pause keeps its existing `endpoint_auto_paused` audit and relay_endpoint_auto_pauses_total count; already-paused endpoints, manual holds included, are skipped without re-processing), and audits the trigger itself as `stale_pause_sweep_triggered` with the paused count and the operator keyId, including zero-result sweeps. 404 when stale pause is not configured. No staleAfterDays/sweepIntervalMs mutation over HTTP (that stays on the programmatic reviseStalePause), no single-endpoint partial sweep, and the response carries endpoint/idle metadata only — never payloads.",
+    okDescription:
+      "`{ paused: [{ endpoint, idleMs }] }`, or 404 when stale pause is not configured.",
+  },
+  {
     path: "/auto-replay-schedule",
     pattern: exact("/auto-replay-schedule"),
     methods: ["GET"],

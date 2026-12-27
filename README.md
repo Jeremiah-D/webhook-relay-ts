@@ -4153,6 +4153,16 @@ wrapped as `{ stats }` — one row per known endpoint (`idleDays`,
 `paused`, `autoPauses`, first-seen order), and `{ stats: [] }` with no
 404 whether stale pause is unconfigured or no endpoint has been seen
 yet; neither the delivery payload nor the two knobs is exposed there.
+An operator who sees an endpoint far past the threshold in that table
+(or has just tightened `staleAfterDays`) need not wait for the next
+scheduled sweep: `POST /stale-pause/sweep` (admin scope) runs one
+sweep immediately through the same idle/pending/already-paused guards,
+answers `{ paused: [{ endpoint, idleMs }] }`, audits each real pause as
+`endpoint_auto_paused` as usual plus the trigger itself as
+`stale_pause_sweep_triggered` with the paused count and operator keyId
+(including zero-result sweeps), and 404s when stale pause is not
+configured; the knobs themselves stay programmatic
+(`reviseStalePause`).
 A tightened threshold pauses endpoints already past it on
 the next sweep; a widened one leaves them unpaused. Revising
 `sweepIntervalMs` while the sweeper is running clears the pending timer
