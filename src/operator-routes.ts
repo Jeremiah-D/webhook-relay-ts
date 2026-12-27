@@ -2657,15 +2657,19 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
   },
   {
     path: "/scheduled/{id}/{action}",
-    pattern: /^\/scheduled\/([^/]+)\/(pause|resume)$/,
+    pattern: /^\/scheduled\/([^/]+)\/(pause|resume|cancel)$/,
     methods: ["POST"],
-    summary: "Pause or resume a recurring schedule",
+    summary: "Pause or resume a recurring schedule, or cancel a parked delivery",
     description:
-      "WR-80: pause/resume a recurring cron schedule. Pausing stops occurrence generation (already-generated deliveries are unaffected); resuming computes the next occurrence from now — missed cycles are skipped, never backfilled. Unknown schedule ids are a fail-closed 404; transitions are audited.",
-    okDescription: "`{ id, paused }`.",
+      "WR-80: pause/resume a recurring cron schedule. Pausing stops occurrence generation (already-generated deliveries are unaffected); resuming computes the next occurrence from now — missed cycles are skipped, never backfilled. WR-688: cancel drops one parked one-shot deliver_at delivery (the operator action behind queue.cancelScheduled(id)) so a mis-scheduled or upstream-revoked delivery never fires; cancel acts only on a currently parked one-shot row — a recurring schedule id, an already-fired id, and an unknown id are all a fail-closed 404 (stopping a recurring plan itself stays pause, and a generated occurrence is already in the normal delivery path). Unknown ids are a fail-closed 404; real transitions are audited (`schedule_paused` / `schedule_resumed` / `scheduled_cancelled`), failed ones are not.",
+    okDescription: "`{ id, paused }` for pause/resume; `{ id, canceled: true }` for cancel.",
     pathParams: [
-      { name: "id", description: "The schedule id." },
-      { name: "action", description: "The transition to apply.", enum: ["pause", "resume"] },
+      { name: "id", description: "The schedule id (pause/resume) or parked delivery id (cancel)." },
+      {
+        name: "action",
+        description: "The transition to apply.",
+        enum: ["pause", "resume", "cancel"],
+      },
     ],
   },
   {

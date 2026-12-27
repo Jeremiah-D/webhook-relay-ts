@@ -4263,7 +4263,16 @@ than a 404.
   deliveries as metadata only (the payload is never exposed); parking is
   audited as `scheduled` (queryable via `GET /audit?event=scheduled`).
   `queue.cancelScheduled(id)` drops a parked item; unknown ids return
-  `false`.
+  `false`. The same drop is reachable out of process (WR-688):
+  `POST /scheduled/:id/cancel` (admin scope) cancels one parked one-shot
+  delivery so it never fires — `200 { id, canceled: true }`, audited as
+  `scheduled_cancelled`, and the `canceled` counter in
+  `GET /scheduled-stats` increments. Cancel acts only on a currently
+  parked one-shot row: a recurring schedule id, an already-fired id, and
+  an unknown id are all a fail-closed `404 { error: "unknown schedule" }`
+  with no audit event (stopping a recurring plan itself stays
+  `POST /scheduled/:id/pause`; a generated occurrence is already in the
+  normal delivery path and is not cancelable here).
 - **In-memory only, honestly** — the delay queue is *not* journaled by
   default: a restart does not recover parked deliveries (orthogonal to the
   WR-49 durable queue, which still journals a delivery once its instant

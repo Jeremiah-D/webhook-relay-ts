@@ -16402,7 +16402,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const endpointIdMatch =
       /^\/endpoints\/(?!pause$|resume$|enable$|bulk-enable$|bulk-disable$|bulk-delete$|bulk-resume$)(.+)$/.exec(pathname);
     const isScheduledList = pathname === "/scheduled";
-    const scheduleActionMatch = /^\/scheduled\/([^/]+)\/(pause|resume)$/.exec(pathname);
+    const scheduleActionMatch = /^\/scheduled\/([^/]+)\/(pause|resume|cancel)$/.exec(pathname);
     const deliveryMatch = /^\/deliveries\/([^/]+)$/.exec(pathname);
     const replayMatch = /^\/dead-letter\/([^/]+)\/replay$/.exec(pathname);
     // WR-182: fail2ban operator surface — GET lists the active bans,
@@ -22385,8 +22385,27 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // unaffected); resuming computes the next occurrence from now —
       // missed cycles are skipped, never backfilled. Unknown schedule
       // ids are a fail-closed 404; transitions are audited.
+      // WR-688: cancel drops one parked one-shot deliver_at delivery
+      // (queue.cancelScheduled) so it never fires. Only a currently
+      // parked one-shot row can be canceled — a recurring schedule id,
+      // an already-fired id, and an unknown id all answer the same
+      // fail-closed 404 and audit nothing; a real cancellation is
+      // audited as `scheduled_cancelled` (mirroring `schedule_paused`).
       const scheduleId = decodeURIComponent(scheduleActionMatch[1]);
       const action = scheduleActionMatch[2];
+      if (action === "cancel") {
+        if (!queue.cancelScheduled(scheduleId)) {
+          respondJson(res, 404, { error: "unknown schedule" });
+          return;
+        }
+        opts.auditLog.append({
+          event: "scheduled_cancelled",
+          keyId: operatorKeyId,
+          id: scheduleId,
+        });
+        respondJson(res, 200, { id: scheduleId, canceled: true });
+        return;
+      }
       const ok =
         action === "pause" ? queue.pauseSchedule(scheduleId) : queue.resumeSchedule(scheduleId);
       if (!ok) {
