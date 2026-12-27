@@ -317,6 +317,7 @@ const SEVERITY_NOTICE = new Set([
   "replay_approval_expired",
   "dead_letter_replayed",
   "dead_letter_purged",
+  "dead_letter_retention_sweep_triggered",
   "dead_letter_escalated",
   "dead_letter_escalation",
   "inbound_mtls_config_updated",

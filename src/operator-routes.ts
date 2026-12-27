@@ -1815,6 +1815,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON dead-letter retention config (TTL and sweep interval).",
   },
   {
+    path: "/dead-letter-retention/sweep",
+    pattern: exact("/dead-letter-retention/sweep"),
+    methods: ["POST"],
+    summary: "Trigger one dead-letter retention sweep now",
+    description:
+      "WR-690: run one dead-letter retention sweep immediately, outside the sweepIntervalMs schedule — the manual counterpart of the WR-542 config read-back, mirroring POST /dead-letter/auto-replay/trigger. Purges every entry past its endpoint's TTL through the same queue path as the scheduled sweep (each purge keeps its existing `dead_letter_purged` audit; entries claimed by an in-progress replay are skipped, never deleted mid-flight), and audits the trigger itself as `dead_letter_retention_sweep_triggered` with the purged/skipped counts and the operator keyId, including zero-result sweeps. 404 when dead-letter retention is not configured. No TTL or interval mutation over HTTP (that stays on the programmatic setDeadLetterRetention), no per-endpoint partial sweep, and the response carries operator metadata only — never payloads.",
+    okDescription:
+      "`{ purged: [{ id, endpoint, attempts, deadLetteredAt }], skipped: [id] }`, or 404 when dead-letter retention is not configured.",
+  },
+  {
     path: "/outbound-rate-limit-config",
     pattern: exact("/outbound-rate-limit-config"),
     methods: ["GET"],

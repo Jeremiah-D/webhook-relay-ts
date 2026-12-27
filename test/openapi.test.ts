@@ -176,6 +176,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/endpoint-verifiers-config", ["GET"]],
   ["/completion-callback-config", ["GET"]],
   ["/dead-letter-retention", ["GET"]],
+  ["/dead-letter-retention/sweep", ["POST"]],
   ["/outbound-rate-limit-config", ["GET"]],
   ["/outbound-rate-limit-stats", ["GET"]],
   ["/sender-reputation-config", ["GET"]],

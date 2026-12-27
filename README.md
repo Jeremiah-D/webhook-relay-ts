@@ -15620,6 +15620,19 @@ number or a per-endpoint record, `sweepIntervalMs`); 404 when dead-letter
 retention is not configured. Read-only, no audit event; the response
 carries the TTL and interval only, never per-entry dead-letter rows.
 
+WR-690: one sweep can also be triggered manually via the operator route
+`POST /dead-letter-retention/sweep` (admin scope), instead of waiting for
+the next scheduled sweep — e.g. right after shortening the TTL. It runs
+the same sweep as the schedule (each purge keeps its `dead_letter_purged`
+audit; replay-claimed entries are skipped) and answers
+`{ purged: [{ id, endpoint, attempts, deadLetteredAt }], skipped: [id] }`
+— operator metadata only, never payloads; 404 when dead-letter retention
+is not configured. The trigger itself is audited as
+`dead_letter_retention_sweep_triggered` with the purged/skipped counts and
+the operator `keyId`, including zero-result sweeps. The TTL and sweep
+interval themselves are not mutable over HTTP (that stays on the
+programmatic `setDeadLetterRetention`).
+
 WR-397: the purge observer is revisable live via
 `server.reviseDeadLetterPurgedCallback(cb)` (and
 `RetryQueue.reviseDeadLetterPurgedCallback(cb)` for direct queue users) —

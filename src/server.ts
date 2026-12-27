@@ -2101,6 +2101,7 @@ export interface RelayServerOptions {
    * Bearer token guarding the operator endpoints (`GET /dead-letter`,
    * `GET /dead-letter/stats`, `POST /dead-letter/:id/replay`,
    * `POST /dead-letter/:id/purge` (WR-689 manual dead-letter deletion),
+   * `POST /dead-letter-retention/sweep` (WR-690 manual retention sweep),
    * `POST /dead-letter/replay`, the `/dead-letter/auto-replay/*`
    * controls, `GET /audit`, `GET /latency`, `GET /events`,
    * `GET /metrics`, `GET /deliveries/:traceId`). When unset, those
@@ -2117,7 +2118,8 @@ export interface RelayServerOptions {
    * `GET /dead-letter`, `GET /dead-letter/stats`,
    * `GET /dead-letter/auto-replay/status`, `GET /scheduled`) and `admin`
    * (everything `read` covers plus every mutating operator path:
-   * dead-letter replays and manual purges, auto-replay pause/resume/trigger,
+   * dead-letter replays and manual purges, the dead-letter retention
+   * sweep trigger, auto-replay pause/resume/trigger,
    * `POST /config/endpoint`, endpoint pause/resume, schedule
    * pause/resume). The legacy `operatorToken` keeps working with full
    * `admin` semantics when set; when both are configured, either
@@ -12263,6 +12265,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/completion-callback-config" ||
     // WR-542: live dead-letter retention snapshot (TTL + sweep interval).
     pathname === "/dead-letter-retention" ||
+    // WR-690: manual dead-letter retention sweep trigger (POST-only).
+    pathname === "/dead-letter-retention/sweep" ||
     // WR-543: live outbound rate-limit knobs (refillRps + burst).
     pathname === "/outbound-rate-limit-config" ||
     // WR-616: live per-endpoint outbound rate-limit rows (stats).
@@ -16256,6 +16260,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isCompletionCallbackConfig = pathname === "/completion-callback-config";
     // WR-542: live dead-letter retention snapshot.
     const isDeadLetterRetention = pathname === "/dead-letter-retention";
+    // WR-690: manual dead-letter retention sweep trigger.
+    const isDeadLetterRetentionSweep =
+      pathname === "/dead-letter-retention/sweep";
     // WR-543: live outbound rate-limit knobs.
     const isOutboundRateLimitConfig = pathname === "/outbound-rate-limit-config";
     // WR-616: live per-endpoint outbound rate-limit rows.
@@ -20343,6 +20350,39 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, config);
+      return;
+    }
+    if (isDeadLetterRetentionSweep) {
+      // WR-690: POST /dead-letter-retention/sweep — run one retention
+      // sweep immediately, outside the sweepIntervalMs schedule (the
+      // manual counterpart of the WR-542 read-back above, mirroring
+      // POST /dead-letter/auto-replay/trigger). The shared operator
+      // authentication above already ran (404 when no operator
+      // credential is configured — fail closed; 403 on a bad/missing
+      // bearer; WR-82 admin scope for the mutating method; 405 for
+      // non-POST via the registry). Retention itself unconfigured is
+      // likewise a 404, like the read-back. The sweep is the queue's
+      // existing purgeExpiredDeadLetters — same TTL/claim/journal
+      // semantics as the scheduled sweep, each purge keeping its
+      // `dead_letter_purged` audit via the onDeadLetterPurged wiring
+      // (no double-logging here). The trigger itself audits
+      // `dead_letter_retention_sweep_triggered` with the purged /
+      // skipped counts and the operator keyId, including zero-result
+      // sweeps, so a manual trigger is always attributable. The
+      // response is the sweep result verbatim: operator metadata only
+      // (id / endpoint / attempts / deadLetteredAt), never payloads.
+      if (!queue.retentionConfigured()) {
+        respondJson(res, 404, { error: "dead-letter retention is not configured" });
+        return;
+      }
+      const result = queue.purgeExpiredDeadLetters();
+      opts.auditLog.append({
+        event: "dead_letter_retention_sweep_triggered",
+        keyId: operatorKeyId,
+        purged: result.purged.length,
+        skipped: result.skipped.length,
+      });
+      respondJson(res, 200, result);
       return;
     }
     if (isOutboundRateLimitConfig) {
