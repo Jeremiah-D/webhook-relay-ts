@@ -14848,7 +14848,15 @@ never resurrects pruned samples, and an already-alerted scope is neither
 opened nor closed early — the next dead letter re-evaluates the latch
 under the new threshold; the alert retry knobs govern the next alert
 dispatch. An empty or illegal patch throws `RangeError` and leaves the
-live values untouched; a same-value revision is a silent no-op. A real
+live values untouched; a same-value revision is a silent no-op.
+An alerted scope is acknowledged from outside the process via
+`POST /escalation/acknowledge` (WR-687) with body `{ endpoint, tenant? }`
+(admin scope; 404 when escalation is unconfigured or the scope is absent
+from the stats rows) — the scope returns to quiet and the next threshold
+crossing re-alerts subject to the cooldown; a real alerted→quiet
+transition is audited once as `escalation_acknowledged`, and acknowledging
+an already-quiet scope is idempotent (`acknowledged: false`, no second
+audit event). A real
 server-side revision is audited as `escalation_revised` with `previous` /
 `current`. Revising requires the feature to be configured — on a relay
 without `deadLetterEscalation`, `reviseEscalation` throws `Error`

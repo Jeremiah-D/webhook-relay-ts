@@ -512,6 +512,30 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON per-scope escalation stats rows.",
   },
   {
+    path: "/escalation/acknowledge",
+    pattern: exact("/escalation/acknowledge"),
+    methods: ["POST"],
+    summary: "Acknowledge a dead-letter storm escalation scope",
+    description:
+      "WR-687: acknowledge one (tenant, endpoint) dead-letter storm scope seen alerted in GET /escalation/stats — the scope returns to quiet and the next threshold crossing dispatches a fresh alert (subject to the cooldown), the operator action behind RetryQueue.acknowledgeDeadLetterEscalation. Body { endpoint, tenant? }: endpoint is required, tenant omitted means the default-tenant scope. 404 when escalation is unconfigured, and 404 fail-closed when the scope is absent from the stats rows (the library-level silent no-op is never dressed up as success). A real alerted→quiet transition is audited once as `escalation_acknowledged` (endpoint, tenant when set, operator key id); acknowledging an already-quiet scope is idempotent — 200 with acknowledged: false and no second audit event. Never exposes the operator url, signingSecret, or keyId; thresholds, cooldown, and alert delivery are untouched.",
+    okDescription:
+      "`{ endpoint, tenant?, acknowledged, alerted: false }` — acknowledged is true only on a real alerted→quiet transition.",
+    requestBody: {
+      description: "The storm scope to acknowledge.",
+      required: ["endpoint"],
+      properties: {
+        endpoint: {
+          type: "string",
+          description: "The storming target URL, exactly as listed in GET /escalation/stats.",
+        },
+        tenant: {
+          type: "string",
+          description: "The scope's tenant; omit for the default-tenant scope.",
+        },
+      },
+    },
+  },
+  {
     path: "/ordered",
     pattern: exact("/ordered"),
     methods: ["GET"],

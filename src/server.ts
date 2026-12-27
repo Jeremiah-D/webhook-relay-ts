@@ -12324,6 +12324,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/escalation" ||
     // WR-520: live per-scope dead-letter storm escalation state.
     pathname === "/escalation/stats" ||
+    // WR-687: acknowledge one dead-letter storm escalation scope.
+    pathname === "/escalation/acknowledge" ||
     // WR-521: live ordered-delivery config + per-endpoint line state.
     pathname === "/ordered" ||
     // WR-522: live adaptive backoff config.
@@ -16308,6 +16310,7 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isArchiveS3Sink = pathname === "/archive-s3-sink";
     const isEscalation = pathname === "/escalation";
     const isEscalationStats = pathname === "/escalation/stats";
+    const isEscalationAcknowledge = pathname === "/escalation/acknowledge";
     const isOrdered = pathname === "/ordered";
     const isAdaptiveBackoff = pathname === "/adaptive-backoff";
     const isAdaptiveConcurrency = pathname === "/adaptive-concurrency";
@@ -21219,6 +21222,79 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { stats });
+      return;
+    }
+    if (isEscalationAcknowledge) {
+      // WR-687: acknowledge one dead-letter storm scope — the
+      // on-call action behind the WR-520 stats rows. An operator who
+      // sees a scope `alerted: true` can now return it to quiet from
+      // outside the process, so the next threshold crossing
+      // dispatches a fresh alert (subject to the cooldown) instead
+      // of waiting for the window to drain. Same operator guard as
+      // the other operator endpoints (404 fail-closed without a
+      // credential, 403 on a bad bearer, WR-82 admin scope for the
+      // mutating POST via the registry check above). Unconfigured
+      // escalation 404s on the absent getter, same signal as
+      // GET /escalation; a scope absent from the stats rows 404s
+      // fail-closed — the library-level silent no-op
+      // (`acknowledgeDeadLetterEscalation`) is never dressed up as
+      // success. Only a real alerted→quiet transition is audited
+      // (`escalation_acknowledged`, mirroring `schedule_paused`);
+      // acknowledging an already-quiet scope is idempotent, 200
+      // with `acknowledged: false` and no second audit event. The
+      // operator url, signingSecret, and keyId never appear.
+      if (server.getEscalationConfig?.() === undefined) {
+        respondJson(res, 404, { error: "escalation is not configured" });
+        return;
+      }
+      let body: Record<string, unknown>;
+      try {
+        const raw = (await readRawBody(req, maxBodyBytes)).toString("utf8");
+        body = raw.trim() === "" ? {} : JSON.parse(raw);
+      } catch (err) {
+        if (err instanceof BodyTooLargeError) {
+          respondJson(res, 413, { error: "request body too large" });
+          return;
+        }
+        respondJson(res, 400, { error: "invalid JSON body" });
+        return;
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        respondJson(res, 400, { error: "body must be a JSON object" });
+        return;
+      }
+      const { endpoint, tenant } = body;
+      if (typeof endpoint !== "string" || endpoint === "") {
+        respondJson(res, 400, { error: "endpoint must be a non-empty string" });
+        return;
+      }
+      if (tenant !== undefined && (typeof tenant !== "string" || tenant === "")) {
+        respondJson(res, 400, { error: "tenant must be a non-empty string" });
+        return;
+      }
+      const row = server
+        .getEscalationStats!()
+        .find((r) => r.endpoint === endpoint && r.tenant === tenant);
+      if (row === undefined) {
+        respondJson(res, 404, { error: "unknown escalation scope" });
+        return;
+      }
+      const wasAlerted = row.alerted;
+      queue.acknowledgeDeadLetterEscalation(tenant, endpoint);
+      if (wasAlerted) {
+        opts.auditLog.append({
+          event: "escalation_acknowledged",
+          keyId: operatorKeyId,
+          endpoint,
+          ...(tenant === undefined ? {} : { tenant }),
+        });
+      }
+      respondJson(res, 200, {
+        endpoint,
+        ...(tenant === undefined ? {} : { tenant }),
+        acknowledged: wasAlerted,
+        alerted: false,
+      });
       return;
     }
     if (isOrdered) {
