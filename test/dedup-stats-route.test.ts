@@ -70,6 +70,14 @@ function request(
   });
 }
 
+async function waitFor(pred: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 5000;
+  while (!pred()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
 function get(port: number, path: string, headers: Record<string, string> = {}) {
   return request(port, path, "GET", headers);
 }
@@ -205,6 +213,18 @@ describe("WR-666 GET /dedup-stats operator route", () => {
     const made = await relay({ dedup: {} });
     assert.equal((await postEvent(made.port, BODY)).status, 202);
     const first = await fetchStats(made.port);
+    // The `accepted` audit line lands at intake, but `delivered` is
+    // appended asynchronously once the in-flight delivery completes;
+    // wait for it so the snapshot below cannot race that delivery
+    // (CI flake: auditBefore read 1, then `delivered` made it 2
+    // mid-read).
+    await waitFor(
+      () =>
+        (made.audit.readAll() as Array<Record<string, unknown>>).some(
+          (e) => e.event === "delivered"
+        ),
+      "delivered audit line"
+    );
     const auditBefore = (made.audit.readAll() as unknown[]).length;
     for (let i = 0; i < 5; i++) {
       assert.deepEqual(await fetchStats(made.port), first);
