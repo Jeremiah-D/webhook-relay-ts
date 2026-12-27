@@ -31,9 +31,17 @@ function hangingSender() {
   return { sender, releases };
 }
 
-async function drainUntil(cond: () => boolean, ms = 5000): Promise<void> {
+async function drainUntil(
+  cond: () => boolean | Promise<boolean>,
+  ms = 5000
+): Promise<void> {
   const deadline = Date.now() + ms;
-  while (!cond()) {
+  // Await the condition: waitForDepth passes an async predicate, and an
+  // un-awaited Promise is always truthy — the wait would return before
+  // the depth actually dropped, letting the next posts enqueue while
+  // the gate was still breached (no re-arm, no second episode, CI
+  // timeout under load).
+  while (!(await cond())) {
     if (Date.now() > deadline) throw new Error("timed out waiting for condition");
     await new Promise((r) => setTimeout(r, 10));
   }
@@ -277,7 +285,10 @@ describe("RelayServer queue-depth breach callback revision (WR-371)", () => {
       const row = (
         summary.json as { endpoints: Array<{ endpoint: string; queueDepth?: { depth: number } }> }
       ).endpoints.find((r) => r.endpoint === URL);
-      return row?.queueDepth?.depth === depth;
+      // getQueueDepthStats only carries endpoints with a live queued
+      // delivery, so a drained endpoint's row disappears entirely —
+      // a missing row is depth 0, not "not there yet".
+      return (row?.queueDepth?.depth ?? 0) === depth;
     });
   }
 
@@ -327,6 +338,9 @@ describe("RelayServer queue-depth breach callback revision (WR-371)", () => {
       [["set", "set"]]
     );
     // Let the hanging deliveries settle (depth drops, gate re-arms), then breach again.
+    // Both deliveries must have reached the sender first: releasing a
+    // partial set leaves the other hanging at depth 1 forever.
+    await drainUntil(() => releases.length === 2);
     releases.splice(0).forEach((release) => release());
     await waitForDepth(port, 0);
     assert.equal(await postWebhook(port), 202);
@@ -352,6 +366,7 @@ describe("RelayServer queue-depth breach callback revision (WR-371)", () => {
       revisedEvents(audit).map((e) => [e.previous, e.current]),
       [["set", "cleared"]]
     );
+    await drainUntil(() => releases.length === 2);
     releases.splice(0).forEach((release) => release());
     await waitForDepth(port, 0);
     assert.equal(await postWebhook(port), 202);
