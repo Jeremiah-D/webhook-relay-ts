@@ -129,6 +129,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/endpoint-retry-budget-config", ["GET"]],
   ["/endpoint-retry-policy-config", ["GET"]],
   ["/endpoint-retry-policies-config", ["GET"]],
+  ["/effective-retry-config", ["GET"]],
   ["/holiday-calendars-config", ["GET"]],
   ["/endpoint-holiday-calendar-config", ["GET"]],
   ["/endpoint-delivery-window-config", ["GET"]],

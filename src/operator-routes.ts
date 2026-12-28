@@ -1312,6 +1312,23 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON endpoint retry policy table (endpoint rows).",
   },
   {
+    path: "/effective-retry-config",
+    pattern: exact("/effective-retry-config"),
+    methods: ["GET"],
+    summary: "Live effective retry config",
+    description:
+      "WR-694: the five effective backoff parameters server.getEffectiveRetryConfig(endpoint) resolves — baseDelayMs, maxDelayMs, maxAttempts, jitterMs, jitterStrategy — from the endpoint's named policy when one is assigned (jitter fields the policy omits inherit the global settings; maxDelayMs folds in the WR-196 adaptive cap when one is warm for an endpoint on the global schedule), else the global config. The endpoint query parameter is optional: omitted, the global five values answer with no endpoint or policyName keys; present, the answer adds endpoint and, when a named policy is assigned, policyName (the per-status layer is never reported here). An unknown endpoint reads back the global values with 200, not 404 — deliberately unlike WR-564, where an endpoint with no policy on either layer 404s because there is no snapshot to report; here five effective values always exist. An empty endpoint value 400s. There is no unconfigured state — the getter is always mounted. Read-only, no audit event, no dispatch triggered; the named-policy registry is never exposed, and registering, revising, or detaching policies still goes through the programmatic registerRetryPolicy / reviseEndpointRetryPolicy.",
+    okDescription: "JSON effective retry config (five resolved values).",
+    queryParams: [
+      {
+        name: "endpoint",
+        type: "string",
+        description:
+          "Optional target URL of the endpoint whose effective retry config to read; omit for the global values.",
+      },
+    ],
+  },
+  {
     path: "/holiday-calendars-config",
     pattern: exact("/holiday-calendars-config"),
     methods: ["GET"],

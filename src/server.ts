@@ -72,7 +72,7 @@ import {
   type ResolvedHttpHardening,
 } from "./http-hardening.ts";
 import type { LatencyPhaseOptions, OrderedAuditEvent, OrderedEndpointStats, OrderedModeOptions, OrderedRevision } from "./retry.ts";
-import type { BulkheadRevision, BulkheadRevisionSnapshot, CircuitProbeRevision, CircuitThresholdPatch, DeliveryReceipt, DeliveryReceiptFilter, DeliveryReceiptStats, DeliveryReceiptsConfig, DeliveryWindowListEntry, DeliveryWindowSnapshot, EndpointConcurrencySnapshot, EndpointDegradedCallbacksRevision, EndpointDependencyCallbacksRevision, EndpointDependencyTransitionInfo, EndpointQuotaSnapshot, EndpointRetryBudgetSnapshot, EndpointRetryPolicyRevision, GlobalConcurrencyStats, GlobalRateLimitRevision, GlobalRateLimitStats, HolidayCalendarConfig, HolidayCalendarSnapshot, MinNormalShareSnapshot, ResolvedCircuitProbe, ResolvedCircuitThresholds, ResolvedEndpointRetryPolicy, StatusRetryPolicyConfig, TenantBudgetSnapshot, TenantConcurrencySnapshot, TenantRetryBudgetRevision } from "./retry.ts";
+import type { BulkheadRevision, BulkheadRevisionSnapshot, CircuitProbeRevision, CircuitThresholdPatch, DeliveryReceipt, DeliveryReceiptFilter, DeliveryReceiptStats, DeliveryReceiptsConfig, DeliveryWindowListEntry, DeliveryWindowSnapshot, EndpointConcurrencySnapshot, EndpointDegradedCallbacksRevision, EndpointDependencyCallbacksRevision, EndpointDependencyTransitionInfo, EndpointQuotaSnapshot, EndpointRetryBudgetSnapshot, EndpointRetryPolicyRevision, GlobalConcurrencyStats, GlobalRateLimitRevision, GlobalRateLimitStats, HolidayCalendarConfig, HolidayCalendarSnapshot, JitterStrategy, MinNormalShareSnapshot, ResolvedCircuitProbe, ResolvedCircuitThresholds, ResolvedEndpointRetryPolicy, StatusRetryPolicyConfig, TenantBudgetSnapshot, TenantConcurrencySnapshot, TenantRetryBudgetRevision } from "./retry.ts";
 import type { QueueDepthBreachInfo } from "./queue-depth.ts";
 import {
   DEFAULT_STATUS_RETRY_MULTIPLIER,
@@ -11935,6 +11935,22 @@ export interface RelayServer extends Server {
    */
   getRetryPolicies: () => Array<{ endpoint: string } & ResolvedEndpointRetryPolicy>;
   /**
+   * WR-694: the five effective backoff parameters for one endpoint —
+   * its named policy when assigned (jitter fields the policy omits
+   * inherit the global settings), else the global config, with
+   * `maxDelayMs` folded through the WR-196 adaptive cap when one is
+   * warm for the endpoint. Omit `endpoint` for the global values.
+   * Always set — the queue always carries a retry config, so there
+   * is no unconfigured state.
+   */
+  getEffectiveRetryConfig: (endpoint?: string) => {
+    baseDelayMs: number;
+    maxDelayMs: number;
+    maxAttempts: number;
+    jitterMs: number;
+    jitterStrategy: JitterStrategy;
+  };
+  /**
    * WR-323: revise one endpoint's live starvation-guard share at
    * runtime — no restart. Tightening it (toward 1) protects the normal
    * lane during an urgent flood; loosening it (toward 0) lets urgent
@@ -12169,6 +12185,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/endpoint-retry-policy-config" ||
     // WR-576: live endpoint retry-policy table (endpoint rows).
     pathname === "/endpoint-retry-policies-config" ||
+    // WR-694: effective retry config read-back (the five resolved values).
+    pathname === "/effective-retry-config" ||
     // WR-577: live holiday-calendar table (endpoint rows).
     pathname === "/holiday-calendars-config" ||
     // WR-584: live per-endpoint holiday-calendar snapshot (region, strategy, dates, holidayWindow?).
@@ -16079,6 +16097,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-576: live endpoint retry-policy table.
     const isEndpointRetryPoliciesConfig =
       pathname === "/endpoint-retry-policies-config";
+    // WR-694: effective retry config read-back.
+    const isEffectiveRetryConfig = pathname === "/effective-retry-config";
     // WR-577: live holiday-calendar table.
     const isHolidayCalendarsConfig =
       pathname === "/holiday-calendars-config";
@@ -17766,6 +17786,55 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // single-endpoint shape stays on GET
       // /endpoint-retry-policy-config (WR-564).
       respondJson(res, 200, server.getRetryPolicies());
+      return;
+    }
+    if (isEffectiveRetryConfig) {
+      // WR-694: effective retry config read-back — the five resolved
+      // backoff parameters `server.getEffectiveRetryConfig(endpoint)`
+      // returns (the endpoint's named policy when assigned, jitter
+      // fields the policy omits inherited from the global settings,
+      // `maxDelayMs` folded through the WR-196 adaptive cap when one
+      // is warm), so the operator can see the retry budget and
+      // backoff ceiling actually governing an endpoint without
+      // reading the startup config or calling into the process. Same
+      // operator-token guard as the other operator endpoints (404
+      // when no operatorToken — fail closed); read scope, like every
+      // GET operator route. The `endpoint` query parameter is
+      // optional: omitted, the global five values answer with no
+      // `endpoint` / `policyName` keys; present, the answer carries
+      // `endpoint` plus `policyName` when a named policy is assigned
+      // (resolved through getEndpointRetryPolicy — the per-status
+      // layer is never reported here). An unknown endpoint is not a
+      // 404: it runs on the global schedule, so it reads back the
+      // global values with 200 — deliberately unlike WR-564, where
+      // an endpoint with no policy on either layer 404s because
+      // there is no snapshot to report; here there are always five
+      // effective values. An empty `endpoint` value 400s
+      // (fail-closed — it names no endpoint). The getter is always
+      // mounted, so there is no unconfigured state. Read-only, no
+      // audit event, no dispatch triggered; the named-policy
+      // registry itself is never exposed.
+      const params = new URL(
+        req.url ?? "/effective-retry-config",
+        "http://internal"
+      ).searchParams;
+      const endpoint = params.get("endpoint");
+      if (endpoint !== null && endpoint.length === 0) {
+        respondJson(res, 400, {
+          error: "endpoint query parameter must not be empty",
+        });
+        return;
+      }
+      if (endpoint === null) {
+        respondJson(res, 200, server.getEffectiveRetryConfig());
+        return;
+      }
+      const policyName = server.getEndpointRetryPolicy?.(endpoint)?.policyName;
+      respondJson(res, 200, {
+        endpoint,
+        ...(policyName === undefined ? {} : { policyName }),
+        ...server.getEffectiveRetryConfig(endpoint),
+      });
       return;
     }
     if (isHolidayCalendarsConfig) {
@@ -35470,6 +35539,19 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
 
   server.getRetryPolicies = (): Array<{ endpoint: string } & ResolvedEndpointRetryPolicy> =>
     queue.getEndpointRetryPolicies();
+
+  // WR-694: effective retry config read-back — a straight passthrough
+  // to the queue's resolver. Always mounted: the queue always carries
+  // a retry config, so there is no unconfigured state to gate on.
+  server.getEffectiveRetryConfig = (
+    endpoint?: string
+  ): {
+    baseDelayMs: number;
+    maxDelayMs: number;
+    maxAttempts: number;
+    jitterMs: number;
+    jitterStrategy: JitterStrategy;
+  } => queue.effectiveRetryConfig(endpoint);
 
   // WR-323: live per-endpoint starvation-guard share revision / removal /
   // reads. The queue owns the validate-then-apply setter (RangeError on

@@ -3022,7 +3022,16 @@ const queue = new RetryQueue({
 - **Observable** — `queue.getRetryPolicies()` returns the registry
   snapshot (registration order, detached copies);
   `queue.effectiveRetryConfig(endpoint)` resolves the five effective
-  parameters; the `accepted` audit event carries `retryPolicy` when an
+  parameters — and the operator route `GET /effective-retry-config`
+  (WR-694, read scope) reads them back over HTTP: with an `endpoint`
+  query parameter it answers `{ endpoint, policyName?, baseDelayMs,
+  maxDelayMs, maxAttempts, jitterMs, jitterStrategy }` (the named
+  policy's values, jitter inherited from the global settings when the
+  policy omits it, `maxDelayMs` folded through the adaptive cap when
+  one is warm; an unknown endpoint reads back the global values with
+  200, not 404), and without one it answers the global five values
+  alone; an empty `endpoint` value 400s. The `accepted` audit event
+  carries `retryPolicy` when an
   endpoint runs on a named policy, so the audit trail shows which
   schedule governs each delivery.
 
@@ -3134,7 +3143,10 @@ server.getRetryPolicies();                                 // every configured e
   while the endpoint has no policy on either layer. The full table
   reads back on `GET /endpoint-retry-policies-config` (WR-576) — one
   row per endpoint carrying a policy on either layer, in endpoint
-  order, `[]` while no endpoint carries a policy.
+  order, `[]` while no endpoint carries a policy. The resolved
+  values behind those names — the attempt budget and backoff ceiling
+  actually governing an endpoint — read back on
+  `GET /effective-retry-config` (WR-694; see **Observable** above).
 
 ### Live revision of endpoint concurrency limits (WR-321)
 
