@@ -17198,6 +17198,19 @@ export class RetryQueue {
   }
 
   /**
+   * WR-696: counted twin of {@link clearMaintenanceWindows} (the
+   * queue-level twin of the operator `POST /maintenance/windows/clear`).
+   * The boolean form conflates "feature disabled" with "endpoint had no
+   * windows"; this form keeps them apart — `null` when the
+   * maintenance-window feature is disabled, otherwise the number of
+   * live windows removed for the endpoint (0 when it had none).
+   */
+  clearMaintenanceWindowsCounted(endpoint: string): number | null {
+    if (this.maintenanceWindow === undefined) return null;
+    return this.maintenanceWindow.clearEndpointCounted(endpoint);
+  }
+
+  /**
    * WR-316: revise one one-shot maintenance window for an endpoint at
    * runtime (the queue-level twin of the operator `PATCH
    * /maintenance/windows`). The window is addressed by its stored

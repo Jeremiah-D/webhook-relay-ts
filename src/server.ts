@@ -12026,6 +12026,18 @@ export interface RelayServer extends Server {
     key: { start: string; end: string }
   ) => boolean | null;
   /**
+   * WR-696: clear every live one-shot maintenance window for one
+   * endpoint at runtime, in one call. Returns how many windows were
+   * removed (0 when the endpoint had none — a silent no-op), or `null`
+   * when maintenance windows were never configured, so "disabled" never
+   * masquerades as "cleared nothing". A real clear is audited as
+   * `maintenance_windows_cleared` with the endpoint and the cleared
+   * count; an announced-but-active window being removed also fires
+   * `maintenance_window_closed`. Other endpoints, quiet hours, and the
+   * delivery window are untouched. Always set.
+   */
+  clearMaintenanceWindows: (endpoint: string) => number | null;
+  /**
    * WR-310: relay-level global rate-limit snapshot (the live rate and
    * burst cap, current bucket level, FIFO waiter depth, and cumulative
    * delayed dispatch count). Set only when `retry.globalRateLimit`
@@ -12458,6 +12470,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname.startsWith("/deliveries/") ||
     // WR-127: one-shot per-endpoint maintenance windows.
     pathname === "/maintenance/windows" ||
+    // WR-696: clear every window for one endpoint in one call.
+    pathname === "/maintenance/windows/clear" ||
     // WR-182: fail2ban operator surface.
     pathname === "/bans" ||
     pathname.startsWith("/bans/")
@@ -16039,6 +16053,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isLatency = pathname === "/latency";
     // WR-127: one-shot per-endpoint maintenance windows.
     const isMaintenanceWindows = pathname === "/maintenance/windows";
+    // WR-696: clear every window for one endpoint in one call.
+    const isMaintenanceWindowsClear = pathname === "/maintenance/windows/clear";
     const isSloRisk = pathname === "/slo-risk";
     const isSloRiskConfig = pathname === "/slo-risk-config";
     // WR-179: outbound endpoint health snapshot.
@@ -17003,6 +17019,54 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { ok: true, window: added });
+      return;
+    }
+    if (isMaintenanceWindowsClear) {
+      // WR-696: `POST` clears every live one-shot maintenance window
+      // for one endpoint in one call (admin scope via the registry's
+      // method convention; non-POST is the registry's 405 above). The
+      // body is `{ endpoint }` only — there is deliberately no
+      // all-endpoints clear. A disabled feature is a 404, never a
+      // hollow `cleared: 0`; an enabled feature with no windows for
+      // the endpoint answers `cleared: 0` and stays silent in the
+      // audit log. Other endpoints, quiet hours, and the delivery
+      // window are untouched.
+      let body: Record<string, unknown>;
+      try {
+        const raw = (await readRawBody(req, maxBodyBytes)).toString("utf8");
+        body = raw.trim() === "" ? {} : JSON.parse(raw);
+      } catch (err) {
+        if (err instanceof BodyTooLargeError) {
+          respondJson(res, 413, { error: "request body too large" });
+          return;
+        }
+        respondJson(res, 400, { error: "invalid JSON body" });
+        return;
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        respondJson(res, 400, { error: "body must be a JSON object" });
+        return;
+      }
+      const { endpoint } = body;
+      if (typeof endpoint !== "string" || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint must be a non-empty string" });
+        return;
+      }
+      let cleared: number | null;
+      try {
+        cleared = server.clearMaintenanceWindows(endpoint);
+      } catch (err) {
+        if (err instanceof RangeError) {
+          respondJson(res, 400, { error: (err as Error).message });
+          return;
+        }
+        throw err;
+      }
+      if (cleared === null) {
+        respondJson(res, 404, { error: "maintenance windows are not enabled" });
+        return;
+      }
+      respondJson(res, 200, { endpoint, cleared });
       return;
     }
     if (isSloRisk) {
@@ -35703,6 +35767,25 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       end: key.end,
     });
     return true;
+  };
+
+  // WR-696: clear every live window for one endpoint in one call. Same
+  // split as revise/cancel above — the queue does the work (and fires
+  // `maintenance_window_closed` for an announced-but-active window),
+  // this layer only owns the audit: a real clear appends
+  // `maintenance_windows_cleared` with the endpoint and the count, a
+  // zero-window clear is a silent no-op, and `null` (feature never
+  // configured) stays distinct from 0 so the operator route can 404
+  // instead of reporting a hollow `cleared: 0`.
+  server.clearMaintenanceWindows = (endpoint: string): number | null => {
+    const cleared = queue.clearMaintenanceWindowsCounted(endpoint);
+    if (cleared === null || cleared === 0) return cleared;
+    opts.auditLog.append({
+      event: "maintenance_windows_cleared",
+      endpoint,
+      cleared,
+    });
+    return cleared;
   };
 
   // WR-180: operator-plane rate-limiter snapshot (per-client sliding

@@ -42,6 +42,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/audit/verify", ["GET"]],
   ["/latency", ["GET"]],
   ["/maintenance/windows", ["GET", "POST", "PATCH", "DELETE"]],
+  ["/maintenance/windows/clear", ["POST"]],
   ["/slo-risk", ["GET"]],
   ["/endpoint-health", ["GET"]],
   ["/quorum", ["GET"]],

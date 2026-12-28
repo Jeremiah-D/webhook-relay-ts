@@ -403,6 +403,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     },
   },
   {
+    path: "/maintenance/windows/clear",
+    pattern: exact("/maintenance/windows/clear"),
+    methods: ["POST"],
+    summary: "Clear every maintenance window for one endpoint",
+    description:
+      "WR-696: remove all live one-shot maintenance windows for one endpoint in one call (admin scope) — the bulk counterpart of DELETE /maintenance/windows, which cancels exactly one stored window. Only the named endpoint is cleared; other endpoints, quiet hours, and the delivery window are untouched, and there is no all-endpoints clear. A real clear is audited as maintenance_windows_cleared with the endpoint and the cleared count (an announced-but-active window also fires maintenance_window_closed); an endpoint with no windows answers cleared: 0 with no audit event. 404 when maintenance windows were never configured — enabling them needs a restart, never an HTTP call.",
+    okDescription: "{ endpoint, cleared } — cleared is how many live windows were removed (0 when the endpoint had none).",
+    requestBody: {
+      description: "The one endpoint whose maintenance windows are all cleared.",
+      required: ["endpoint"],
+      properties: {
+        endpoint: { type: "string", description: "Exact targetUrl whose windows are cleared." },
+      },
+    },
+  },
+  {
     path: "/slo-risk",
     pattern: exact("/slo-risk"),
     methods: ["GET"],

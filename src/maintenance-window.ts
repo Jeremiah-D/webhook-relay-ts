@@ -419,17 +419,33 @@ export class EndpointMaintenanceWindow {
    * Returns `false` when the endpoint had no windows.
    */
   clearEndpoint(endpoint: string): boolean {
+    return this.clearEndpointCounted(endpoint) > 0;
+  }
+
+  /**
+   * WR-696: counted twin of {@link clearEndpoint} for the operator
+   * `POST /maintenance/windows/clear` route, which reports how many
+   * windows were removed. Ended windows are pruned first (the
+   * cancelWindow/reviseWindow convention), so the count is the live
+   * windows {@link windowsFor} would have listed — an announced window
+   * that already ended fires its `maintenance_window_closed` from the
+   * prune instead of being silently dropped, and an announced-but-active
+   * window being removed fires it here, exactly once either way.
+   * Returns 0 when the endpoint had no live windows.
+   */
+  clearEndpointCounted(endpoint: string): number {
     this.assertValidEndpoint(endpoint, "clearEndpoint");
-    const list = this.windows.get(endpoint);
-    if (list === undefined || list.length === 0) return false;
     const at = this.now();
+    this.prune(at);
+    const list = this.windows.get(endpoint);
+    if (list === undefined || list.length === 0) return 0;
     for (const w of list) {
       if (w.announced && w.startMs <= at && at < w.endMs) {
         this.emitTransition(endpoint, w, "closed");
       }
     }
     this.windows.delete(endpoint);
-    return true;
+    return list.length;
   }
 
   /** Endpoints with at least one live window, in first-configured order. */

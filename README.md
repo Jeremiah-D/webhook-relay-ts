@@ -655,7 +655,15 @@ reliability primitives that matter for any signed-payload pipeline.
   `server.cancelMaintenanceWindow()`, audited as
   `maintenance_window_revised` (with `previous` / `current`) and
   `maintenance_window_cancelled`; same-value revisions are silent
-  no-ops. A delivery already parked when its window is revised is not
+  no-ops. WR-696: every live window for one endpoint can be cleared in
+  one call — `POST /maintenance/windows/clear` (`{ endpoint }`, admin
+  scope) delegates to `server.clearMaintenanceWindows()` and answers
+  `{ endpoint, cleared }`; a real clear is audited as
+  `maintenance_windows_cleared` (with the count), an endpoint with no
+  windows answers `cleared: 0` silently, and a disabled feature is a
+  404 rather than a hollow `cleared: 0`. Only the named endpoint is
+  cleared — other endpoints, quiet hours, and the delivery window are
+  untouched. A delivery already parked when its window is revised is not
   re-armed: it re-checks the live table when its timer fires, so a
   shortened window flushes at the new end and an extended window
   re-parks to it.
