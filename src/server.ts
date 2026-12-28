@@ -12394,6 +12394,10 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/replay-journal-stats" ||
     // WR-662: S3 cold-backup offload lane stats.
     pathname === "/s3-offload-stats" ||
+    // WR-693: manual S3 offload lane trigger (POST-only). Any lane
+    // segment is an operator path so an unknown lane fail-closes
+    // through the operator auth + registry 404, never the intake.
+    /^\/s3-offload\/[^/]+\/trigger$/.test(pathname) ||
     // WR-663: delivery event archive durability stats.
     pathname === "/event-archive-stats" ||
     // WR-664: TLS certificate expiry countdown rows.
@@ -16361,6 +16365,11 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isReplayJournalStats = pathname === "/replay-journal-stats";
     // WR-662: S3 cold-backup offload lane stats.
     const isS3OffloadStats = pathname === "/s3-offload-stats";
+    // WR-693: manual S3 offload lane trigger. The enum in the pattern
+    // is the lane gate: an unknown lane matches no registry route and
+    // answers the fail-closed 404 above, before any handler runs.
+    const s3OffloadTriggerMatch =
+      /^\/s3-offload\/(archive|audit|dead-letter)\/trigger$/.exec(pathname);
     // WR-663: delivery event archive durability stats.
     const isEventArchiveStats = pathname === "/event-archive-stats";
     // WR-664: TLS certificate expiry countdown rows.
@@ -22166,6 +22175,77 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         ...(archive !== undefined ? { archive } : {}),
         ...(audit !== undefined ? { audit } : {}),
         ...(deadLetter !== undefined ? { deadLetter } : {}),
+      });
+      return;
+    }
+    if (s3OffloadTriggerMatch !== null) {
+      // WR-693: POST /s3-offload/{lane}/trigger — run one S3
+      // cold-backup offload scan for a single lane immediately,
+      // outside the seal/onDeadLetter rhythm (the manual counterpart
+      // of the WR-662 stats read, mirroring POST
+      // /weight-tuning/retune), so pending segments/entries can be
+      // pushed inside a maintenance window — or an upload channel
+      // verified right after a revise*S3 bucket/certificate move —
+      // instead of waiting for a seal/hook a quiet relay may never
+      // produce. The shared operator authentication above already
+      // ran (404 when no operator credential is configured —
+      // fail closed; 403 on a bad/missing bearer; WR-82 admin scope
+      // for the mutating method; 405 for non-POST via the registry;
+      // an unknown lane matched no registry route and already
+      // answered the fail-closed 404). Dispatch is to the lane's
+      // existing programmatic trigger, unchanged: already-uploaded
+      // segments/entries are never re-sent (.uploaded markers), a
+      // dry-run lane only rehearses with zero network I/O, remote
+      // failures are counted and retried on the next scan, never
+      // thrown, and the trigger keeps its existing per-lane audit
+      // (archive/audit/dead_letter_s3_offload_triggered, detail
+      // counts only — no double-logging here). A lane that is not
+      // configured 404s with the WR-662 wording: archive and
+      // dead-letter precheck their config-snapshot getters
+      // (undefined when unconfigured); the audit lane has no such
+      // getter, so its trigger's not-configured Error is mapped.
+      // The response is counts only — { lane, uploaded, failed },
+      // uploaded excluding dry-run rehearsals exactly like the
+      // audit detail — with the per-result segment/entry/key/error
+      // detail stripped, since a key names a remote object. No lane
+      // is enabled, revised, or disabled over HTTP, the seal/hook
+      // rhythm and marker semantics are untouched, and there is no
+      // one-shot all-lanes trigger.
+      const lane = s3OffloadTriggerMatch[1];
+      const notConfigured = (): void => {
+        respondJson(res, 404, { error: "s3 offload is not configured" });
+      };
+      let results: Array<{ ok: boolean; dryRun?: boolean }>;
+      try {
+        if (lane === "archive") {
+          if (server.getArchiveS3Sink?.() === undefined) {
+            notConfigured();
+            return;
+          }
+          results = await server.triggerArchiveS3Offload!();
+        } else if (lane === "dead-letter") {
+          if (server.getDeadLetterS3Sink?.() === undefined) {
+            notConfigured();
+            return;
+          }
+          results = await server.triggerDeadLetterS3Offload!();
+        } else {
+          results = await server.triggerAuditS3Offload!();
+        }
+      } catch (err) {
+        // Only the audit lane reaches here unconfigured (the other
+        // two prechecked); map its not-configured Error to the same
+        // 404. Anything else is a real failure — rethrow.
+        if (err instanceof Error && err.message.includes("is not configured")) {
+          notConfigured();
+          return;
+        }
+        throw err;
+      }
+      respondJson(res, 200, {
+        lane,
+        uploaded: results.filter((r) => r.ok && r.dryRun !== true).length,
+        failed: results.filter((r) => !r.ok).length,
       });
       return;
     }

@@ -206,6 +206,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/adaptive-inbound-stats", ["GET"]],
   ["/replay-journal-stats", ["GET"]],
   ["/s3-offload-stats", ["GET"]],
+  ["/s3-offload/{lane}/trigger", ["POST"]],
   ["/event-archive-stats", ["GET"]],
   ["/cert-expiry-stats", ["GET"]],
   ["/ocsp-stats", ["GET"]],
@@ -517,6 +518,9 @@ describe("WR-111 GET /openapi.json endpoint", () => {
       "/dead-letter/{id}/purge": "/dead-letter/probe-id/purge",
       "/scheduled/{id}/{action}": "/scheduled/probe-id/pause",
       "/deliveries/{traceId}": "/deliveries/probe-trace",
+      // WR-693: the lane param is an enum, so the literal template
+      // segment matches no route — probe a real lane.
+      "/s3-offload/{lane}/trigger": "/s3-offload/archive/trigger",
     };
     for (const [path, methods] of INVENTORY) {
       const url = concrete[path] ?? path;

@@ -2138,6 +2138,23 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON S3 offload stats (archive / audit / deadLetter, each uploaded, uploadFailures, pending).",
   },
   {
+    path: "/s3-offload/{lane}/trigger",
+    pattern: /^\/s3-offload\/(archive|audit|dead-letter)\/trigger$/,
+    methods: ["POST"],
+    summary: "Trigger one S3 offload lane scan now",
+    description:
+      "WR-693: run one S3 cold-backup offload scan for a single lane (archive, audit, or dead-letter) immediately, outside the seal/onDeadLetter rhythm — the manual counterpart of the WR-662 stats read, mirroring POST /weight-tuning/retune. Dispatches to the lane's existing programmatic trigger (triggerArchiveS3Offload / triggerAuditS3Offload / triggerDeadLetterS3Offload): already-uploaded segments/entries are never re-sent (.uploaded markers), a dry-run lane only rehearses with zero network I/O, and remote failures are counted, never thrown, and retried on the next scan. The trigger keeps its existing per-lane audit (archive_s3_offload_triggered / audit_s3_offload_triggered / dead_letter_s3_offload_triggered, detail counts only — no double-logging here). An unknown lane answers a fail-closed 404, as does a lane that is not configured ({ error: \"s3 offload is not configured\" }, the WR-662 wording). Counts only in the response — the per-result segment/entry/key/error detail is stripped, since a key names a remote object. No lane is enabled, revised, or disabled over HTTP (that stays programmatic), the seal/hook rhythm and marker semantics are untouched, and there is no one-shot all-lanes trigger: each lane is triggered explicitly so failures stay isolated.",
+    okDescription:
+      "`{ lane, uploaded, failed }` counts for the triggered lane, or 404 when the lane is unknown or not configured.",
+    pathParams: [
+      {
+        name: "lane",
+        description: "The S3 offload lane to trigger.",
+        enum: ["archive", "audit", "dead-letter"],
+      },
+    ],
+  },
+  {
     path: "/event-archive-stats",
     pattern: exact("/event-archive-stats"),
     methods: ["GET"],

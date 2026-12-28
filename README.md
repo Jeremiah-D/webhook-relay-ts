@@ -15048,7 +15048,18 @@ read instead of correlating five series by hand:
   offloader's `.stats` returns, with no wrapper; an unconfigured lane
   is absent from the object, and it answers 404 while no lane is
   configured at all. Counts only, reading triggers no scan and no
-  upload, and lanes cannot be enabled or revised over HTTP.
+  upload, and lanes cannot be enabled or revised over HTTP. When
+  `pending` is non-zero and waiting for the next seal/hook is not an
+  option, one lane's scan can be triggered immediately with operator
+  `POST /s3-offload/{lane}/trigger` (WR-693, admin scope; `lane` is
+  `archive`, `audit`, or `dead-letter`) — it runs that lane's existing
+  programmatic trigger (already-uploaded segments/entries never
+  re-sent, dry-run rehearses with zero network I/O, remote failures
+  counted and retried on the next scan, audited as the lane's existing
+  `*_s3_offload_triggered` event) and answers counts only,
+  `{ lane, uploaded, failed }`, with segment/entry/key/error detail
+  stripped; an unknown or unconfigured lane 404s, and there is no
+  one-shot all-lanes trigger.
 
 Pure read aggregation with zero write impact — fetching the summary
 emits no audit event — and the machine-readable complement of the
