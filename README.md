@@ -5758,7 +5758,18 @@ keep their live values, and `queue.getWeightTuningConfig()` /
 operator-readable via `GET /weight-tuning` (WR-530) — the same six knobs
 `server.getWeightTuningConfig()` returns (404 when weight tuning is not
 configured; six knobs only, no live weights table; read-only, no audit
-event). A revision only
+event). An operator who has just tightened the hysteresis, or sees a
+target's health score drop in `GET /weighted-stats`, need not wait for
+the next scheduled round: `POST /weight-tuning/retune` (admin scope)
+runs one retune round immediately through the same
+EWMA/hysteresis/floor semantics, answers
+`{ retuned: [{ endpoint, at, before, after, scores, smoothed }] }`
+(empty on the seed round or when nothing drifted past the hysteresis),
+audits each real retune as `weight_retuned` as usual plus the trigger
+itself as `weight_tuning_retune_triggered` with the retuned count and
+operator keyId (including zero-result rounds), and 404s when weight
+tuning is not configured; the knobs themselves stay programmatic
+(`reviseWeightTuning`). A revision only
 affects the next retune round — the EWMA-smoothed scores, baselines,
 and score references are untouched (no recompute, no re-baseline), and
 a manual weight change still re-baselines the tuner afterwards. A

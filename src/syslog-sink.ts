@@ -319,6 +319,7 @@ const SEVERITY_NOTICE = new Set([
   "dead_letter_purged",
   "dead_letter_retention_sweep_triggered",
   "stale_pause_sweep_triggered",
+  "weight_tuning_retune_triggered",
   "dead_letter_escalated",
   "dead_letter_escalation",
   "inbound_mtls_config_updated",

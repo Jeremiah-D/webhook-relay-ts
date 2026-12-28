@@ -654,6 +654,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON weight tuning config (six numeric knobs).",
   },
   {
+    path: "/weight-tuning/retune",
+    pattern: exact("/weight-tuning/retune"),
+    methods: ["POST"],
+    summary: "Trigger one weight-tuning retune round now",
+    description:
+      "WR-692: run one adaptive weight-tuning round immediately, outside the retuneIntervalMs schedule — the manual counterpart of the WR-530 config read-back and the WR-605 weighted-stats table, mirroring POST /stale-pause/sweep. Retunes every weighted endpoint whose targets' smoothed health scores drifted past the hysteresis through the same queue path as the scheduled round (each real retune keeps its existing `weight_retuned` audit with before/after weights; a seed round or no drift answers an empty detail list), and audits the trigger itself as `weight_tuning_retune_triggered` with the retuned count and the operator keyId, including zero-result rounds, so a manual round is distinguishable from a scheduled one. 404 when weight tuning is not configured. No six-knob mutation over HTTP (that stays on the programmatic reviseWeightTuning), no single-endpoint partial retune, and the response carries endpoint/weight/score metadata only — never payloads.",
+    okDescription:
+      "`{ retuned: [{ endpoint, at, before, after, scores, smoothed }] }`, or 404 when weight tuning is not configured.",
+  },
+  {
     path: "/stale-pause",
     pattern: exact("/stale-pause"),
     methods: ["GET"],

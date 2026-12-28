@@ -12361,6 +12361,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/probe-endpoints-config" ||
     // WR-530: live adaptive weight-tuning config.
     pathname === "/weight-tuning" ||
+    // WR-692: manual weight-tuning retune trigger (POST-only).
+    pathname === "/weight-tuning/retune" ||
     // WR-531: live stale-endpoint auto-pause config.
     pathname === "/stale-pause" ||
     // WR-619: live per-endpoint stale-pause activity rows (stats).
@@ -16336,6 +16338,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isProbe = pathname === "/probe";
     const isProbeEndpointsConfig = pathname === "/probe-endpoints-config";
     const isWeightTuning = pathname === "/weight-tuning";
+    // WR-692: manual weight-tuning retune trigger.
+    const isWeightTuningRetune = pathname === "/weight-tuning/retune";
     const isStalePause = pathname === "/stale-pause";
     const isStalePauseStats = pathname === "/stale-pause-stats";
     // WR-691: manual stale-endpoint sweep trigger.
@@ -21720,6 +21724,44 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, config);
+      return;
+    }
+    if (isWeightTuningRetune) {
+      // WR-692: POST /weight-tuning/retune — run one adaptive
+      // weight-tuning round immediately, outside the retuneIntervalMs
+      // schedule (the manual counterpart of the WR-530 read-back and
+      // the WR-605 weighted-stats table, mirroring
+      // POST /stale-pause/sweep). The shared operator authentication
+      // above already ran (404 when no operator credential is
+      // configured — fail closed; 403 on a bad/missing bearer; WR-82
+      // admin scope for the mutating method; 405 for non-POST via the
+      // registry). Weight tuning itself unconfigured is likewise a
+      // 404, like the read-back — the queue's retuneWeightedTargets
+      // answers [] then, indistinguishable from a configured round
+      // with no drift (or the seed round), so getWeightTuningConfig()
+      // decides. The round is the queue's existing
+      // retuneWeightedTargets — same EWMA/hysteresis/floor semantics
+      // as the scheduled round, each real retune keeping its
+      // `weight_retuned` audit via the existing onWeightsRetuned
+      // wiring (run as the operator so that audit carries the keyId;
+      // no double-logging here). The trigger itself audits
+      // `weight_tuning_retune_triggered` with the retuned count and
+      // the operator keyId, including zero-result rounds, so a manual
+      // trigger is always attributable and distinguishable from a
+      // scheduled round. The response is the round detail verbatim
+      // under `retuned`: endpoint/weight/score metadata only, never
+      // payloads, and the six knobs are not read back here.
+      if (queue.getWeightTuningConfig() === undefined) {
+        respondJson(res, 404, { error: "weight tuning is not configured" });
+        return;
+      }
+      const retuned = runAsOperator(operatorKeyId, () => queue.retuneWeightedTargets());
+      opts.auditLog.append({
+        event: "weight_tuning_retune_triggered",
+        keyId: operatorKeyId,
+        retuned: retuned.length,
+      });
+      respondJson(res, 200, { retuned });
       return;
     }
     if (isStalePause) {
