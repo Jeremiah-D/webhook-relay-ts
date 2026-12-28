@@ -177,6 +177,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/cloud-events-config", ["GET"]],
   ["/tenant-body-limits-config", ["GET"]],
   ["/endpoint-verifiers-config", ["GET"]],
+  ["/stripe-secrets-config", ["GET"]],
   ["/completion-callback-config", ["GET"]],
   ["/dead-letter-retention", ["GET"]],
   ["/dead-letter-retention/sweep", ["POST"]],

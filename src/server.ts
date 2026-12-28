@@ -12279,6 +12279,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/tenant-body-limits-config" ||
     // WR-553: live per-endpoint verifier rule table (name pairs only).
     pathname === "/endpoint-verifiers-config" ||
+    // WR-695: live Stripe secret-set metadata read-back (count + tolerance).
+    pathname === "/stripe-secrets-config" ||
     // WR-541: live completion-callback config (the eleven-field snapshot).
     pathname === "/completion-callback-config" ||
     // WR-542: live dead-letter retention snapshot (TTL + sweep interval).
@@ -16284,6 +16286,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-553: live per-endpoint verifier rule table.
     const isEndpointVerifiersConfig =
       pathname === "/endpoint-verifiers-config";
+    // WR-695: live Stripe secret-set metadata read-back.
+    const isStripeSecretsConfig = pathname === "/stripe-secrets-config";
     // WR-541: live completion-callback config.
     const isCompletionCallbackConfig = pathname === "/completion-callback-config";
     // WR-542: live dead-letter retention snapshot.
@@ -20386,6 +20390,51 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, endpointVerifiers);
+      return;
+    }
+    if (isStripeSecretsConfig) {
+      // WR-695: live Stripe secret-set metadata read-back — the
+      // `{ count, toleranceSec }` snapshot
+      // `server.getStripeSecrets(pattern)` returns for one pinned
+      // rule, so the operator can confirm out-of-process whether a
+      // rotation overlap window ([old, new]) is still open or has
+      // closed to [new], and what timestamp tolerance is live,
+      // without calling into the process or probing with signed
+      // requests. Same operator-token guard as the other operator
+      // endpoints (404 when no operatorToken — fail closed); read
+      // scope, like every GET operator route. The `pattern` query
+      // parameter is required: missing or empty 400s (fail-closed
+      // — it names no rule; there is deliberately no whole-table
+      // bulk read-back, each pattern is queried explicitly). An
+      // unknown pattern and a pattern whose verifier is not a
+      // `StripeSignatureVerifier` both 404, deliberately
+      // indistinguishable — the library-level `undefined`
+      // semantics — so the rule table cannot be enumerated through
+      // this route. Read-only, no audit event, no verification
+      // triggered; the response key set is exactly
+      // `{ pattern, count, toleranceSec }` — secret material,
+      // fingerprints, and hash prefixes are never exposed, and
+      // rotating or revising secrets over HTTP is not offered
+      // (`rotateStripeSecrets` stays programmatic).
+      const params = new URL(
+        req.url ?? "/stripe-secrets-config",
+        "http://internal"
+      ).searchParams;
+      const pattern = params.get("pattern");
+      if (pattern === null || pattern.length === 0) {
+        respondJson(res, 400, {
+          error: "pattern query parameter is required",
+        });
+        return;
+      }
+      const snapshot = server.getStripeSecrets?.(pattern);
+      if (snapshot === undefined) {
+        respondJson(res, 404, {
+          error: "no Stripe secret set for pattern",
+        });
+        return;
+      }
+      respondJson(res, 200, { pattern, ...snapshot });
       return;
     }
     if (isCompletionCallbackConfig) {

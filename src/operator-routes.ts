@@ -1834,6 +1834,23 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON endpoint verifiers config (rule table).",
   },
   {
+    path: "/stripe-secrets-config",
+    pattern: exact("/stripe-secrets-config"),
+    methods: ["GET"],
+    summary: "Live Stripe secret-set metadata",
+    description:
+      "WR-695: the live Stripe signing secret-set metadata for one pinned rule — { pattern, count, toleranceSec }, the same { count, toleranceSec } server.getStripeSecrets(pattern) returns — so the operator can confirm out-of-process whether a rotation overlap window ([old, new]) is still open or has closed to [new], and what timestamp tolerance is live, without calling into the process or probing with signed requests. The pattern query parameter is required: missing or empty 400s (fail-closed — it names no rule). An unknown pattern and a pattern whose verifier is not a StripeSignatureVerifier both 404, deliberately indistinguishable (the library-level undefined semantics) so the rule table cannot be enumerated through this route. Read scope, like every GET operator route. Read-only, no audit event, no verification triggered; the response key set is exactly pattern/count/toleranceSec — secret material, fingerprints, and hash prefixes are never exposed, and rotating or revising secrets over HTTP is not offered (rotateStripeSecrets stays programmatic).",
+    okDescription: "JSON Stripe secret-set metadata (pattern, count, toleranceSec).",
+    queryParams: [
+      {
+        name: "pattern",
+        type: "string",
+        description:
+          "Required path pattern of the pinned Stripe verifier rule whose secret-set metadata to read; missing or empty 400s.",
+      },
+    ],
+  },
+  {
     path: "/completion-callback-config",
     pattern: exact("/completion-callback-config"),
     methods: ["GET"],

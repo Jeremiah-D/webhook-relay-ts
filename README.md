@@ -2763,7 +2763,15 @@ Details:
   no-op; a real one is audited as `stripe_secrets_rotated` (pattern,
   secret count, tolerance — never key material).
   `server.getStripeSecrets(pattern)` reports `{ count, toleranceSec }`. A
-  restart returns to the construction-time secrets.
+  restart returns to the construction-time secrets. The same metadata is
+  readable out-of-process via the operator route
+  `GET /stripe-secrets-config?pattern=<pattern>` (WR-695, read scope),
+  which answers `{ pattern, count, toleranceSec }` — so an operator can
+  confirm whether the overlap window is still open (`count: 2`) or has
+  closed (`count: 1`) without probing with signed requests; a missing or
+  empty `pattern` 400s, and an unknown pattern or a non-Stripe rule 404s
+  indistinguishably. Secret material is never exposed, and rotation
+  itself stays programmatic.
 - **Timestamp is mandatory.** A missing `t=` (unparsable header) or a
   timestamp outside `toleranceSec` (default 300s, both directions) is an
   explicit rejection — replay protection, never a silent pass.
