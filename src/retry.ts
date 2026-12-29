@@ -7150,6 +7150,47 @@ export class RetryQueue {
   }
 
   /**
+   * WR-699: flush the batch merge buffers now, ahead of the window —
+   * the operator action behind `POST /batch/flush`, for draining the
+   * buffers before a downstream cutover or maintenance window instead
+   * of waiting for `windowMs` expiry or stop/shutdown. With no
+   * `endpoint`, every endpoint holding buffered items is flushed;
+   * with one, only that endpoint. Each flushed group goes through the
+   * collector's existing `onFlush` path — the merged item is queued
+   * for delivery (still asynchronous; this never waits for the
+   * delivery outcome) and audited as `batch_flushed` like a window
+   * expiry, so nothing is double-logged here. Returns one
+   * `{ endpoint, flushed }` row per flushed endpoint, `flushed` being
+   * the buffered count captured before the flush; a named endpoint
+   * with an empty buffer reads `flushed: 0`, and a full flush with
+   * nothing buffered returns `[]`. `null` when batching was never
+   * configured (the HTTP layer maps that to its 404). A named endpoint
+   * with no row in `getBatchStats()` — never buffered and never
+   * flushed — throws `RangeError` before anything is flushed, so an
+   * unknown endpoint cannot half-drain the buffers.
+   */
+  flushBatchBuffers(
+    endpoint?: string
+  ): Array<{ endpoint: string; flushed: number }> | null {
+    if (!this.batcher) return null;
+    if (endpoint !== undefined) {
+      const known = this.getBatchStats().some((row) => row.endpoint === endpoint);
+      if (!known) {
+        throw new RangeError(`batch endpoint is not known: ${endpoint}`);
+      }
+      const flushed = this.batcher.bufferedCount(endpoint);
+      this.batcher.flushEndpoint(endpoint);
+      return [{ endpoint, flushed }];
+    }
+    const targets = this.batcher
+      .endpoints()
+      .map((ep) => ({ endpoint: ep, flushed: this.batcher!.bufferedCount(ep) }))
+      .filter((row) => row.flushed > 0);
+    for (const row of targets) this.batcher.flushEndpoint(row.endpoint);
+    return targets;
+  }
+
+  /**
    * WR-147: the error-budget burn-rate monitor, or `undefined` when the
    * feature is off. The server renders its gauge into `GET /metrics`;
    * library users can read per-endpoint burn rates directly.

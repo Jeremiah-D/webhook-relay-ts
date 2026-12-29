@@ -7240,6 +7240,27 @@ export interface RelayServer extends Server {
    */
   getBatchConfig?: () => { windowMs: number; maxBatchSize: number } | undefined;
   /**
+   * WR-699: flush the batch merge buffers now, ahead of the window —
+   * the operator action behind `POST /batch/flush`, for draining the
+   * buffers before a downstream cutover or maintenance window. With
+   * no `endpoint` every endpoint holding buffered items is flushed;
+   * with one, only that endpoint. The merged items are queued for
+   * delivery (still asynchronous — the counts never claim delivery
+   * success) and each flushed batch is audited as `batch_flushed`
+   * like a window expiry (no double-logging; the route appends the
+   * `batch_flush_triggered` trigger line itself). Returns one
+   * `{ endpoint, flushed }` row per flushed endpoint (`flushed` is
+   * the pre-flush buffered count; a named endpoint with an empty
+   * buffer reads 0, a full flush with nothing buffered returns
+   * `[]`); `null` when batching was never configured; throws
+   * `RangeError` for an endpoint with no batch-stats row (nothing is
+   * flushed then). Always set. The `windowMs` / `maxBatchSize` knobs
+   * stay programmatic via `setBatchConfig` — this only flushes.
+   */
+  flushBatchBuffers?: (
+    endpoint?: string
+  ) => Array<{ endpoint: string; flushed: number }> | null;
+  /**
    * WR-309: revise the outbound keep-alive pool's fixed per-host cap
    * and/or idle timeout at runtime (`maxSocketsPerHost` /
    * `idleTimeoutMs`, partial — omitted fields keep their live values).
@@ -12296,6 +12317,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/failover-stats" ||
     // WR-613: live per-endpoint batch merge rows (stats).
     pathname === "/batch-stats" ||
+    // WR-699: manual batch merge buffer flush (POST-only).
+    pathname === "/batch/flush" ||
     // WR-614: live per-(tenant, endpoint) circuit-breaker rows (stats).
     pathname === "/circuit-stats" ||
     // WR-615: live per-endpoint auto-disable rows (stats).
@@ -16228,6 +16251,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isFailoverStats = pathname === "/failover-stats";
     // WR-613: live per-endpoint batch merge rows.
     const isBatchStats = pathname === "/batch-stats";
+    // WR-699: manual batch merge buffer flush.
+    const isBatchFlush = pathname === "/batch/flush";
     // WR-614: live per-(tenant, endpoint) circuit-breaker rows.
     const isCircuitStats = pathname === "/circuit-stats";
     // WR-615: live per-endpoint auto-disable rows.
@@ -18692,6 +18717,77 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // payload is not exposed and the batch knobs are not read
       // back. Read-only, no audit event.
       respondJson(res, 200, { stats: queue.getBatchStats() });
+      return;
+    }
+    if (isBatchFlush) {
+      // WR-699: POST /batch/flush — flush the batch merge buffers
+      // now, ahead of the window (the action counterpart of the
+      // WR-539 GET /batch-config knobs and the WR-613 GET
+      // /batch-stats buffered counts, mirroring POST /probe/trigger).
+      // The shared operator authentication above already ran (404
+      // when no operator credential is configured — fail closed; 403
+      // on a bad/missing bearer; WR-82 admin scope for the mutating
+      // method; 405 for non-POST via the registry). The body is
+      // `{ endpoint? }` only: absent flushes every endpoint holding
+      // buffered items, present flushes just that one; an empty or
+      // non-string endpoint is a 400. Batching itself unconfigured
+      // is a 404 with the WR-539 phrase, and an endpoint with no
+      // batch-stats row is a distinct 404 (the queue's RangeError
+      // mapped, without enumerating the known endpoints) with zero
+      // flushes. Each flushed batch goes through the collector's
+      // existing onFlush path — merged item queued, delivery still
+      // asynchronous, `batch_flushed` audited per batch like a
+      // window expiry (no double-logging here). The trigger itself
+      // audits `batch_flush_triggered` with the flushed total and
+      // the operator keyId, including all-zero results, so a manual
+      // flush is always attributable and distinguishable from a
+      // window expiry. The response is `{ results }` verbatim:
+      // endpoint/flushed only — the counts say what left the
+      // buffers, never that delivery succeeded.
+      let body: Record<string, unknown>;
+      try {
+        const raw = (await readRawBody(req, maxBodyBytes)).toString("utf8");
+        body = raw.trim() === "" ? {} : JSON.parse(raw);
+      } catch (err) {
+        if (err instanceof BodyTooLargeError) {
+          respondJson(res, 413, { error: "request body too large" });
+          return;
+        }
+        respondJson(res, 400, { error: "invalid JSON body" });
+        return;
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        respondJson(res, 400, { error: "body must be a JSON object" });
+        return;
+      }
+      const { endpoint } = body;
+      if (
+        endpoint !== undefined &&
+        (typeof endpoint !== "string" || endpoint.length === 0)
+      ) {
+        respondJson(res, 400, { error: "endpoint must be a non-empty string" });
+        return;
+      }
+      let results: Array<{ endpoint: string; flushed: number }> | null | undefined;
+      try {
+        results = server.flushBatchBuffers?.(endpoint);
+      } catch (err) {
+        if (err instanceof RangeError) {
+          respondJson(res, 404, { error: "batch endpoint is not known" });
+          return;
+        }
+        throw err;
+      }
+      if (results === null || results === undefined) {
+        respondJson(res, 404, { error: "batching is not configured" });
+        return;
+      }
+      opts.auditLog.append({
+        event: "batch_flush_triggered",
+        keyId: operatorKeyId,
+        flushed: results.reduce((sum, r) => sum + r.flushed, 0),
+      });
+      respondJson(res, 200, { results });
       return;
     }
     if (isCircuitStats) {
@@ -27850,6 +27946,20 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   // method.
   server.getBatchConfig = (): { windowMs: number; maxBatchSize: number } | undefined =>
     queue.getBatchConfig();
+
+  // WR-699: manual batch merge buffer flush. Always set (like
+  // getBatchConfig above); `null` when batching was never configured,
+  // so the operator route 404s with the WR-539 phrase, and a live
+  // `setBatchConfig` enable (WR-450) flips it to a working flush with
+  // no remount. An unknown endpoint throws the queue's RangeError
+  // before anything is flushed. The flush itself is the collector's
+  // existing onFlush path verbatim — merged items queued,
+  // `batch_flushed` audited per batch; this layer appends no audit
+  // line (the route appends the batch_flush_triggered trigger line).
+  server.flushBatchBuffers = (
+    endpoint?: string
+  ): Array<{ endpoint: string; flushed: number }> | null =>
+    queue.flushBatchBuffers(endpoint);
 
   // WR-309: outbound keep-alive pool cap / idle-timeout runtime
   // revision. The method is always set (like setDedupWindow above).

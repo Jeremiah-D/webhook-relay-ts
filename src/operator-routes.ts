@@ -1557,6 +1557,27 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON batch stats snapshot (stats).",
   },
   {
+    path: "/batch/flush",
+    pattern: exact("/batch/flush"),
+    methods: ["POST"],
+    summary: "Manually flush the batch merge buffers",
+    description:
+      "WR-699: flush the batch merge buffers immediately, ahead of the windowMs merge window (admin scope) — the action counterpart of the read-only GET /batch-config knobs (WR-539) and GET /batch-stats buffered counts (WR-613). For the downstream cutover/maintenance moment: instead of waiting for the window to expire (or stopping the process) while settlement notifications sit buffered, drain the buffers now. With no endpoint in the body every endpoint holding buffered items is flushed; with one, only that endpoint. Each flushed group becomes one merged delivery queued through the existing onFlush path — delivery itself stays asynchronous, so the flushed counts say what left the buffers, never that delivery succeeded — and is audited as batch_flushed like a window expiry, while the trigger audits batch_flush_triggered with the flushed total and the operator keyId (including all-zero results) so manual flushes stay distinguishable. 404 when batching is not configured, and a distinct 404 when the named endpoint has no batch-stats row (zero flushes, the known endpoints are not enumerated); an empty endpoint is a 400. The windowMs/maxBatchSize knobs stay programmatic via setBatchConfig — batching cannot be enabled or revised over HTTP.",
+    okDescription:
+      "{ results: [{ endpoint, flushed }] } — one row per flushed endpoint, flushed being its pre-flush buffered count.",
+    requestBody: {
+      description:
+        "Optional: flush only this endpoint's buffer. Omit (or send an empty body) to flush every endpoint holding buffered items.",
+      required: [],
+      properties: {
+        endpoint: {
+          type: "string",
+          description: "Endpoint whose merge buffer to flush now; omit to flush all of them.",
+        },
+      },
+    },
+  },
+  {
     path: "/circuit-stats",
     pattern: exact("/circuit-stats"),
     methods: ["GET"],

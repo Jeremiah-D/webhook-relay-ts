@@ -15203,7 +15203,17 @@ themselves — per-endpoint `batches` flushed, `events` merged, and the
 (no 404) while batching is not configured, so how much traffic a window
 is holding is visible without in-process access (read-only, no audit
 event; the delivery payload is not exposed and the window/cap knobs are
-not read back — those stay on `GET /batch-config`, WR-539).
+not read back — those stay on `GET /batch-config`, WR-539). The buffers
+can also be drained on demand (WR-699): `POST /batch/flush` (admin
+scope) with an optional `{ endpoint }` body flushes every endpoint
+holding buffered items — or just the named one — immediately, ahead of
+the merge window, and answers `{ results: [{ endpoint, flushed }] }`
+(the counts say what left the buffers; delivery stays asynchronous);
+each flushed batch is audited as `batch_flushed` like a window expiry,
+the trigger itself audits `batch_flush_triggered` with the flushed
+total and the operator keyId (including all-zero results), 404 when
+batching is unconfigured and a distinct 404 for an endpoint with no
+batch-stats row.
 
 WR-400: the flush observer is revisable live via
 `server.reviseBatchCallback(cb)` (and `RetryQueue.reviseBatchCallback(cb)`
