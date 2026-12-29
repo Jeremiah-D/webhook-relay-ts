@@ -2067,6 +2067,27 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON downstream probe stats rows (stats).",
   },
   {
+    path: "/probe/trigger",
+    pattern: exact("/probe/trigger"),
+    methods: ["POST"],
+    summary: "Manually run one downstream health-probe round",
+    description:
+      "WR-698: run one downstream health-probe round immediately, outside the intervalMs schedule (admin scope) — the action counterpart of the read-only GET /probe cadence knobs (WR-529), GET /probe-endpoints-config target list (WR-575), and GET /probe-stats counters (WR-655). For the downstream-just-repaired moment: instead of waiting for the next scheduled round while consecutiveFailures keeps climbing, probe now and read the verdict in the response. With no endpoint in the body every configured endpoint is probed in configured order; with one, only that endpoint. The round is the prober's existing runRound — outcomes land in the same success/failure/consecutiveFailures counters and probe_failed / probe_recovered audits as a scheduled round, the schedule itself is not disturbed, and the trigger audits probe_round_triggered with the probed/ok counts and the operator keyId (including all-failure rounds) so manual rounds stay distinguishable. 404 when downstream probing is not configured, and a distinct 404 when the named endpoint is not probed (zero probes run, the configured target list is not enumerated); an empty endpoint is a 400. The intervalMs/timeoutMs/method knobs and the target list stay programmatic via reviseProbe / reviseProbeEndpoints — probing cannot be enabled or revised over HTTP.",
+    okDescription:
+      "{ results: [{ endpoint, ok }] } — one row per probed endpoint, in configured order.",
+    requestBody: {
+      description:
+        "Optional: probe only this endpoint. Omit (or send an empty body) to probe every configured endpoint.",
+      required: [],
+      properties: {
+        endpoint: {
+          type: "string",
+          description: "Probed endpoint URL to check now; omit to probe all of them.",
+        },
+      },
+    },
+  },
+  {
     path: "/quota-stats",
     pattern: exact("/quota-stats"),
     methods: ["GET"],

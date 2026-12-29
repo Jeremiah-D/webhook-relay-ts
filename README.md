@@ -1719,7 +1719,16 @@ reliability primitives that matter for any signed-payload pipeline.
   reads zero rows with no `lastProbeAtMs`. Counters only: no cadence
   knobs and no probe-target config beyond the endpoint each row
   names, reading triggers no probe round, and counters are never
-  reset by reading. The
+  reset by reading. A round can also be run on demand
+  (WR-698): `POST /probe/trigger` (admin scope) with an optional
+  `{ endpoint }` body probes every configured endpoint — or just the
+  named one — immediately, outside the `intervalMs` schedule, and
+  answers `{ results: [{ endpoint, ok }] }`; outcomes land in the
+  same counters and `probe_failed` / `probe_recovered` audits as a
+  scheduled round, the trigger itself audits `probe_round_triggered`
+  with the probed/ok counts and the operator keyId, 404 when probing
+  is unconfigured and a distinct 404 for an endpoint that is not
+  probed. The
   circuit breaker keeps its own per-endpoint state, so a re-added
   endpoint starts with fresh probe stats while its breaker state follows
   the old value. An illegal patch throws `RangeError` and leaves the

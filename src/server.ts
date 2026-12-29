@@ -7454,6 +7454,27 @@ export interface RelayServer extends Server {
    */
   getProbeConfig?: () => ProbeConfig | undefined;
   /**
+   * WR-698: run one downstream health-probe round immediately,
+   * outside the `intervalMs` schedule — the operator action behind
+   * `POST /probe/trigger`, for the downstream-just-repaired (or
+   * probe-targets-just-revised) moment when waiting for the next
+   * scheduled round is the only alternative. With no `endpoint`
+   * every configured endpoint is probed in configured order; with
+   * one, only that endpoint. The schedule is not disturbed, and
+   * outcomes land in the same counters and `probe_failed` /
+   * `probe_recovered` audit channel as a scheduled round (no
+   * double-logging; the route appends the `probe_round_triggered`
+   * trigger line itself). Resolves the per-endpoint
+   * `{ endpoint, ok }` results; `undefined` when downstream probing
+   * was never configured; rejects `RangeError` for an endpoint that
+   * is not probed (nothing is probed then). Always set. The cadence
+   * knobs and target list stay programmatic via `reviseProbe` /
+   * `reviseProbeEndpoints` — this only runs a round.
+   */
+  triggerProbeRound?: (
+    endpoint?: string
+  ) => Promise<{ endpoint: string; ok: boolean }[] | undefined>;
+  /**
    * WR-356: revise the live probed endpoint list at runtime (`add`
    * endpoints to start probing, `remove` endpoints to stop probing;
    * partial — omitted fields keep their live values). A newly added
@@ -12355,6 +12376,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/syslog-sink-stats" ||
     // WR-655: live per-endpoint downstream probe rows (stats).
     pathname === "/probe-stats" ||
+    // WR-698: manual downstream probe round trigger (POST-only).
+    pathname === "/probe/trigger" ||
     // WR-656: live per-(tenant, endpoint) quota delay counters (stats).
     pathname === "/quota-stats" ||
     // WR-657: live per-endpoint compression byte savings (stats).
@@ -16370,6 +16393,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isSyslogSinkStats = pathname === "/syslog-sink-stats";
     // WR-655: live per-endpoint downstream probe rows.
     const isProbeStats = pathname === "/probe-stats";
+    // WR-698: manual downstream probe round trigger.
+    const isProbeTrigger = pathname === "/probe/trigger";
     // WR-656: live per-(tenant, endpoint) quota delay counters.
     const isQuotaStats = pathname === "/quota-stats";
     // WR-657: live per-endpoint compression byte savings.
@@ -21217,6 +21242,78 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { stats: queue.getProbeStats() });
+      return;
+    }
+    if (isProbeTrigger) {
+      // WR-698: POST /probe/trigger — run one downstream health-probe
+      // round immediately, outside the intervalMs schedule (the
+      // action counterpart of the WR-529 / WR-575 config read-backs
+      // and the WR-655 counter table, mirroring POST
+      // /stale-pause/sweep). The shared operator authentication above
+      // already ran (404 when no operator credential is configured —
+      // fail closed; 403 on a bad/missing bearer; WR-82 admin scope
+      // for the mutating method; 405 for non-POST via the registry).
+      // The body is `{ endpoint? }` only: absent probes every
+      // configured endpoint, present probes just that one; an empty
+      // or non-string endpoint is a 400. Probing itself unconfigured
+      // is a 404 with the WR-655 phrase, and an endpoint that is not
+      // probed is a distinct 404 (the prober's RangeError mapped,
+      // without enumerating the configured target list) with zero
+      // probes run. The round is the prober's existing runRound —
+      // same counters, circuit-breaker feed, and probe_failed /
+      // probe_recovered audits as a scheduled round (no
+      // double-logging here), and the schedule is not disturbed.
+      // The trigger itself audits `probe_round_triggered` with the
+      // probed / ok counts and the operator keyId, including
+      // all-failure rounds, so a manual round is always attributable
+      // and distinguishable from a scheduled one. The response is
+      // `{ results }` verbatim: endpoint/ok only — no cadence knobs
+      // and no probe-request detail.
+      let body: Record<string, unknown>;
+      try {
+        const raw = (await readRawBody(req, maxBodyBytes)).toString("utf8");
+        body = raw.trim() === "" ? {} : JSON.parse(raw);
+      } catch (err) {
+        if (err instanceof BodyTooLargeError) {
+          respondJson(res, 413, { error: "request body too large" });
+          return;
+        }
+        respondJson(res, 400, { error: "invalid JSON body" });
+        return;
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        respondJson(res, 400, { error: "body must be a JSON object" });
+        return;
+      }
+      const { endpoint } = body;
+      if (
+        endpoint !== undefined &&
+        (typeof endpoint !== "string" || endpoint.length === 0)
+      ) {
+        respondJson(res, 400, { error: "endpoint must be a non-empty string" });
+        return;
+      }
+      let results: { endpoint: string; ok: boolean }[] | undefined;
+      try {
+        results = await server.triggerProbeRound?.(endpoint);
+      } catch (err) {
+        if (err instanceof RangeError) {
+          respondJson(res, 404, { error: "probe endpoint is not configured" });
+          return;
+        }
+        throw err;
+      }
+      if (results === undefined) {
+        respondJson(res, 404, { error: "downstream probing is not configured" });
+        return;
+      }
+      opts.auditLog.append({
+        event: "probe_round_triggered",
+        keyId: operatorKeyId,
+        probed: results.length,
+        ok: results.filter((r) => r.ok).length,
+      });
+      respondJson(res, 200, { results });
       return;
     }
     if (isQuotaStats) {
@@ -28085,6 +28182,24 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   if (queue.getProbeConfig() !== undefined) {
     server.getProbeConfig = (): ProbeConfig => queue.getProbeConfig()!;
   }
+
+  // WR-698: manual downstream probe round. Always set (like
+  // reviseProbe above); `undefined` when probing was never
+  // configured, so the operator route 404s with the WR-655 phrase,
+  // and a live `reviseProbeEndpoints` enable (WR-466) flips it to a
+  // working trigger with no remount. An unknown endpoint rejects
+  // with the prober's RangeError before anything is probed. The
+  // round itself is runRound verbatim — counters, breaker feed, and
+  // probe_failed / probe_recovered audits are the scheduled round's
+  // own; this layer appends no audit line (the route appends the
+  // probe_round_triggered trigger line).
+  server.triggerProbeRound = async (
+    endpoint?: string
+  ): Promise<{ endpoint: string; ok: boolean }[] | undefined> => {
+    const prober = queue.getProber();
+    if (prober === undefined) return undefined;
+    return prober.runRound(endpoint);
+  };
 
   // WR-356: downstream probe endpoint list runtime revision. The
   // method is always set. WR-466: with probing unconfigured the same
