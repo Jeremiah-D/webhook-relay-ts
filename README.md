@@ -5319,7 +5319,17 @@ const server = createRelayServer({
   period passes, the next dispatch goes to the primary; its first outcome
   alone decides (success keeps it, failure re-switches immediately). With
   `autoFailback: false` the relay stays on the standby until
-  `queue.resetFailover(endpoint)` moves it back manually.
+  `queue.resetFailover(endpoint)` moves it back manually. That manual
+  reset is also operator-reachable out of process (WR-697):
+  `POST /failover/reset` with `{ endpoint }` (admin scope) returns
+  `{ endpoint, activeTarget, switched }` — `switched: false`, with no
+  audit event, when the endpoint was already on its primary, while a
+  real move is audited as `failover_switched` with reason `manual`
+  and lands in `GET /failover-switch-stats` as its own
+  standby → primary row; 404 when failover was never configured, and
+  a distinct 404 when the endpoint has no failover config. Only ever
+  back to the primary — no switch onto a chosen standby, no
+  all-endpoints reset, and the thresholds stay programmatic.
 - **Observability** — every switch is audited as `failover_switched`
   (`endpoint` = logical endpoint, `from`/`to`, `reason` =
   `circuit_open`/`failure_threshold`/`failback`/`manual`) and counted in

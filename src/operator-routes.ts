@@ -2110,6 +2110,26 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     ],
   },
   {
+    path: "/failover/reset",
+    pattern: exact("/failover/reset"),
+    methods: ["POST"],
+    summary: "Manually return one endpoint to its primary target",
+    description:
+      "WR-697: manually reset one endpoint's failover back to its primary (admin scope) — the action counterpart of the read-only GET /failover thresholds (WR-517), GET /failover-stats activeTarget table (WR-612), and GET /failover-switch-stats per-edge counters (WR-684). With autoFailback off the relay otherwise stays on the standby until in-process queue.resetFailover(endpoint) runs; this route is that call out of process, for the primary-repaired moment. Only the named endpoint moves — there is no all-endpoints reset and no way to switch onto a chosen standby, only back to the primary. A real move is audited as failover_switched with reason \"manual\" (and lands in the WR-684 per-edge counters as its own standby-to-primary row); an endpoint already on its primary answers switched: false with no audit event. The reset also clears any pending failback canary and the consecutive-failure streak. 404 when failover was never configured, and a distinct 404 when the endpoint has no failover config — enabling failover needs a restart, never an HTTP call; the failureThreshold/autoFailback/failbackIntervalMs knobs stay programmatic via reviseFailover.",
+    okDescription:
+      "{ endpoint, activeTarget, switched } — activeTarget is the primary after the reset; switched is false when the endpoint was already on its primary.",
+    requestBody: {
+      description: "The one endpoint to return to its primary target.",
+      required: ["endpoint"],
+      properties: {
+        endpoint: {
+          type: "string",
+          description: "Logical endpoint URL whose failover is reset to its primary.",
+        },
+      },
+    },
+  },
+  {
     path: "/proxy-health",
     pattern: exact("/proxy-health"),
     methods: ["GET"],

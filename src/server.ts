@@ -9677,6 +9677,26 @@ export interface RelayServer extends Server {
    */
   getFailoverConfig?: (endpoint: string) => FailoverEndpointConfig | undefined;
   /**
+   * WR-697: manually return `endpoint` to its primary target at
+   * runtime — the operator action behind `POST /failover/reset`, and
+   * with `autoFailback: false` the only way back off a standby short
+   * of in-process `queue.resetFailover(endpoint)`. Clears any pending
+   * failback canary and the consecutive-failure streak. Returns
+   * `{ activeTarget, switched }` — `activeTarget` is the primary
+   * after the reset, `switched` is false when the endpoint was
+   * already on its primary (a silent no-op, no audit event). A real
+   * move is audited as `failover_switched` with reason `"manual"`
+   * through the queue's switch wrapper, which cannot be bypassed;
+   * the reset itself appends no second audit line. `undefined` when
+   * failover was never configured, `null` when it is configured but
+   * `endpoint` has no failover config — the two 404s stay distinct.
+   * Always set. Only ever moves back to the primary: there is no
+   * switch-onto-a-chosen-standby and no all-endpoints reset.
+   */
+  resetFailover?: (
+    endpoint: string
+  ) => { activeTarget: string; switched: boolean } | null | undefined;
+  /**
    * WR-366: live-redirect the failover-switch observer at runtime
    * — no restart. Replaces the operator callback the server
    * forwards each switch to, after the switch itself is audited as
@@ -12411,6 +12431,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/replay-egress" ||
     // WR-517: live per-endpoint failover config snapshot.
     pathname === "/failover" ||
+    // WR-697: manual failover reset to primary (POST-only).
+    pathname === "/failover/reset" ||
     // WR-518: live outbound proxy health snapshot.
     pathname === "/proxy-health" ||
     // WR-519: live per-endpoint phase timeout budgets snapshot.
@@ -16393,6 +16415,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isReplayIdempotencyStats = pathname === "/replay-idempotency-stats";
     const isReplayEgress = pathname === "/replay-egress";
     const isFailover = pathname === "/failover";
+    // WR-697: manual failover reset to primary.
+    const isFailoverReset = pathname === "/failover/reset";
     const isProxyHealth = pathname === "/proxy-health";
     const isPhaseTimeouts = pathname === "/phase-timeouts";
     const isUsage = pathname === "/usage";
@@ -22164,6 +22188,54 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, config);
+      return;
+    }
+    if (isFailoverReset) {
+      // WR-697: `POST` manually returns one endpoint to its primary
+      // target (admin scope via the registry's method convention;
+      // non-POST is the registry's 405 above). The body is
+      // `{ endpoint }` only — no all-endpoints reset, no switch onto
+      // a chosen standby. Failover never configured and an endpoint
+      // without failover config are distinct 404s; an endpoint
+      // already on its primary answers `switched: false` and stays
+      // silent in the audit log, while a real move is audited as
+      // `failover_switched` reason `"manual"` by the queue's switch
+      // wrapper — the trigger appends no second audit line.
+      let body: Record<string, unknown>;
+      try {
+        const raw = (await readRawBody(req, maxBodyBytes)).toString("utf8");
+        body = raw.trim() === "" ? {} : JSON.parse(raw);
+      } catch (err) {
+        if (err instanceof BodyTooLargeError) {
+          respondJson(res, 413, { error: "request body too large" });
+          return;
+        }
+        respondJson(res, 400, { error: "invalid JSON body" });
+        return;
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        respondJson(res, 400, { error: "body must be a JSON object" });
+        return;
+      }
+      const { endpoint } = body;
+      if (typeof endpoint !== "string" || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint must be a non-empty string" });
+        return;
+      }
+      const result = server.resetFailover?.(endpoint);
+      if (result === undefined) {
+        respondJson(res, 404, { error: "failover is not configured" });
+        return;
+      }
+      if (result === null) {
+        respondJson(res, 404, { error: "failover is not configured for endpoint" });
+        return;
+      }
+      respondJson(res, 200, {
+        endpoint,
+        activeTarget: result.activeTarget,
+        switched: result.switched,
+      });
       return;
     }
     if (isProxyHealth) {
@@ -31854,6 +31926,28 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   // `undefined` for endpoints without failover config.
   server.getFailoverConfig = (endpoint: string): FailoverEndpointConfig | undefined =>
     queue.getFailoverConfig(endpoint);
+
+  // WR-697: manual failover reset to primary. Always set (like
+  // getFailoverConfig above); `undefined` when failover was never
+  // configured and `null` when the endpoint has no failover config,
+  // so the operator route's two 404s stay distinct. `switched` is
+  // judged from the live activeTarget before the reset — already on
+  // the primary is a silent no-op. A real move is audited as
+  // `failover_switched` reason `"manual"` by the queue's switch
+  // wrapper (unbypassable); this layer appends no audit line of its
+  // own, so a zero-move reset leaves no trace, matching the WR-684
+  // per-edge counters.
+  server.resetFailover = (
+    endpoint: string
+  ): { activeTarget: string; switched: boolean } | null | undefined => {
+    if (!queue.failoverConfigured()) return undefined;
+    const before = queue.getFailoverStats().find((row) => row.endpoint === endpoint);
+    if (before === undefined) return null;
+    const switched = before.activeTarget !== before.targets[0];
+    queue.resetFailover(endpoint);
+    const after = queue.getFailoverStats().find((row) => row.endpoint === endpoint);
+    return { activeTarget: after?.activeTarget ?? before.targets[0], switched };
+  };
 
   // WR-366: live failover-switch callback replacement. Only the
   // server-side operator-callback cell moves — the queue's own
