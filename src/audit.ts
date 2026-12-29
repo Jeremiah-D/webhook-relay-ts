@@ -1380,6 +1380,18 @@ export class AuditLog {
   }
 
   /**
+   * WR-701: whether per-tenant audit retention (WR-209) was configured
+   * at construction — i.e. the retention lookup is assembled. Read-only
+   * predicate so the HTTP layer (`POST /audit/prune`) can distinguish
+   * "retention unconfigured" (404) from "configured, nothing expired"
+   * (200 with all-zero counts) without running a prune. It reveals
+   * nothing about the configured day counts themselves.
+   */
+  auditRetentionConfigured(): boolean {
+    return this.retentionDaysFor !== undefined;
+  }
+
+  /**
    * WR-209: prune live-file entries past their tenant's retention
    * (tenant override, else the global default). Returns the prune
    * counts; when at least one entry is pruned, the live file is

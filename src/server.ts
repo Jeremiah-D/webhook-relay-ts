@@ -563,7 +563,7 @@ import {
   type Ed25519OutboundKeyConfig,
 } from "./outbound-ed25519.ts";
 import type { KeyObject } from "node:crypto";
-import type { AuditLog } from "./audit.ts";
+import type { AuditLog, AuditPruneResult } from "./audit.ts";
 import { DeliveryEventArchiver } from "./event-archive.ts";
 import {
   ArchiveS3Offloader,
@@ -7606,6 +7606,32 @@ export interface RelayServer extends Server {
     { proxyUrl: string; ok: boolean }[] | undefined
   >;
   /**
+   * WR-701: run one audit-retention prune immediately — the operator
+   * action behind `POST /audit/prune`, the action counterpart of the
+   * read-only `GET /audit` / `GET /audit/verify` surfaces. Retention
+   * (WR-209) is operator-driven with no background sweep timer, and
+   * the library prune previously had no caller outside the process,
+   * so a deployment that configured `auditRetention` on its
+   * `AuditLog` had no way to actually execute the prune. This calls
+   * `opts.auditLog.pruneExpiredAuditEntries()` verbatim with no
+   * `nowMs` override (the wall clock decides expiry — a future
+   * timestamp must never mass-expire entries): expired live-file
+   * entries drop per their tenant's retention, survivors re-chain
+   * from genesis so chain verification stays clean, malformed /
+   * unparseable-`ts` lines are kept fail-closed, sealed segments are
+   * never touched, and a run that drops at least one entry appends
+   * the library's counts-only `audit_pruned` event (this layer
+   * appends no audit line; the route appends the
+   * `audit_prune_triggered` trigger line). Returns the
+   * `AuditPruneResult` counts — all zeros when configured with
+   * nothing expired — or `null` when audit retention was never
+   * configured, so the operator route 404s instead of reporting a
+   * misleading zero prune. Always set. The retention configuration
+   * itself (`defaultDays` / `tenants`) stays construction-time on
+   * the `AuditLog`; there is no dry-run form.
+   */
+  pruneAuditLog?: () => AuditPruneResult | null;
+  /**
    * WR-359: revise the live outbound endpoint health scoring knobs at
    * runtime (`ewmaAlpha` / `maxLatencySamples` / `sloMs` /
    * `successWeight` / `latencyWeight` / `circuitOpenPenalty` /
@@ -12164,6 +12190,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname.startsWith("/dead-letter/") ||
     pathname === "/audit" ||
     pathname === "/audit/verify" ||
+    // WR-701: manual audit-retention prune (POST-only).
+    pathname === "/audit/prune" ||
     pathname === "/latency" ||
     pathname === "/slo-risk" ||
     // WR-535: live SLO-breach prediction config (the five knobs).
@@ -16146,6 +16174,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isApproveRequest = pathname === "/dead-letter/replay/approve-request";
     const isAudit = pathname === "/audit";
     const isAuditVerify = pathname === "/audit/verify";
+    // WR-701: manual audit-retention prune trigger.
+    const isAuditPrune = pathname === "/audit/prune";
     const isLatency = pathname === "/latency";
     // WR-127: one-shot per-endpoint maintenance windows.
     const isMaintenanceWindows = pathname === "/maintenance/windows";
@@ -23195,6 +23225,47 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       });
       return;
     }
+    if (isAuditPrune) {
+      // WR-701: POST /audit/prune — run one audit-retention prune
+      // immediately (the action counterpart of the read-only GET
+      // /audit and GET /audit/verify surfaces). Retention is
+      // operator-driven with no background sweep timer, and the
+      // library prune had no caller outside the process, so a
+      // configured retention never actually executed. The shared
+      // operator authentication above already ran (404 when no
+      // operator credential is configured — fail closed; 403 on a
+      // bad/missing bearer; WR-82 admin scope for the mutating
+      // method; 405 for non-POST via the registry). No body
+      // parameters: the prune runs against the wall clock (no nowMs
+      // override — a future timestamp must never mass-expire
+      // entries) and there is no dry-run form. Retention itself
+      // unconfigured is a 404; configured with nothing expired is a
+      // 200 with all-zero counts. The prune is the library's
+      // pruneExpiredAuditEntries verbatim — survivors re-chain from
+      // genesis, malformed / unparseable-ts lines are kept
+      // fail-closed, sealed segments are never touched, and a run
+      // that drops at least one entry appends the library's
+      // counts-only audit_pruned event (no double-logging here).
+      // The trigger itself audits `audit_prune_triggered` with the
+      // pruned total and the operator keyId, including zero-prune
+      // runs (where the library appends nothing), so a manual prune
+      // is always attributable and distinguishable from a library
+      // call. The response is the AuditPruneResult counts only —
+      // never any entry content. The retention configuration
+      // (defaultDays / tenants) stays construction-time.
+      const result = server.pruneAuditLog?.() ?? null;
+      if (result === null) {
+        respondJson(res, 404, { error: "audit retention is not configured" });
+        return;
+      }
+      opts.auditLog.append({
+        event: "audit_prune_triggered",
+        keyId: operatorKeyId,
+        pruned: result.pruned,
+      });
+      respondJson(res, 200, result);
+      return;
+    }
     if (deliveryMatch) {
       // Per-trace delivery lifecycle snapshot (WR-43): aggregates the
       // audit trail for one trace ID into {state, timeline, attempts,
@@ -28516,6 +28587,23 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     if (proxyHealthMonitor === undefined) return undefined;
     const results = await proxyHealthMonitor.runRound();
     return results.map((r) => ({ proxyUrl: redactProxyUrl(r.proxyUrl), ok: r.ok }));
+  };
+
+  // WR-701: manual audit-retention prune. Always set (like
+  // triggerProxyHealthRound above); `null` when audit retention was
+  // never configured on the AuditLog, so the operator route 404s
+  // instead of reporting a misleading zero prune — the
+  // auditRetentionConfigured() predicate is what distinguishes
+  // unconfigured from configured-with-nothing-expired (all-zero
+  // counts). The prune itself is pruneExpiredAuditEntries verbatim
+  // with no nowMs override (wall clock only) — survivors re-chain
+  // from genesis, sealed segments untouched, and the library's own
+  // counts-only audit_pruned event fires when at least one entry
+  // drops; this layer appends no audit line (the route appends the
+  // audit_prune_triggered trigger line).
+  server.pruneAuditLog = (): AuditPruneResult | null => {
+    if (!opts.auditLog.auditRetentionConfigured()) return null;
+    return opts.auditLog.pruneExpiredAuditEntries();
   };
 
   // WR-359: outbound endpoint health scoring knob runtime revision.

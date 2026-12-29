@@ -995,7 +995,15 @@ reliability primitives that matter for any signed-payload pipeline.
   cut), and appends an `audit_pruned` event carrying only per-tenant
   prune counts, never entry content. Sealed segments are immutable
   compliance archives and are never pruned; pruning is operator-driven
-  (no background sweep timer for the audit log).
+  (no background sweep timer for the audit log). A prune can be run on
+  demand from outside the process (WR-701): `POST /audit/prune` (admin
+  scope, no body parameters) executes one prune against the wall clock
+  and answers `{ pruned, prunedByTenant, prunedWithoutTenant }` counts
+  only, the trigger itself audits `audit_prune_triggered` with the
+  pruned total and the operator keyId (including zero-prune runs), and
+  it 404s when audit retention is not configured; the retention
+  configuration itself stays construction-time (no HTTP revision, no
+  `nowMs` override, no dry-run).
 - `src/secret-scan.ts` — payload secret-leak detection and alerting (WR-183):
   `SecretScanner` scans inbound payloads and audit-persisted payloads for
   well-known secret shapes (`AKIA…`/`AKID…`, `ghp_`/`gho_`, `sk_live_`/

@@ -40,6 +40,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/dead-letter/auto-replay/trigger", ["POST"]],
   ["/audit", ["GET"]],
   ["/audit/verify", ["GET"]],
+  ["/audit/prune", ["POST"]],
   ["/latency", ["GET"]],
   ["/maintenance/windows", ["GET", "POST", "PATCH", "DELETE"]],
   ["/maintenance/windows/clear", ["POST"]],

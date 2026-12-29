@@ -368,6 +368,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON tamper-evidence report (`{ ok, ... }`).",
   },
   {
+    path: "/audit/prune",
+    pattern: exact("/audit/prune"),
+    methods: ["POST"],
+    summary: "Manually prune expired audit log entries",
+    description:
+      "WR-701: run one audit-retention prune immediately (admin scope) — the action counterpart of the read-only GET /audit and GET /audit/verify surfaces. Retention (WR-209) is operator-driven with no background sweep timer, and until now the library prune had no caller outside the process, so a deployment that configured auditRetention had no way to actually execute the prune and the live audit file grew without bound. No body parameters: the prune runs against the wall clock (a nowMs override would let a future timestamp mass-expire entries) and there is no dry-run preview. Expired live-file entries drop per their tenant's retention (override beats the global default), survivors are re-chained from genesis so GET /audit/verify stays clean across the cut, malformed / unparseable-ts lines are kept fail-closed, and sealed segments are never touched. A run that drops at least one entry appends the library's counts-only audit_pruned event; the trigger itself audits audit_prune_triggered with the pruned total and the operator keyId, including zero-prune runs, so manual prunes stay distinguishable from library calls. 404 when audit retention is not configured; configured with nothing expired answers all-zero counts. The retention configuration itself (defaultDays / tenants) stays construction-time — it cannot be changed over HTTP, and no background timer is added.",
+    okDescription:
+      "{ pruned, prunedByTenant, prunedWithoutTenant } — counts only, never any entry content.",
+  },
+  {
     path: "/latency",
     pattern: exact("/latency"),
     methods: ["GET"],
