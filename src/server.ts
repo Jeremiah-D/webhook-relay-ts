@@ -637,6 +637,7 @@ import type { ProbeAuditEvent, ProbeConfig, ProbeEndpointsRevision, ProbeOptions
 import {
   DEFAULT_PROXY_HEALTH_CONFIG,
   ProxyHealthMonitor,
+  redactProxyUrl,
   type ProxyHealthAuditEvent,
   type ProxyHealthConfig,
   type ProxyHealthOptions,
@@ -7580,6 +7581,31 @@ export interface RelayServer extends Server {
    */
   getProxyHealthConfig?: () => ProxyHealthConfig | undefined;
   /**
+   * WR-700: run one outbound proxy health probe round immediately,
+   * outside the `intervalMs` schedule — the operator action behind
+   * `POST /proxy-health/trigger`, for the proxy-just-repaired (or
+   * probe-knobs-just-revised) moment when waiting for the next
+   * scheduled round is the only alternative while `healthy: false`
+   * keeps traffic degraded off the proxy. Every tracked proxy is
+   * probed in first-tracked order (no single-proxy form — a proxy
+   * URL never travels in a request body, so credentials cannot land
+   * in request logs); the schedule is not disturbed, and outcomes
+   * land in the same success/failure/consecutiveFailures counters
+   * and `proxy_recovered` / `proxy_unhealthy` audit channel as a
+   * scheduled round (no double-logging; the route appends the
+   * `proxy_health_round_triggered` trigger line itself). Resolves
+   * the per-proxy `{ proxyUrl, ok }` results with each `proxyUrl`
+   * userinfo-stripped via `redactProxyUrl` (the same redaction
+   * boundary as the stats rows — credentials never leave the
+   * process); an empty array when probing is configured but no
+   * proxy is tracked yet; `undefined` when proxy health was never
+   * configured. Always set. The three knobs stay programmatic via
+   * `reviseProxyHealth` — this only runs a round.
+   */
+  triggerProxyHealthRound?: () => Promise<
+    { proxyUrl: string; ok: boolean }[] | undefined
+  >;
+  /**
    * WR-359: revise the live outbound endpoint health scoring knobs at
    * runtime (`ewmaAlpha` / `maxLatencySamples` / `sloMs` /
    * `successWeight` / `latencyWeight` / `circuitOpenPenalty` /
@@ -12481,6 +12507,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/failover/reset" ||
     // WR-518: live outbound proxy health snapshot.
     pathname === "/proxy-health" ||
+    // WR-700: manual outbound proxy health probe round (POST-only).
+    pathname === "/proxy-health/trigger" ||
     // WR-519: live per-endpoint phase timeout budgets snapshot.
     pathname === "/phase-timeouts" ||
     pathname === "/usage" ||
@@ -16468,6 +16496,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-697: manual failover reset to primary.
     const isFailoverReset = pathname === "/failover/reset";
     const isProxyHealth = pathname === "/proxy-health";
+    // WR-700: manual outbound proxy health probe round trigger.
+    const isProxyHealthTrigger = pathname === "/proxy-health/trigger";
     const isPhaseTimeouts = pathname === "/phase-timeouts";
     const isUsage = pathname === "/usage";
     const isOperatorAudit = pathname === "/operator-audit";
@@ -22456,6 +22486,44 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       respondJson(res, 200, { config, stats: server.getProxyHealthStats?.() ?? [] });
       return;
     }
+    if (isProxyHealthTrigger) {
+      // WR-700: POST /proxy-health/trigger — run one outbound proxy
+      // health probe round immediately, outside the intervalMs
+      // schedule (the action counterpart of the WR-518 read-only
+      // snapshot, mirroring POST /probe/trigger). The shared operator
+      // authentication above already ran (404 when no operator
+      // credential is configured — fail closed; 403 on a bad/missing
+      // bearer; WR-82 admin scope for the mutating method; 405 for
+      // non-POST via the registry). No body parameters: every tracked
+      // proxy is probed — a single-proxy form would put a (possibly
+      // credential-bearing) proxy URL in the request body. Proxy
+      // health itself unconfigured is a 404 with the WR-518 phrase;
+      // configured with nothing tracked yet is a 200 with an empty
+      // results array. The round is the monitor's existing runRound,
+      // awaited before responding — same counters and
+      // proxy_recovered / proxy_unhealthy audits as a scheduled
+      // round (no double-logging here), and the schedule is not
+      // disturbed. The trigger itself audits
+      // `proxy_health_round_triggered` with the probed / ok counts
+      // and the operator keyId, including all-failure rounds, so a
+      // manual round is always attributable and distinguishable from
+      // a scheduled one. The response is `{ results }` with each
+      // proxyUrl userinfo-stripped — no cadence knobs and no
+      // probe-target detail.
+      const results = await server.triggerProxyHealthRound?.();
+      if (results === undefined) {
+        respondJson(res, 404, { error: "proxy health is not configured" });
+        return;
+      }
+      opts.auditLog.append({
+        event: "proxy_health_round_triggered",
+        keyId: operatorKeyId,
+        probed: results.length,
+        ok: results.filter((r) => r.ok).length,
+      });
+      respondJson(res, 200, { results });
+      return;
+    }
     if (isPhaseTimeouts) {
       // WR-519: live per-endpoint phase timeout budgets snapshot — the
       // same Record<string, PhaseTimeoutBudgets> `server.getPhaseTimeouts()`
@@ -28428,6 +28496,27 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   if (proxyHealthMonitor !== undefined) {
     server.getProxyHealthConfig = (): ProxyHealthConfig => proxyHealthMonitor!.snapshot();
   }
+
+  // WR-700: manual outbound proxy health probe round. Always set
+  // (like reviseProxyHealth above); `undefined` when proxy health
+  // was never configured, so the operator route 404s with the
+  // WR-518 phrase, and a live `reviseProxyHealth` enable (WR-479)
+  // flips it to a working trigger with no remount — the closure
+  // reads the live monitor variable. The round itself is runRound
+  // verbatim (full tracked set, no single-proxy form) — counters
+  // and proxy_recovered / proxy_unhealthy audits are the scheduled
+  // round's own; this layer appends no audit line (the route
+  // appends the proxy_health_round_triggered trigger line). Each
+  // result row's proxyUrl is userinfo-stripped via redactProxyUrl
+  // before it leaves the process, the same redaction boundary the
+  // stats rows use.
+  server.triggerProxyHealthRound = async (): Promise<
+    { proxyUrl: string; ok: boolean }[] | undefined
+  > => {
+    if (proxyHealthMonitor === undefined) return undefined;
+    const results = await proxyHealthMonitor.runRound();
+    return results.map((r) => ({ proxyUrl: redactProxyUrl(r.proxyUrl), ok: r.ok }));
+  };
 
   // WR-359: outbound endpoint health scoring knob runtime revision.
   // The method is always set (like reviseProxyHealth above). WR-448:

@@ -2440,7 +2440,16 @@ reliability primitives that matter for any signed-payload pipeline.
   (WR-518) — the same `{ config, stats }` shape
   `server.getProxyHealthConfig()` / `server.getProxyHealthStats()` return
   (404 when proxy health is not configured; proxy URLs are
-  userinfo-stripped, no proxy credentials). A running monitor re-arms its pending timers at the
+  userinfo-stripped, no proxy credentials). A probe round can also be run
+  on demand (WR-700): `POST /proxy-health/trigger` (admin scope, no body
+  parameters) probes every tracked proxy immediately, outside the
+  `intervalMs` schedule, and answers `{ results: [{ proxyUrl, ok }] }`
+  with each `proxyUrl` userinfo-stripped; outcomes land in the same
+  counters and `proxy_recovered` / `proxy_unhealthy` audits as a
+  scheduled round, the trigger itself audits
+  `proxy_health_round_triggered` with the probed/ok counts and the
+  operator keyId, and it 404s when proxy health is unconfigured (an
+  empty `results` array when configured with nothing tracked yet). A running monitor re-arms its pending timers at the
   new interval (no extra round, probe counts and health state untouched);
   `probeTimeoutMs` takes effect from the next probe and
   `failureThreshold` from the next failed probe — lowering the threshold

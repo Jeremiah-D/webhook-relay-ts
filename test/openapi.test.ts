@@ -205,6 +205,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/failover", ["GET"]],
   ["/failover/reset", ["POST"]],
   ["/proxy-health", ["GET"]],
+  ["/proxy-health/trigger", ["POST"]],
   ["/phase-timeouts", ["GET"]],
   ["/usage", ["GET"]],
   ["/operator-audit", ["GET"]],

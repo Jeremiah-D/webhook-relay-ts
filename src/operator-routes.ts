@@ -2181,6 +2181,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON outbound proxy health config and per-proxy stats.",
   },
   {
+    path: "/proxy-health/trigger",
+    pattern: exact("/proxy-health/trigger"),
+    methods: ["POST"],
+    summary: "Manually run one outbound proxy health probe round",
+    description:
+      "WR-700: run one outbound proxy health probe round immediately, outside the intervalMs schedule (admin scope) — the action counterpart of the read-only GET /proxy-health snapshot (WR-518). For the proxy-just-repaired moment: instead of waiting for the next scheduled round while healthy: false keeps traffic degraded off the proxy, probe now and read the verdict in the response. No body parameters: every tracked proxy is probed in first-tracked order (a single-proxy form would put a possibly credential-bearing proxy URL in the request body). The round is the monitor's existing runRound — outcomes land in the same success/failure/consecutiveFailures counters and proxy_recovered / proxy_unhealthy audits as a scheduled round, the schedule itself is not disturbed, and the trigger audits proxy_health_round_triggered with the probed/ok counts and the operator keyId (including all-failure rounds) so manual rounds stay distinguishable. Result proxyUrls are userinfo-stripped, the same redaction boundary as the stats rows. 404 when proxy health is not configured; configured with nothing tracked yet answers an empty results array. The intervalMs/probeTimeoutMs/failureThreshold knobs stay programmatic via reviseProxyHealth — probing cannot be enabled or revised over HTTP, and socks5 proxies stay out of probe scope.",
+    okDescription:
+      "{ results: [{ proxyUrl, ok }] } — one row per tracked proxy, proxyUrl userinfo-stripped, in first-tracked order.",
+  },
+  {
     path: "/phase-timeouts",
     pattern: exact("/phase-timeouts"),
     methods: ["GET"],
