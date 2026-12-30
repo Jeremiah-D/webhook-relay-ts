@@ -49,6 +49,16 @@ const T0 = Date.UTC(2026, 10, 1, 0, 0, 0);
 const iso = (ms: number) => new Date(ms).toISOString();
 const H = 3_600_000;
 
+/** Poll until `cond` holds (5s) — a fixed tick count is not a settled signal under load. */
+async function waitFor(cond: () => boolean, what: string, timeoutMs = 5000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
 function auditEvents(audit: AuditLog): Array<Record<string, unknown>> {
   return audit.readAll() as Array<Record<string, unknown>>;
 }
@@ -321,9 +331,15 @@ describe("POST /maintenance/windows/clear (WR-696)", () => {
         r.end(raw);
       });
       assert.equal(inboundStatus, 202);
-      await new Promise((r) => setImmediate(r));
-      await new Promise((r) => setImmediate(r));
-      await new Promise((r) => setImmediate(r));
+      // The 202 only means accepted; the queue parks (and announces)
+      // asynchronously, so wait on the announced audit itself rather
+      // than a fixed tick count, which races under CI load.
+      await waitFor(
+        () =>
+          auditEvents(audit).filter((e) => e.event === "maintenance_window_opened")
+            .length === 1,
+        "maintenance_window_opened audit"
+      );
       assert.equal(
         auditEvents(audit).filter((e) => e.event === "maintenance_window_opened").length,
         1

@@ -167,11 +167,15 @@ describe("RetryQueue downstream probe live enable (WR-466)", () => {
       // Start arms the schedule at the live interval.
       q.start();
       await waitFor(() => q.getProbeStats()[0].failure >= 1, "first probe round after start");
-      // Let any in-flight round settle, then stop: no further rounds.
       await sleep(120);
-      const failures = q.getProbeStats()[0].failure;
-      assert.ok(failures >= 1);
+      assert.ok(q.getProbeStats()[0].failure >= 1);
       q.stop();
+      // In-flight rounds settle on their own after stop (by design), so
+      // snapshot only after a settle window: a round already probing
+      // when stop lands may still count once, but no new round may
+      // start across the following intervals.
+      await sleep(250);
+      const failures = q.getProbeStats()[0].failure;
       await sleep(250);
       assert.equal(q.getProbeStats()[0].failure, failures);
     } finally {
