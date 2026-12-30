@@ -1607,6 +1607,31 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON circuit stats snapshot (stats).",
   },
   {
+    path: "/circuit-breaker/reset",
+    pattern: exact("/circuit-breaker/reset"),
+    methods: ["POST"],
+    summary: "Manually reset one endpoint's circuit breaker to closed",
+    description:
+      "WR-705: manually reset one (tenant, endpoint) circuit breaker to closed (admin scope) — the action counterpart of the read-only GET /circuit-stats state rows (WR-614), mirroring POST /failover/reset (WR-697). For the downstream-repaired-and-verified-healthy moment: instead of waiting out a long cooldownMs plus the half-open probe (or restarting the relay and dropping in-flight state), close the circuit now and the next delivery is admitted immediately. Only the named endpoint moves — there is no all-endpoints reset and no force-open. The reset clears the consecutive-failure streak, the rolling error-rate window, any in-flight half-open probe slots and openedAtMs; the cumulative trips count is retained. A real move is audited as circuit_closed through the usual state-change path (never duplicated here), and the trigger itself audits circuit_breaker_reset with endpoint, tenant when set, previousState and the operator keyId — including no-ops — so a manual reset stays distinguishable from a probe close. Recovery still paces through slow start: a half-open reset ramps via the existing half_open -> closed hook, an open reset starts the same ramp explicitly, so full concurrency never returns at once. An already-closed or never-seen endpoint answers 200 with previousState \"closed\" (no record created, no circuit_closed audit, the endpoint table is not enumerated — the WR-697 switched:false precedent). 404 when the circuit breaker is not configured; failureThreshold/cooldownMs and the other thresholds stay programmatic via reviseEndpointCircuitBreaker / reviseCircuitBreakerDefaults.",
+    okDescription:
+      "{ endpoint, tenant?, previousState, state: \"closed\" } — previousState is the state before the reset (\"closed\" for a no-op).",
+    requestBody: {
+      description: "The one endpoint whose circuit breaker is reset to closed.",
+      required: ["endpoint"],
+      properties: {
+        endpoint: {
+          type: "string",
+          description: "Logical endpoint URL whose circuit breaker is reset.",
+        },
+        tenant: {
+          type: "string",
+          description:
+            "Tenant whose breaker instance holds the endpoint; omit for the default tenant.",
+        },
+      },
+    },
+  },
+  {
     path: "/endpoint-disable-stats",
     pattern: exact("/endpoint-disable-stats"),
     methods: ["GET"],

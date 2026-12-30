@@ -31,7 +31,7 @@ import {
   selectSignatureAlgorithmVerifier,
   type SignatureAlgorithmRule,
 } from "./signature-alg.ts";
-import { RetryQueue, errorBudgetBurnAuditEvent, type AssertionFailureInfo, type AttemptFailedInfo, type BatchInfo, type BurnRateAlertInfo, type CanaryRolloutEndpointTuning, type CanaryRolloutEvent, type CanaryRolloutRevision, type CircuitStateChangeCallback, type CompletionCallbackConfigSnapshot, type DeadLetterEscalationCallbacksRevision, type DeadLetterEscalationStatsRow, type DeliveryDeadlineConfig, type DeliveryDeadlineExceededInfo, type DeliveryDeadlineRevision, type DeliveryReceiptCallbacksRevision, type DeliveryEvent, type DeliveryEventType, type DeliveryPriority, type DownstreamResponse, type DownstreamResponseSummary, type EndpointAutoDisableRevision, type EndpointPauseCallbacksRevision, type EndpointPauseInfo, type ErrorBudgetConfig, type ErrorBudgetRevision, type EscalationConfig, type EscalationRevision, type FailoverEndpointConfig, type FailoverRevision, type FailoverSwitchEvent, type FailureClass, type LatencyTrackerOptions, type QuorumCallbacksRevision, type QuorumFanoutConfig, type QuorumRetention, type QuorumRetentionRevision, type QuorumRevision, type ReplayCallbacksRevision, type ReplayForcedInfo, type ReplayIdempotencyConfig, type ReplayIdempotencyRevision, type ReplaySkippedInfo, type ResponseAssertionRule, type ResponseAssertionsRevision, type RetryItem, type RetryBudgetDepletedInfo, type ScheduledFiredEvent, type Sender, type SenderCallOptions, type SemanticFailureInfo, type ShadowCallbacksRevision, type MaintenanceWindowTransition, type SloMissInfo, type SloRiskConfig, type SloRiskInfo, type SloRiskRevision, type StarvationGuardAuditEvent, type TenantBudgetAuditEvent, type UrgentDowngradedEvent, type WeightTuningConfig, type WeightTuningRevision, type WeightsRetunedInfo } from "./retry.ts";
+import { RetryQueue, errorBudgetBurnAuditEvent, type AssertionFailureInfo, type AttemptFailedInfo, type BatchInfo, type BurnRateAlertInfo, type CanaryRolloutEndpointTuning, type CanaryRolloutEvent, type CanaryRolloutRevision, type CircuitState, type CircuitStateChangeCallback, type CompletionCallbackConfigSnapshot, type DeadLetterEscalationCallbacksRevision, type DeadLetterEscalationStatsRow, type DeliveryDeadlineConfig, type DeliveryDeadlineExceededInfo, type DeliveryDeadlineRevision, type DeliveryReceiptCallbacksRevision, type DeliveryEvent, type DeliveryEventType, type DeliveryPriority, type DownstreamResponse, type DownstreamResponseSummary, type EndpointAutoDisableRevision, type EndpointPauseCallbacksRevision, type EndpointPauseInfo, type ErrorBudgetConfig, type ErrorBudgetRevision, type EscalationConfig, type EscalationRevision, type FailoverEndpointConfig, type FailoverRevision, type FailoverSwitchEvent, type FailureClass, type LatencyTrackerOptions, type QuorumCallbacksRevision, type QuorumFanoutConfig, type QuorumRetention, type QuorumRetentionRevision, type QuorumRevision, type ReplayCallbacksRevision, type ReplayForcedInfo, type ReplayIdempotencyConfig, type ReplayIdempotencyRevision, type ReplaySkippedInfo, type ResponseAssertionRule, type ResponseAssertionsRevision, type RetryItem, type RetryBudgetDepletedInfo, type ScheduledFiredEvent, type Sender, type SenderCallOptions, type SemanticFailureInfo, type ShadowCallbacksRevision, type MaintenanceWindowTransition, type SloMissInfo, type SloRiskConfig, type SloRiskInfo, type SloRiskRevision, type StarvationGuardAuditEvent, type TenantBudgetAuditEvent, type UrgentDowngradedEvent, type WeightTuningConfig, type WeightTuningRevision, type WeightsRetunedInfo } from "./retry.ts";
 import { parseDeliverAtHeader, DELIVER_AT_HEADER } from "./retry.ts";
 import type { ShadowDeliveredInfo, ShadowFailedInfo, ShadowTargetConfig, ShadowTargetsConfig } from "./retry.ts";
 import type {
@@ -11272,6 +11272,34 @@ export interface RelayServer extends Server {
    */
   getCircuitBreakerProbeDefaults?: () => ResolvedCircuitProbe | undefined;
   /**
+   * WR-705: manually reset one (tenant, endpoint) circuit breaker to
+   * closed at runtime — the operator action behind
+   * `POST /circuit-breaker/reset`, and the action counterpart of the
+   * read-only `GET /circuit-stats` rows (WR-614). For the
+   * downstream-repaired moment: the next delivery is admitted
+   * immediately instead of after the cooldown plus a half-open
+   * probe. Clears the failure streak, rolling window, probe slots
+   * and `openedAtMs`; cumulative `trips` is retained, and recovery
+   * still paces through the WR-148 slow-start ramp (half-open via
+   * the existing close hook, open via an explicit ramp start in the
+   * queue). Returns `{ previousState }` — `"closed"` for an
+   * already-closed or never-seen endpoint (a no-op: no record, no
+   * transition) — or `undefined` when the circuit breaker is not
+   * configured, which the HTTP layer answers as 404. A real move is
+   * audited as `circuit_closed` through the state-change wrapper,
+   * which cannot be bypassed; the HTTP trigger additionally audits
+   * `circuit_breaker_reset` (including no-ops) so manual resets stay
+   * distinguishable from probe closes. Always set, so a WR-455 live
+   * enable makes it reachable with no extra wiring. `tenant` scopes
+   * to that tenant's breaker; omitted means the default tenant.
+   * Only ever closes: no all-endpoints reset, no force-open, and the
+   * thresholds stay programmatic.
+   */
+  resetCircuitBreaker?: (
+    endpoint: string,
+    tenant?: string
+  ) => { previousState: CircuitState } | undefined;
+  /**
    * WR-365: live-redirect the circuit state-change observer at
    * runtime — no restart. Replaces the operator callback the server
    * forwards each transition to, after the transition itself is
@@ -12399,6 +12427,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/batch/flush" ||
     // WR-614: live per-(tenant, endpoint) circuit-breaker rows (stats).
     pathname === "/circuit-stats" ||
+    // WR-705: manual circuit-breaker reset to closed (POST-only).
+    pathname === "/circuit-breaker/reset" ||
     // WR-615: live per-endpoint auto-disable rows (stats).
     pathname === "/endpoint-disable-stats" ||
     // WR-598: live relay-level inbound body size limit (maxBodyBytes).
@@ -16341,6 +16371,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isBatchFlush = pathname === "/batch/flush";
     // WR-614: live per-(tenant, endpoint) circuit-breaker rows.
     const isCircuitStats = pathname === "/circuit-stats";
+    // WR-705: manual circuit-breaker reset to closed.
+    const isCircuitBreakerReset = pathname === "/circuit-breaker/reset";
     // WR-615: live per-endpoint auto-disable rows.
     const isEndpointDisableStats = pathname === "/endpoint-disable-stats";
     // WR-598: live relay-level inbound body size limit.
@@ -18905,6 +18937,69 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // the delivery payload is not exposed and the breaker
       // thresholds are not read back. Read-only, no audit event.
       respondJson(res, 200, { stats: queue.getCircuitStats() });
+      return;
+    }
+    if (isCircuitBreakerReset) {
+      // WR-705: `POST` manually resets one (tenant, endpoint)
+      // circuit breaker to closed (admin scope via the registry's
+      // method convention; non-POST is the registry's 405 above;
+      // the shared operator authentication already ran — 404 when no
+      // operator credential is configured, 403 on a bad/missing
+      // bearer or a read-scope key). The body is
+      // `{ endpoint, tenant? }` only — no all-endpoints reset, no
+      // force-open, no threshold edits. The breaker unconfigured is
+      // a 404; an already-closed or never-seen endpoint answers 200
+      // with `previousState: "closed"` and creates no record (the
+      // WR-697 switched:false precedent — the endpoint table is not
+      // enumerated). A real move is audited as `circuit_closed` by
+      // the state-change wrapper during the reset itself, never
+      // duplicated here; the trigger then audits
+      // `circuit_breaker_reset` with endpoint / tenant /
+      // previousState / keyId — no-ops included — so a manual reset
+      // stays distinguishable from a half-open probe close.
+      let body: Record<string, unknown>;
+      try {
+        const raw = (await readRawBody(req, maxBodyBytes)).toString("utf8");
+        body = raw.trim() === "" ? {} : JSON.parse(raw);
+      } catch (err) {
+        if (err instanceof BodyTooLargeError) {
+          respondJson(res, 413, { error: "request body too large" });
+          return;
+        }
+        respondJson(res, 400, { error: "invalid JSON body" });
+        return;
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        respondJson(res, 400, { error: "body must be a JSON object" });
+        return;
+      }
+      const { endpoint, tenant } = body;
+      if (typeof endpoint !== "string" || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint must be a non-empty string" });
+        return;
+      }
+      if (tenant !== undefined && (typeof tenant !== "string" || tenant.length === 0)) {
+        respondJson(res, 400, { error: "tenant must be a non-empty string" });
+        return;
+      }
+      const result = server.resetCircuitBreaker?.(endpoint, tenant);
+      if (result === undefined) {
+        respondJson(res, 404, { error: "circuit breaker is not configured" });
+        return;
+      }
+      opts.auditLog.append({
+        event: "circuit_breaker_reset",
+        endpoint,
+        ...(tenant !== undefined ? { tenant } : {}),
+        previousState: result.previousState,
+        keyId: operatorKeyId,
+      });
+      respondJson(res, 200, {
+        endpoint,
+        ...(tenant !== undefined ? { tenant } : {}),
+        previousState: result.previousState,
+        state: "closed",
+      });
       return;
     }
     if (isEndpointDisableStats) {
@@ -35290,6 +35385,23 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     server.getCircuitBreakerProbeDefaults = (): ResolvedCircuitProbe | undefined =>
       queue.getCircuitBreakerProbeDefaults();
   }
+
+  // WR-705: manual circuit-breaker reset to closed. Always set
+  // (like resetFailover); `undefined` when the breaker is not
+  // configured, so the operator route answers its 404 — and a
+  // WR-455 live enable flips it reachable with no extra wiring,
+  // since the queue reads its live options on every call. A real
+  // move is audited as `circuit_closed` by the state-change wrapper
+  // (unbypassable); this layer appends no audit line of its own —
+  // the HTTP trigger owns the `circuit_breaker_reset` line.
+  server.resetCircuitBreaker = (
+    endpoint: string,
+    tenant?: string
+  ): { previousState: CircuitState } | undefined => {
+    const previousState = queue.resetCircuit(endpoint, tenant);
+    if (previousState === undefined) return undefined;
+    return { previousState };
+  };
 
   // WR-365: live circuit state-change callback replacement. Only the
   // server-side operator-callback cell moves — the queue's own

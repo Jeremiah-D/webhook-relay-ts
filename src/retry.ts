@@ -14533,6 +14533,39 @@ export class RetryQueue {
   }
 
   /**
+   * WR-705: manually reset one (tenant, endpoint) circuit to closed —
+   * the queue-side action behind `POST /circuit-breaker/reset`.
+   * Returns the state before the reset, or `undefined` when the
+   * circuit breaker is not configured (the HTTP layer answers 404).
+   * The reset itself is the breaker's `resetEndpoint`: streak,
+   * window, probe slots and `openedAtMs` clear, cumulative `trips`
+   * is retained, and a real move fires the usual state-change path
+   * (the `circuit_closed` audit and the `circuitStates` mirror
+   * follow automatically). A closed or never-seen endpoint is a
+   * no-op returning `"closed"`.
+   *
+   * Slow start (WR-148): the breaker's `onStateChange` wrapper in
+   * `breakerFor` starts the ramp only on half_open -> closed, so a
+   * manual half_open reset already ramps through that path and must
+   * not be supplemented here. A manual open -> closed reset bypasses
+   * the probe, so this method starts the ramp itself — otherwise
+   * full concurrency would return at once against a just-repaired
+   * downstream. `SlowStartController.onCircuitClosed` is idempotent
+   * (it sets the endpoint's ramp to the floor; a second call at the
+   * same moment lands on the same value, never stacking), and the
+   * previous-state gate means it still runs exactly once per reset.
+   */
+  resetCircuit(endpoint: string, tenant?: string): CircuitState | undefined {
+    const breaker = this.breakerFor(tenant);
+    if (breaker === undefined) return undefined;
+    const previous = breaker.resetEndpoint(endpoint);
+    if (previous === "open") {
+      this.slowStartFor(tenant)?.onCircuitClosed(endpoint);
+    }
+    return previous;
+  }
+
+  /**
    * WR-325: revise one endpoint's live bulkhead limits at runtime —
    * the queue-side setter behind
    * `RelayServer.reviseEndpointBulkhead`. The patch merges over the

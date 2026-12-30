@@ -157,6 +157,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/batch-stats", ["GET"]],
   ["/batch/flush", ["POST"]],
   ["/circuit-stats", ["GET"]],
+  ["/circuit-breaker/reset", ["POST"]],
   ["/endpoint-disable-stats", ["GET"]],
   ["/max-body-bytes-config", ["GET"]],
   ["/max-json-depth-config", ["GET"]],

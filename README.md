@@ -1597,6 +1597,24 @@ reliability primitives that matter for any signed-payload pipeline.
   threshold retunes do not reset them — so how many attempts an
   outage held back, and which tenant bore them, stays visible after
   the circuit closes, with no thresholds or payload returned.
+  WR-705 adds the manual reset action: `POST /circuit-breaker/reset`
+  with `{ endpoint, tenant? }` (admin scope) closes one endpoint's
+  circuit immediately — for the downstream-repaired-and-verified
+  moment, instead of waiting out a long `cooldownMs` plus the
+  half-open probe or restarting the relay. It clears the failure
+  streak, the rolling window, any in-flight probe slots and
+  `openedAtMs`, retains the cumulative `trips` count, and answers
+  `{ endpoint, tenant?, previousState, state: "closed" }`; an
+  already-closed or unknown endpoint is a 200 no-op with
+  `previousState: "closed"` (no record created, the endpoint table
+  is not enumerated), and an unconfigured breaker 404s. A real move
+  is audited as `circuit_closed` through the usual state-change
+  path, and the trigger itself audits `circuit_breaker_reset` with
+  `endpoint` / `tenant` / `previousState` / `keyId` (no-ops
+  included) so manual resets stay distinguishable from probe
+  closes; recovery still paces through the slow-start ramp. There
+  is no all-endpoints reset and no force-open, and the thresholds
+  stay programmatic.
   WR-455 lets the same call enable the breaker
   on a relay that started without one: the patch resolves over the
   built-in defaults (5 / 30000ms / consecutive-failures / 20 / 0.5 / 10),

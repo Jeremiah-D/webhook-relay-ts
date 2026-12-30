@@ -64,7 +64,8 @@ export interface CircuitBreakerOptions {
   nowMs?: () => number;
   /**
    * Called on every state transition: closed->open, open->half_open,
-   * half_open->closed, half_open->open.
+   * half_open->closed, half_open->open, and the WR-705 manual
+   * open/half_open->closed reset.
    */
   onStateChange?: (endpoint: string, from: CircuitState, to: CircuitState) => void;
 }
@@ -622,6 +623,34 @@ export class EndpointCircuitBreaker {
     if (rec && rec.state === "half_open" && rec.halfOpenInFlight > 0) {
       rec.halfOpenInFlight -= 1;
     }
+  }
+
+  /**
+   * WR-705: manually reset `endpoint`'s circuit to closed — the
+   * operator action for the downstream-repaired-and-verified-healthy
+   * moment, instead of waiting out the cooldown plus a half-open
+   * probe. Returns the state before the reset. An open or half-open
+   * circuit clears its consecutive-failure streak, rolling window,
+   * in-flight probe count and `openedAtMs`, then moves to closed
+   * through the same `transition()` every automatic move uses, so
+   * `onStateChange` fires exactly once and observers (the server's
+   * `circuit_closed` audit, the queue's state mirror) follow with no
+   * extra wiring. The cumulative `trips` count is retained — it is
+   * history, not episode state. An already-closed or never-seen
+   * endpoint is a no-op returning `"closed"`: no record is created
+   * and no transition fires, so probing the reset surface cannot
+   * conjure breaker state or enumerate the endpoint table.
+   */
+  resetEndpoint(endpoint: string): CircuitState {
+    const rec = this.records.get(endpoint);
+    if (rec === undefined || rec.state === "closed") return "closed";
+    const previous = rec.state;
+    rec.consecutiveFailures = 0;
+    rec.window.length = 0;
+    rec.halfOpenInFlight = 0;
+    rec.openedAtMs = undefined;
+    this.transition(endpoint, rec, "closed");
+    return previous;
   }
 
   /**
