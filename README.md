@@ -2756,8 +2756,19 @@ tenant currently signs with, and whether a rotation's grace window
 has drained, are confirmable in one read instead of replaying
 `tenant_key_previous_used` audit events and guessing (read-only, no
 audit event; key ids and rotation flags only — secret material
-never appears in the response, and setting, rotating, and removing
-keys still go through the in-process `TenantKeyStore` API).
+never appears in the response, and setting and removing keys still
+go through the in-process `TenantKeyStore` API).
+
+Rotation itself is operator-triggerable via
+`POST /tenant-key/rotate` (WR-703, admin scope) with body
+`{ tenant, newSecret, graceMs? }` — `graceMs` defaults to 24h and
+`0` retires the old key instantly, for leak response without a
+restart. It answers `{ tenant, previousKeyId, currentKeyId,
+graceMs }`, audits `tenant_key_rotated` with key ids only (the
+secret never enters the audit log or the response), 404s when no
+`tenantKeys` store is configured or the tenant holds no key, and
+400s on a missing/empty field or invalid `graceMs` without echoing
+the presented secret. There is no bulk rotation.
 
 ## Stripe-style webhook signatures
 

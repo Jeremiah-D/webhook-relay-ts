@@ -91,7 +91,7 @@ import type {
   DeadLetterEscalationOptions,
 } from "./escalation.ts";
 import { TENANT_ID_HEADER, assertValidTenantId, tenantScopeKey } from "./tenant.ts";
-import { TenantKeyStore } from "./tenant-keys.ts";
+import { DEFAULT_TENANT_KEY_GRACE_MS, TenantKeyStore } from "./tenant-keys.ts";
 import {
   assertValidTenantBodyLimits,
   resolveTenantBodyBudget,
@@ -12268,6 +12268,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/dry-run-endpoints" ||
     // WR-638: per-tenant inbound HMAC key rotation state (stats).
     pathname === "/tenant-key-stats" ||
+    // WR-703: manual per-tenant inbound HMAC key rotation (POST-only).
+    pathname === "/tenant-key/rotate" ||
     // WR-639: audited bulkhead rejection trail (rejections).
     pathname === "/bulkhead-rejections" ||
     // WR-640: learned inbound source baselines (baselines + writeErrors).
@@ -16386,6 +16388,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDryRunEndpoints = pathname === "/dry-run-endpoints";
     // WR-638: per-tenant inbound HMAC key rotation state.
     const isTenantKeyStats = pathname === "/tenant-key-stats";
+    // WR-703: manual per-tenant inbound HMAC key rotation.
+    const isTenantKeyRotate = pathname === "/tenant-key/rotate";
     // WR-639: audited bulkhead rejection trail.
     const isBulkheadRejections = pathname === "/bulkhead-rejections";
     // WR-640: learned inbound source baselines.
@@ -19846,9 +19850,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // `tenant keys are not configured`; a configured store with
       // no tenant key reads as `{ stats: [] }`. Key ids and
       // rotation flags only -- secret material never leaves the
-      // store. Read-only, no audit event; setting, rotating, and
-      // removing tenant keys still go through the in-process
-      // TenantKeyStore API.
+      // store. Read-only, no audit event; setting and removing
+      // tenant keys still go through the in-process TenantKeyStore
+      // API (rotation is POST /tenant-key/rotate, WR-703).
       if (opts.tenantKeys === undefined) {
         respondJson(res, 404, { error: "tenant keys are not configured" });
         return;
@@ -19862,6 +19866,75 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         rotationComplete: store.rotationComplete(tenant),
       }));
       respondJson(res, 200, { stats });
+      return;
+    }
+    if (isTenantKeyRotate) {
+      // WR-703: POST /tenant-key/rotate — rotate one tenant's
+      // inbound HMAC key immediately (the action counterpart of
+      // the read-only GET /tenant-key-stats, WR-638). The store's
+      // rotateTenantSecret had no caller outside the process, so a
+      // leaked tenant secret could not be cut over — nor its grace
+      // window zeroed for an instant cut-off — without restarting
+      // the relay and dropping in-flight state. The shared
+      // operator authentication above already ran (404 when no
+      // operator credential is configured — fail closed; 403 on a
+      // bad/missing bearer; WR-82 admin scope for the mutating
+      // method; 405 for non-POST via the registry). Body is
+      // { tenant, newSecret, graceMs? }: graceMs defaults to the
+      // store default (24h) and 0 retires the old key instantly.
+      // Missing/empty fields and a negative or non-finite graceMs
+      // are 400s that never echo the presented secret; no store
+      // configured and a tenant with no key are distinct 404s (the
+      // latter never enumerates the tenant table). The rotation
+      // is the library call verbatim — new key primary, old key
+      // verifying inside grace — and audits `tenant_key_rotated`
+      // with the tenant, previous/current key ids, graceMs, and
+      // the operator keyId only: secret material never enters the
+      // audit log, the response, or any log line. Setting and
+      // removing tenant keys stay in-process; there is no bulk
+      // rotation.
+      const body = await readOptionalJsonBody(req, res, maxBodyBytes);
+      if (body === undefined) return;
+      const { tenant, newSecret, graceMs: graceRaw } = body;
+      if (typeof tenant !== "string" || tenant.length === 0) {
+        respondJson(res, 400, { error: "tenant must be a non-empty string" });
+        return;
+      }
+      if (typeof newSecret !== "string" || newSecret.length === 0) {
+        respondJson(res, 400, { error: "newSecret must be a non-empty string" });
+        return;
+      }
+      const graceMs = graceRaw === undefined ? DEFAULT_TENANT_KEY_GRACE_MS : graceRaw;
+      if (typeof graceMs !== "number" || !Number.isFinite(graceMs) || graceMs < 0) {
+        respondJson(res, 400, { error: "graceMs must be a non-negative finite number" });
+        return;
+      }
+      if (opts.tenantKeys === undefined) {
+        respondJson(res, 404, { error: "tenant keys are not configured" });
+        return;
+      }
+      const store = opts.tenantKeys;
+      let previousKeyId: string | undefined;
+      try {
+        previousKeyId = store.getCurrentKeyId(tenant);
+      } catch {
+        respondJson(res, 400, { error: "tenant must be a valid tenant id" });
+        return;
+      }
+      if (previousKeyId === undefined) {
+        respondJson(res, 404, { error: "tenant has no key configured" });
+        return;
+      }
+      const currentKeyId = store.rotateTenantSecret(tenant, newSecret, graceMs);
+      opts.auditLog.append({
+        event: "tenant_key_rotated",
+        keyId: operatorKeyId,
+        tenant,
+        previousKeyId,
+        currentKeyId,
+        graceMs,
+      });
+      respondJson(res, 200, { tenant, previousKeyId, currentKeyId, graceMs });
       return;
     }
     if (isBulkheadRejections) {
