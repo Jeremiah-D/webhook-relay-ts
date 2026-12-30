@@ -13760,8 +13760,16 @@ and 404 when the cache is not configured (including a custom sender,
 which never carries the shared cache), so cache effectiveness is
 confirmable out of process — including the `refreshes` total and
 `hitRate` the activity-gated Prometheus block never renders. Counts
-only: no hostname or resolved address appears, and entries cannot be
-flushed over HTTP.
+only: no hostname or resolved address appears. After a downstream DNS
+cutover, `POST /dns-cache/clear` (WR-704, admin scope) drops every
+cached entry immediately — it answers `{ clearedHosts }` (0 when
+already empty, still 200), audits `dns_cache_cleared` with the count
+and operator keyId (zero clears included), retains the
+hits/misses/staleServed/refresh counters, and 404s when the cache is
+not configured (custom sender included); the next delivery to each host
+re-resolves on demand, so the new address takes effect without waiting
+out `ttlMs` or restarting the relay. There is no per-hostname eviction,
+and the per-DoH-URL caches below are not touched by it.
 
 ## DNS resolution pinning (opt-in)
 
@@ -14243,8 +14251,9 @@ const server = createRelayServer({
   built (caches are lazy, so a relay that has built none — DoH
   unconfigured, or configured but nothing on it has delivered yet — reads
   as `{ stats: [] }`; a custom sender 404s). DoH URL and counts only: no
-  hostname or resolved address appears, and entries cannot be flushed
-  over HTTP.
+  hostname or resolved address appears, and these per-DoH-URL entries
+  cannot be flushed over HTTP (`POST /dns-cache/clear`, WR-704, clears
+  only the shared cache).
 - **Fail-fast** — invalid DoH URLs throw `RangeError` at startup. Absent by
   default: with no `doh` configured, every endpoint uses the shared
   `dnsCache` / system DNS. Covered by `test/doh.test.ts` (wire-format

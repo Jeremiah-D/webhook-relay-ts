@@ -8132,6 +8132,25 @@ export interface RelayServer extends Server {
    */
   getDnsCacheConfig?: () => DnsCacheConfig | undefined;
   /**
+   * WR-704: manually drop every entry of the shared outbound DNS
+   * resolution cache -- the operator action behind
+   * `POST /dns-cache/clear`, and the action counterpart of the
+   * read-only `GET /dns-cache-config` (WR-546) / `GET
+   * /dns-cache-stats` (WR-647) pair. Reads the same
+   * `defaultSender?.dnsCache` field the WR-647 handler reads, so a
+   * `reviseDnsCache` live enable (WR-481) makes it reachable with no
+   * extra wiring. Returns `{ clearedHosts }` -- the host count held
+   * just before the clear, 0 when the cache was already empty -- or
+   * `undefined` when no cache is built (never configured and never
+   * live-enabled, or a custom sender owns delivery), which the HTTP
+   * layer answers as 404. Counters (hits / misses / staleServed /
+   * refreshes) are retained; the next delivery to each host
+   * re-resolves on demand. Always set. The per-DoH-URL caches and
+   * the egress-residency cache are untouched, and there is no
+   * per-hostname eviction.
+   */
+  clearDnsCache?: () => { clearedHosts: number } | undefined;
+  /**
    * WR-375: revise the live outbound SSRF guard allowlist at runtime
    * (`true` allowlists the endpoint, `false` / `null` removes it back
    * to the default guarded mode). A real revision is audited as
@@ -12438,6 +12457,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/dns-cache-config" ||
     // WR-647: outbound DNS cache counters (stats).
     pathname === "/dns-cache-stats" ||
+    // WR-704: manual outbound DNS cache clear (POST-only).
+    pathname === "/dns-cache/clear" ||
     // WR-648: outbound SSRF guard decision counters (stats).
     pathname === "/outbound-ssrf-guard-stats" ||
     // WR-649: egress residency gate decision counters (stats).
@@ -16464,6 +16485,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDnsCacheConfig = pathname === "/dns-cache-config";
     // WR-647: outbound DNS cache counters.
     const isDnsCacheStats = pathname === "/dns-cache-stats";
+    // WR-704: manual outbound DNS cache clear.
+    const isDnsCacheClear = pathname === "/dns-cache/clear";
     // WR-648: outbound SSRF guard decision counters.
     const isOutboundSsrfGuardStats = pathname === "/outbound-ssrf-guard-stats";
     // WR-649: egress residency gate decision counters.
@@ -21077,14 +21100,54 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // A configured cache that has resolved nothing yet reads as
       // all-zero counters with `hitRate: 0`, never 404. Counts
       // only: no hostname and no resolved address appears, reading
-      // triggers no lookup or refresh, and entries cannot be
-      // flushed over HTTP. Read-only, no audit event.
+      // triggers no lookup or refresh, and entries are flushed
+      // manually via POST /dns-cache/clear (WR-704). Read-only, no
+      // audit event.
       const cache = defaultSender?.dnsCache;
       if (cache === undefined) {
         respondJson(res, 404, { error: "dns cache is not configured" });
         return;
       }
       respondJson(res, 200, cache.getStats());
+      return;
+    }
+    if (isDnsCacheClear) {
+      // WR-704: POST /dns-cache/clear -- drop every entry of the
+      // shared outbound DNS resolution cache immediately (the action
+      // counterpart of the read-only GET /dns-cache-config, WR-546,
+      // and GET /dns-cache-stats, WR-647). DnsCache.clear() had no
+      // caller outside the process, so after a downstream DNS
+      // cutover -- or with a stale entry still served
+      // stale-while-revalidate against a decommissioned address --
+      // the operator could only wait out ttlMs plus a successful
+      // refresh, or restart the relay and drop in-flight state. The
+      // shared operator authentication above already ran (404 when
+      // no operator credential is configured -- fail closed; 403 on
+      // a bad/missing bearer; WR-82 admin scope for the mutating
+      // method; 405 for non-POST via the registry). No body
+      // parameters. The clear itself is server.clearDnsCache(),
+      // which reads the same defaultSender?.dnsCache field as the
+      // WR-647 handler, so a reviseDnsCache live enable makes it
+      // reachable with no extra wiring; undefined (never configured
+      // / never enabled, or a custom sender) 404s with the WR-546
+      // phrase. Answers { clearedHosts } including 0 on an
+      // already-empty cache, and audits dns_cache_cleared with
+      // clearedHosts and the operator keyId -- zero clears included,
+      // so a manual flush stays distinguishable from natural
+      // expiry. Counters are retained; the next delivery to each
+      // host re-resolves on demand. No per-hostname eviction, and
+      // the per-DoH-URL / egress-residency caches are untouched.
+      const result = server.clearDnsCache?.();
+      if (result === undefined) {
+        respondJson(res, 404, { error: "dns cache is not configured" });
+        return;
+      }
+      opts.auditLog.append({
+        event: "dns_cache_cleared",
+        keyId: operatorKeyId,
+        clearedHosts: result.clearedHosts,
+      });
+      respondJson(res, 200, { clearedHosts: result.clearedHosts });
       return;
     }
     if (isOutboundSsrfGuardStats) {
@@ -29648,6 +29711,23 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   if (sharedDnsCache !== undefined) {
     server.getDnsCacheConfig = (): DnsCacheConfig => sharedDnsCache.config();
   }
+
+  // WR-704: manual shared DNS cache clear, behind
+  // POST /dns-cache/clear. Always set (like reviseDnsCache above);
+  // reads the same defaultSender?.dnsCache field the WR-647 stats
+  // handler reads, so the WR-481 live enable -- which reassigns that
+  // field -- makes the clear reachable with no extra wiring, while a
+  // custom sender (no defaultSender) and a never-configured cache
+  // both read as undefined for the HTTP layer's 404. The host count
+  // is taken before clear() drops the entries; counters are
+  // retained (clear() semantics).
+  server.clearDnsCache = (): { clearedHosts: number } | undefined => {
+    const cache = defaultSender?.dnsCache;
+    if (cache === undefined) return undefined;
+    const clearedHosts = cache.getStats().hosts;
+    cache.clear();
+    return { clearedHosts };
+  };
 
   // WR-375: outbound SSRF guard allowlist live revision. The method is
   // always set (like reviseDnsCache above); with the guard unconfigured
