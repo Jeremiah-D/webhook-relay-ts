@@ -36,7 +36,10 @@
  * Retention runs amortized on the append path (a full pass at most every
  * {@link RETENTION_CHECK_EVERY} appends, or immediately when `maxBytes` is
  * exceeded), plus once at construction so a restart applies pending
- * retention. Use {@link DeliveryEventArchiver.compactNow} to force a pass.
+ * retention. Use {@link DeliveryEventArchiver.compactNow} to force a pass
+ * (WR-702: also reachable out of process as `POST /event-archive/compact`,
+ * for the low-frequency `maxAgeMs`-only deployment whose appends never
+ * reach the amortization threshold).
  *
  * Crash semantics (at-least-once, honestly not exactly-once):
  * - Appends are synchronous and never throw: a failed write is counted in
@@ -157,6 +160,27 @@ export interface EventArchiveQuery {
   endpoint?: string;
   /** One of `delivered` / `retrying` / `dead_letter`. */
   event?: DeliveryEventType;
+}
+
+/**
+ * WR-702: what one forced retention pass (`compactNow`) did — the
+ * before/after counts `POST /event-archive/compact` answers. Counts
+ * only, never any archived event content.
+ */
+export interface EventArchiveCompactResult {
+  /** Lines this pass evicted from the live archive file. */
+  evicted: number;
+  /** Live archive file size before the pass, bytes. */
+  bytesBefore: number;
+  /** Live archive file size after the pass, bytes. */
+  bytesAfter: number;
+  /**
+   * Sealed segment files written since this archiver was opened,
+   * after the pass — the same cumulative counter `stats` reports
+   * under the same name (a pass seals at most one segment, and only
+   * when `sealedDir` is configured and lines were evicted).
+   */
+  sealedSegments: number;
 }
 
 export interface EventArchiveStats {
@@ -330,9 +354,44 @@ export class DeliveryEventArchiver {
     return seq;
   }
 
-  /** Force a retention pass now. Never throws; failures are counted. */
-  compactNow(): void {
-    this.retain();
+  /**
+   * WR-702: whether rolling retention (`maxAgeMs` and/or `maxBytes`)
+   * was configured at construction. Read-only predicate so the HTTP
+   * layer (`POST /event-archive/compact`) can distinguish "archive
+   * configured, retention not configured" (404) from "configured,
+   * nothing to evict" (200 with `evicted: 0`) without running a
+   * pass. `sealedDir` alone is not retention — sealing only decides
+   * where evicted lines go, it evicts nothing by itself. Reveals
+   * nothing about the configured limits themselves.
+   */
+  retentionConfigured(): boolean {
+    return this.maxAgeMs !== undefined || this.maxBytes !== undefined;
+  }
+
+  /**
+   * Force a retention pass now. Never throws; failures are counted.
+   * WR-702: returns the pass's before/after counts
+   * ({@link EventArchiveCompactResult}) so an out-of-process caller
+   * (`POST /event-archive/compact`) can report what the pass did;
+   * callers that ignore the result see no behavior change. The
+   * before size is statted from disk rather than read from the
+   * cached counter, so lines that aged in place (the low-frequency
+   * case this exists for) are honestly accounted.
+   */
+  compactNow(): EventArchiveCompactResult {
+    try {
+      this.bytes = statSync(this.path).size;
+    } catch {
+      /* best effort — fall back to the cached counter */
+    }
+    const bytesBefore = this.bytes;
+    const evicted = this.retain();
+    return {
+      evicted,
+      bytesBefore,
+      bytesAfter: this.bytes,
+      sealedSegments: this.sealedSegments,
+    };
   }
 
   /**
@@ -559,16 +618,18 @@ export class DeliveryEventArchiver {
    * rejects, and rewrite via temp-file + atomic rename. Never throws —
    * failures are counted in `writeErrors` and the previous complete file
    * is left in place. Skips the rewrite entirely when nothing would be
-   * dropped.
+   * dropped. WR-702: returns how many lines the pass evicted from
+   * the live file (0 when nothing dropped or the rewrite failed —
+   * the previous complete file is still in place then).
    */
-  private retain(): void {
+  private retain(): number {
     this.appendsSinceRetain = 0;
     let raw: string;
     try {
       raw = readFileSync(this.path, "utf8");
     } catch {
       this.writeErrors += 1;
-      return;
+      return 0;
     }
     const parsed: Array<{ line: string; atMs: number; seq: number }> = [];
     for (const rawLine of raw.split("\n")) {
@@ -606,7 +667,7 @@ export class DeliveryEventArchiver {
       } catch {
         /* best effort */
       }
-      return;
+      return 0;
     }
     // WR-188: seal the evicted lines before they leave the live file.
     // The seal is written first; if the seal write fails the lines are
@@ -642,6 +703,7 @@ export class DeliveryEventArchiver {
           /* swallowed — see the option's contract */
         }
       }
+      return evicted.length;
     } catch {
       // The pre-retention file is untouched — retention is retried later,
       // never half-applied.
@@ -651,6 +713,7 @@ export class DeliveryEventArchiver {
       } catch {
         /* best effort */
       }
+      return 0;
     }
   }
 

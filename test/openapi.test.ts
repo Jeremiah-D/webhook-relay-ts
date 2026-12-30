@@ -216,6 +216,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/s3-offload-stats", ["GET"]],
   ["/s3-offload/{lane}/trigger", ["POST"]],
   ["/event-archive-stats", ["GET"]],
+  ["/event-archive/compact", ["POST"]],
   ["/cert-expiry-stats", ["GET"]],
   ["/ocsp-stats", ["GET"]],
   ["/dedup-stats", ["GET"]],

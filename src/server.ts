@@ -2803,7 +2803,10 @@ export interface RelayServerOptions {
    * fail-closed when this option is unset, so an unconfigured archive
    * leaks no existence). `maxAgeMs` / `maxBytes` enable rolling retention
    * (oldest-first eviction, at-least-once crash semantics documented in
-   * `src/event-archive.ts`). Complements the live `GET /events` SSE stream
+   * `src/event-archive.ts`), and one retention pass can be forced from
+   * outside the process via `POST /event-archive/compact` (WR-702, admin
+   * scope; 404 when the archive or its retention is unconfigured).
+   * Complements the live `GET /events` SSE stream
    * (real-time, memory-only, no replay) and is decoupled from the audit
    * log: audit records operator actions, the archive records the delivery
    * event stream.
@@ -12556,6 +12559,8 @@ function isOperatorPath(pathname: string): boolean {
     /^\/s3-offload\/[^/]+\/trigger$/.test(pathname) ||
     // WR-663: delivery event archive durability stats.
     pathname === "/event-archive-stats" ||
+    // WR-702: manual event-archive retention pass (POST-only).
+    pathname === "/event-archive/compact" ||
     // WR-664: TLS certificate expiry countdown rows.
     pathname === "/cert-expiry-stats" ||
     // WR-665: outbound OCSP revocation check outcome rows.
@@ -16546,6 +16551,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       /^\/s3-offload\/(archive|audit|dead-letter)\/trigger$/.exec(pathname);
     // WR-663: delivery event archive durability stats.
     const isEventArchiveStats = pathname === "/event-archive-stats";
+    // WR-702: manual event-archive retention pass trigger.
+    const isEventArchiveCompact = pathname === "/event-archive/compact";
     // WR-664: TLS certificate expiry countdown rows.
     const isCertExpiryStats = pathname === "/cert-expiry-stats";
     // WR-665: outbound OCSP revocation check outcome rows.
@@ -22820,6 +22827,61 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, eventArchiver.stats);
+      return;
+    }
+    if (isEventArchiveCompact) {
+      // WR-702: POST /event-archive/compact — force one
+      // delivery-event-archive retention pass immediately (the
+      // action counterpart of the read-only GET /event-archive-stats
+      // and GET /events/archive surfaces). Retention runs amortized
+      // on the append path (a full pass at most every 64 appends, or
+      // immediately when maxBytes is exceeded) plus once at
+      // construction, and the library compactNow had no caller
+      // outside the process, so a low-frequency deployment with only
+      // maxAgeMs configured could leave expired rows in the live
+      // archive file indefinitely. The shared operator
+      // authentication above already ran (404 when no operator
+      // credential is configured — fail closed; 403 on a bad/missing
+      // bearer; WR-82 admin scope for the mutating method; 405 for
+      // non-POST via the registry). No body parameters: the pass
+      // runs against the wall clock (no nowMs override — a future
+      // timestamp must never mass-expire rows) and there is no
+      // dry-run form. No eventArchive at all is one 404; an archive
+      // configured without retention (neither maxAgeMs nor
+      // maxBytes — sealedDir alone evicts nothing) is a distinct
+      // 404, via the archiver's retentionConfigured() predicate;
+      // configured with nothing expired is a 200 with evicted 0.
+      // The pass is the library's compactNow verbatim — unexpired
+      // and corrupt (torn) lines are kept fail-closed, evicted
+      // lines seal into sealedDir when configured. The trigger
+      // itself audits `event_archive_compact_triggered` with the
+      // evicted count, the before/after byte sizes, the
+      // sealed-segment total, and the operator keyId, including
+      // zero-eviction runs, so a manual pass is always attributable
+      // and distinguishable from an amortized one. The response is
+      // the compact result counts/sizes only — never any archived
+      // event content. The retention configuration (maxAgeMs /
+      // maxBytes / sealedDir) stays construction-time.
+      if (eventArchiver === undefined) {
+        respondJson(res, 404, { error: "event archive is not configured" });
+        return;
+      }
+      if (!eventArchiver.retentionConfigured()) {
+        respondJson(res, 404, {
+          error: "event archive retention is not configured",
+        });
+        return;
+      }
+      const result = eventArchiver.compactNow();
+      opts.auditLog.append({
+        event: "event_archive_compact_triggered",
+        keyId: operatorKeyId,
+        evicted: result.evicted,
+        bytesBefore: result.bytesBefore,
+        bytesAfter: result.bytesAfter,
+        sealedSegments: result.sealedSegments,
+      });
+      respondJson(res, 200, result);
       return;
     }
     if (isCertExpiryStats) {

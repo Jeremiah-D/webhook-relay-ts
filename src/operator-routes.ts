@@ -2296,6 +2296,16 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON event archive stats (appends, writeErrors, bytes, sealedSegments).",
   },
   {
+    path: "/event-archive/compact",
+    pattern: exact("/event-archive/compact"),
+    methods: ["POST"],
+    summary: "Manually run one event archive retention pass",
+    description:
+      "WR-702: force one delivery-event-archive retention pass immediately (admin scope) — the action counterpart of the read-only GET /event-archive-stats and GET /events/archive surfaces. Retention runs amortized on the append path (a full pass at most every 64 appends, or immediately when maxBytes is exceeded) plus once at construction, and the library compactNow had no caller outside the process, so a low-frequency deployment with only maxAgeMs configured could leave expired rows in the live archive file indefinitely — no way to force the compliance cleanup or disk reclaim before a restart. No body parameters: the pass runs against the wall clock (a nowMs override would let a future timestamp mass-expire rows) and there is no dry-run preview. Expired rows drop per the configured maxAgeMs/maxBytes exactly as an amortized pass would drop them, unexpired and corrupt (torn) lines are kept fail-closed, and evicted lines seal into sealedDir when configured. The trigger audits event_archive_compact_triggered with the evicted count, the before/after byte sizes, the sealed-segment total, and the operator keyId, including zero-eviction runs. 404 { error: \"event archive is not configured\" } when no eventArchive is configured, and a distinct 404 { error: \"event archive retention is not configured\" } when the archive is configured without maxAgeMs/maxBytes (sealedDir alone is not retention); configured with nothing expired answers evicted 0 with equal before/after sizes. The retention configuration itself (maxAgeMs / maxBytes / sealedDir) stays construction-time — it cannot be changed over HTTP.",
+    okDescription:
+      "{ evicted, bytesBefore, bytesAfter, sealedSegments } — counts and sizes only, never any archived event content.",
+  },
+  {
     path: "/cert-expiry-stats",
     pattern: exact("/cert-expiry-stats"),
     methods: ["GET"],

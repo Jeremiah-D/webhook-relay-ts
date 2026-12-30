@@ -16332,7 +16332,20 @@ event contents, no archive path — reading triggers no retention pass
 and seals nothing, and retention/`sealedDir` cannot be revised over
 HTTP. This is the read that makes a silently failing archive visible:
 failed writes are counted and swallowed by design, so `writeErrors`
-climbing here is the only out-of-process signal.
+climbing here is the only out-of-process signal. A retention pass can
+also be forced on demand from outside the process (WR-702):
+`POST /event-archive/compact` (admin scope, no body parameters) runs
+one pass against the wall clock — for the low-frequency deployment
+whose appends never reach the amortization threshold, so expired
+rows would otherwise sit in the live file until a restart — and
+answers `{ evicted, bytesBefore, bytesAfter, sealedSegments }`
+counts/sizes only; the trigger audits
+`event_archive_compact_triggered` with those counts and the operator
+keyId (including zero-eviction runs), it 404s when no `eventArchive`
+is configured and 404s distinctly when the archive has no retention
+(`maxAgeMs`/`maxBytes`) configured, and the retention configuration
+itself stays construction-time (no HTTP revision, no `nowMs`
+override, no dry-run).
 
 Crash semantics are at-least-once, honestly not exactly-once: appends are
 synchronous and never throw (a failed write is counted and swallowed, so
