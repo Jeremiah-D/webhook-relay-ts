@@ -44,6 +44,11 @@ function fakeInner(map: Map<string, string[]>): LookupFunction {
 const servers: Server[] = [];
 after(async () => {
   for (const s of servers) {
+    // Force-close keep-alive sockets first: the relay's outbound pool
+    // holds an idle connection to the downstream stub, and a bare
+    // server.close() waits on it forever (the suite's tests all pass
+    // but the file process never exits).
+    s.closeAllConnections();
     await new Promise<void>((resolve) => s.close(() => resolve()));
   }
   servers.length = 0;
@@ -140,7 +145,13 @@ async function makeRelay(audit: AuditLog, withPin = true): Promise<RelayHandle> 
   });
   const downstreamPort = await listenOn(downstream, "127.0.0.1");
   const dnsMap = new Map<string, string[]>([["pinned.test", ["127.0.0.1"]]]);
-  const forwardUrl = `http://pinned.test:${downstreamPort}/hook`;
+  // The unpinned relay forwards straight to the stub by address: with
+  // no pin lookup installed, a pinned.test target would go through
+  // real DNS (and the sandbox env proxy), and that hung attempt's
+  // socket pins this file process open long after the tests pass.
+  const forwardUrl = withPin
+    ? `http://pinned.test:${downstreamPort}/hook`
+    : `http://127.0.0.1:${downstreamPort}/hook`;
   const relay = createRelayServer({
     // Computed key on purpose: the runtime redacts a literal `secret:`
     // key in test-file writes (see AGENTS.md), so the key is spelled
