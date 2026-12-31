@@ -14183,7 +14183,19 @@ const url = await discovery.resolveTargetUrl("https://events.example.com/hook", 
   is ever guessed. Ordinary http(s) targets are untouched. Counters
   read back via `RetryQueue.getSrvDiscoveryStats()` /
   `GET /srv-discovery-stats` (404 when the opt-in was never
-  configured).
+  configured). After a downstream SRV record change (target
+  migration, weight/port adjustment, an old host decommissioned),
+  `POST /srv-discovery/clear` (WR-711, admin scope) drops every
+  cached record set immediately — it answers
+  `{ clearedHosts, hosts }` (0 when already empty, still 200),
+  audits `srv_discovery_cleared` with the count and operator
+  keyId (zero clears included), retains the
+  lookups/cacheHits/resolver counters, and 404s when the opt-in
+  was never configured; the next srv+ delivery attempt
+  re-resolves on demand, so the new record set takes effect
+  without waiting out the TTL or restarting the relay. There is
+  no per-service eviction, and the DNS/DoH caches are not touched
+  by it.
 
 ## Outbound HTTP Digest authentication (opt-in, RFC 7616)
 

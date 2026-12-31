@@ -25,7 +25,7 @@
  *    missing/empty/non-string hostname and bad JSON 400 — pin
  *    untouched, no audit.
  * 9. OpenAPI registration: POST-only, admin scope, hostname
- *    required, 245 paths.
+ *    required, 246 paths.
  */
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -516,6 +516,6 @@ describe("WR-709 POST /dns-pin/reset operator route", () => {
     ).content["application/json"].schema;
     assert.deepEqual(body.required, ["hostname"]);
     assert.ok("hostname" in body.properties);
-    assert.equal(Object.keys(doc.paths).length, 245);
+    assert.equal(Object.keys(doc.paths).length, 246);
   });
 });

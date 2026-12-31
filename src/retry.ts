@@ -12915,6 +12915,33 @@ export class RetryQueue {
   }
 
   /**
+   * WR-711: manually drop every cached SRV record set — the action
+   * counterpart of {@link getSrvDiscoveryStats} behind
+   * `POST /srv-discovery/clear`, mirroring the WR-704 DNS cache
+   * clear. `SrvDiscovery.clear()` was complete in-process but had
+   * no caller, so after a downstream SRV record change (target
+   * migration, weight/port adjustment, an old host decommissioned)
+   * the cached record set kept being selected per attempt until
+   * the TTL expired or the relay restarted. Returns
+   * `{ clearedHosts, hosts: 0 }` — the cached-name count held just
+   * before the clear (0 on an already-empty cache, a no-op) and
+   * the post-clear count — or `undefined` when `srvDiscovery` was
+   * never configured (the same unconfigured signal as
+   * {@link getSrvDiscoveryStats}, which the operator route maps
+   * to 404). The lookups / cacheHits / resolverCalls /
+   * resolverFailures counters are retained (clear() semantics);
+   * the next srv+ delivery attempt re-resolves on demand, so a
+   * changed record set takes effect immediately. No per-service
+   * eviction, and the ttlMs / resolve configuration is untouched.
+   */
+  clearSrvDiscovery(): { clearedHosts: number; hosts: number } | undefined {
+    if (this.srvDiscovery === undefined) return undefined;
+    const clearedHosts = this.srvDiscovery.getStats().hosts;
+    this.srvDiscovery.clear();
+    return { clearedHosts, hosts: 0 };
+  }
+
+  /**
    * WR-676: cumulative delivery-deadline expirations — one row per
    * (tenant, endpoint) that has actually expired a delivery, in
    * tenant-then-endpoint first-seen order (the tenant field is

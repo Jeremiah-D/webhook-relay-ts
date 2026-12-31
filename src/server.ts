@@ -8262,6 +8262,23 @@ export interface RelayServer extends Server {
     | undefined
     | null;
   /**
+   * WR-711: manually drop every cached SRV discovery record set --
+   * the operator action behind `POST /srv-discovery/clear`, and
+   * the action counterpart of the read-only
+   * `GET /srv-discovery-stats` (WR-678), mirroring `clearDnsCache`
+   * (WR-704). Delegates to `queue.clearSrvDiscovery()`: returns
+   * `{ clearedHosts, hosts: 0 }` -- the cached-name count held
+   * just before the clear, 0 when the cache was already empty,
+   * and the post-clear count -- or `undefined` when SRV discovery
+   * was never configured, which the HTTP layer answers as 404.
+   * Counters (lookups / cacheHits / resolverCalls /
+   * resolverFailures) are retained; the next srv+ delivery
+   * attempt re-resolves on demand. Always set. No per-service
+   * eviction, and the ttlMs / resolve configuration stays
+   * construction-time.
+   */
+  clearSrvDiscovery?: () => { clearedHosts: number; hosts: number } | undefined;
+  /**
    * WR-375: revise the live outbound SSRF guard allowlist at runtime
    * (`true` allowlists the endpoint, `false` / `null` removes it back
    * to the default guarded mode). A real revision is audited as
@@ -12707,6 +12724,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/latency-changepoint-stats" ||
     // WR-678: SRV discovery counters (stats).
     pathname === "/srv-discovery-stats" ||
+    // WR-711: manual SRV discovery cache clear (POST-only).
+    pathname === "/srv-discovery/clear" ||
     // WR-528: live error-budget config.
     pathname === "/error-budget" ||
     // WR-529: live downstream probe config.
@@ -16730,6 +16749,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDeliveryDeadlineStats = pathname === "/delivery-deadline-stats";
     const isLatencyChangepointStats = pathname === "/latency-changepoint-stats";
     const isSrvDiscoveryStats = pathname === "/srv-discovery-stats";
+    // WR-711: manual SRV discovery cache clear.
+    const isSrvDiscoveryClear = pathname === "/srv-discovery/clear";
     const isErrorBudget = pathname === "/error-budget";
     const isProbe = pathname === "/probe";
     const isProbeEndpointsConfig = pathname === "/probe-endpoints-config";
@@ -22822,6 +22843,48 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, stats);
+      return;
+    }
+    if (isSrvDiscoveryClear) {
+      // WR-711: POST /srv-discovery/clear -- drop every cached SRV
+      // record set immediately (the action counterpart of the
+      // read-only GET /srv-discovery-stats, WR-678, mirroring
+      // POST /dns-cache/clear, WR-704). SrvDiscovery.clear() had no
+      // caller outside the process, so after a downstream SRV
+      // record change -- target migration, weight/port adjustment,
+      // an old host decommissioned -- the cached record set kept
+      // being selected per attempt until the TTL expired, or a
+      // restart dropped in-flight state. The shared operator
+      // authentication above already ran (404 when no operator
+      // credential is configured -- fail closed; 403 on a
+      // bad/missing bearer or a read-scope key; 405 for non-POST
+      // via the registry). No body parameters. The clear itself is
+      // server.clearSrvDiscovery() delegating to the queue;
+      // undefined (discovery never configured) 404s with the
+      // WR-678 phrase. Answers { clearedHosts, hosts } including
+      // clearedHosts 0 on an already-empty cache, and audits
+      // srv_discovery_cleared with clearedHosts and the operator
+      // keyId -- zero clears included, so a manual flush stays
+      // distinguishable from natural TTL expiry. Counters are
+      // retained; the next srv+ delivery attempt re-resolves on
+      // demand. No per-service eviction, and the dns-cache /
+      // doh-cache layers are untouched.
+      const result = server.clearSrvDiscovery?.();
+      if (result === undefined) {
+        respondJson(res, 404, {
+          error: "srv discovery is not configured",
+        });
+        return;
+      }
+      opts.auditLog.append({
+        event: "srv_discovery_cleared",
+        keyId: operatorKeyId,
+        clearedHosts: result.clearedHosts,
+      });
+      respondJson(res, 200, {
+        clearedHosts: result.clearedHosts,
+        hosts: result.hosts,
+      });
       return;
     }
     if (isErrorBudget) {
@@ -30393,6 +30456,17 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       perCache,
     };
   };
+
+  // WR-711: manual SRV discovery cache clear, behind
+  // POST /srv-discovery/clear. Always set (like clearDnsCache
+  // above); delegates to the queue, whose undefined (discovery
+  // never configured) reads as the HTTP layer's 404. The cached-
+  // name count is taken before clear() drops the record sets;
+  // counters are retained (clear() semantics). This layer appends
+  // no audit line of its own -- the HTTP trigger owns the
+  // `srv_discovery_cleared` line.
+  server.clearSrvDiscovery = (): { clearedHosts: number; hosts: number } | undefined =>
+    queue.clearSrvDiscovery();
 
   // WR-375: outbound SSRF guard allowlist live revision. The method is
   // always set (like reviseDnsCache above); with the guard unconfigured
