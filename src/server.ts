@@ -7867,6 +7867,33 @@ export interface RelayServer extends Server {
    */
   getAdaptiveConcurrencyConfig?: () => AdaptiveConcurrencyConfig | undefined;
   /**
+   * WR-707: manually reset one (tenant, endpoint) adaptive
+   * concurrency limit back to `initialLimit` at runtime — the
+   * operator action behind `POST /adaptive-concurrency/reset`, and
+   * the action counterpart of the read-only
+   * `GET /adaptive-concurrency-stats` rows (WR-608). For the
+   * downstream-repaired moment: the next dispatch gates on
+   * `initialLimit` immediately instead of after enough healthy
+   * windows additively climb a congestion-shrunk AIMD limit back
+   * up. Forgets the adapted limit and the partial outcome window,
+   * so fresh outcomes count from an empty window; the slow-start
+   * ramp, circuit state and cumulative counters are untouched.
+   * Returns `{ previousLimit, limit }` — equal (both
+   * `initialLimit`) for a never-seen endpoint, a no-op that creates
+   * no record — or `undefined` when adaptive concurrency is not
+   * configured, which the HTTP layer answers as 404. The HTTP
+   * trigger audits `adaptive_concurrency_reset` (including no-ops).
+   * Always set, so a WR-459 live enable makes it reachable with no
+   * extra wiring. `tenant` scopes to that tenant's controller;
+   * omitted means the default tenant. Only the named endpoint
+   * moves: no all-endpoints reset, and the seven AIMD knobs stay
+   * programmatic via `reviseAdaptiveConcurrency`.
+   */
+  resetAdaptiveConcurrency?: (
+    endpoint: string,
+    tenant?: string
+  ) => { previousLimit: number; limit: number } | undefined;
+  /**
    * WR-338: revise the live slow-start config at runtime (`curve` /
    * `floor` / `maxLimit`, partial — omitted fields keep their live
    * values). A raised `floor` lifts active ramps sitting below it at
@@ -12445,6 +12472,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/adaptive-max-delay-stats" ||
     // WR-608: live per-(tenant, endpoint) adaptive concurrency rows (stats).
     pathname === "/adaptive-concurrency-stats" ||
+    // WR-707: manual adaptive concurrency limit reset (POST-only).
+    pathname === "/adaptive-concurrency/reset" ||
     // WR-609: live per-(tenant, endpoint) adaptive backoff rows (stats).
     pathname === "/adaptive-backoff-stats" ||
     // WR-610: live per-(tenant, endpoint, shadow target) mirror rows (stats).
@@ -16391,6 +16420,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     // WR-608: live per-(tenant, endpoint) adaptive concurrency rows.
     const isAdaptiveConcurrencyStats =
       pathname === "/adaptive-concurrency-stats";
+    // WR-707: manual adaptive concurrency limit reset.
+    const isAdaptiveConcurrencyReset =
+      pathname === "/adaptive-concurrency/reset";
     // WR-609: live per-(tenant, endpoint) adaptive backoff rows.
     const isAdaptiveBackoffStats = pathname === "/adaptive-backoff-stats";
     // WR-610: live per-(tenant, endpoint, shadow target) mirror rows.
@@ -18765,6 +18797,71 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { stats });
+      return;
+    }
+    if (isAdaptiveConcurrencyReset) {
+      // WR-707: `POST` manually resets one (tenant, endpoint)
+      // adaptive concurrency limit back to `initialLimit` (admin
+      // scope via the registry's method convention; non-POST is the
+      // registry's 405 above; the shared operator authentication
+      // already ran — 404 when no operator credential is configured,
+      // 403 on a bad/missing credential or a read-scope key). The
+      // body is `{ endpoint, tenant? }` only — no all-endpoints
+      // reset, no knob edits, no ramp or circuit reset. Adaptive
+      // concurrency unconfigured is a 404 with the WR-608 stats
+      // route's phrase; a never-seen endpoint answers 200 with
+      // `previousLimit === limit === initialLimit` and creates no
+      // record (the WR-705 no-op precedent — the endpoint table is
+      // not enumerated). The trigger audits
+      // `adaptive_concurrency_reset` with endpoint / tenant /
+      // previousLimit / limit / keyId — no-ops included — so a
+      // manual reset stays distinguishable from AIMD recovery.
+      let body: Record<string, unknown>;
+      try {
+        const raw = (await readRawBody(req, maxBodyBytes)).toString("utf8");
+        body = raw.trim() === "" ? {} : JSON.parse(raw);
+      } catch (err) {
+        if (err instanceof BodyTooLargeError) {
+          respondJson(res, 413, { error: "request body too large" });
+          return;
+        }
+        respondJson(res, 400, { error: "invalid JSON body" });
+        return;
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        respondJson(res, 400, { error: "body must be a JSON object" });
+        return;
+      }
+      const { endpoint, tenant } = body;
+      if (typeof endpoint !== "string" || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint must be a non-empty string" });
+        return;
+      }
+      if (tenant !== undefined && (typeof tenant !== "string" || tenant.length === 0)) {
+        respondJson(res, 400, { error: "tenant must be a non-empty string" });
+        return;
+      }
+      const result = server.resetAdaptiveConcurrency?.(endpoint, tenant);
+      if (result === undefined) {
+        respondJson(res, 404, {
+          error: "adaptive concurrency is not configured",
+        });
+        return;
+      }
+      opts.auditLog.append({
+        event: "adaptive_concurrency_reset",
+        endpoint,
+        ...(tenant !== undefined ? { tenant } : {}),
+        previousLimit: result.previousLimit,
+        limit: result.limit,
+        keyId: operatorKeyId,
+      });
+      respondJson(res, 200, {
+        endpoint,
+        ...(tenant !== undefined ? { tenant } : {}),
+        previousLimit: result.previousLimit,
+        limit: result.limit,
+      });
       return;
     }
     if (isAdaptiveBackoffStats) {
@@ -29440,6 +29537,19 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     server.getAdaptiveConcurrencyConfig = (): AdaptiveConcurrencyConfig =>
       queue.getAdaptiveConcurrencyConfig()!;
   }
+
+  // WR-707: manual adaptive concurrency limit reset. Always set
+  // (like resetCircuitBreaker); `undefined` when adaptive
+  // concurrency is not configured, so the operator route answers
+  // its 404 — and a WR-459 live enable flips it reachable with no
+  // extra wiring, since the queue reads its live options on every
+  // call. This layer appends no audit line of its own — the HTTP
+  // trigger owns the `adaptive_concurrency_reset` line.
+  server.resetAdaptiveConcurrency = (
+    endpoint: string,
+    tenant?: string
+  ): { previousLimit: number; limit: number } | undefined =>
+    queue.resetAdaptiveConcurrency(endpoint, tenant);
 
   // WR-338: slow-start config runtime revision. The method is always
   // set (like reviseAdaptiveConcurrency above); WR-476: with the

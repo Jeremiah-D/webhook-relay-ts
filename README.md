@@ -4702,6 +4702,20 @@ const queue = new RetryQueue({
   AIMD limit and current window fill are verifiable without in-process
   access (read-only, no audit event; per-outcome detail is not
   exposed). Invalid options throw `RangeError` at construction.
+  WR-707 adds the manual reset action:
+  `POST /adaptive-concurrency/reset` with `{ endpoint, tenant? }`
+  (admin scope) forgets one endpoint's adapted limit and partial
+  outcome window, so the next dispatch gates on `initialLimit`
+  again — for the downstream-repaired moment, instead of waiting
+  for healthy windows to climb a congestion-shrunk limit back up.
+  It answers `{ endpoint, tenant?, previousLimit, limit }`; an
+  unknown endpoint is a 200 no-op with
+  `previousLimit === limit === initialLimit` (no record created),
+  an unconfigured controller 404s, and the trigger audits
+  `adaptive_concurrency_reset` with `endpoint` / `tenant` /
+  `previousLimit` / `limit` / `keyId` (no-ops included). There is
+  no all-endpoints reset, the slow-start ramp and circuit state
+  are untouched, and the seven knobs stay programmatic.
 - **Live revision (WR-337)** — `queue.reviseAdaptiveConcurrency(patch)` /
   `relay.reviseAdaptiveConcurrency(patch)` retune the seven inputs at
   runtime (partial — omitted fields keep their live values;

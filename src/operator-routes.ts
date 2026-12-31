@@ -1532,6 +1532,31 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON adaptive concurrency stats snapshot (stats).",
   },
   {
+    path: "/adaptive-concurrency/reset",
+    pattern: exact("/adaptive-concurrency/reset"),
+    methods: ["POST"],
+    summary: "Manually reset one endpoint's adaptive concurrency limit",
+    description:
+      "WR-707: manually reset one (tenant, endpoint) adaptive concurrency limit back to initialLimit (admin scope) — the action counterpart of the read-only GET /adaptive-concurrency-stats rows (WR-608), mirroring POST /circuit-breaker/reset (WR-705). For the downstream-repaired-and-verified-healthy moment: instead of waiting for healthy outcome windows to additively climb a congestion-shrunk AIMD limit back up (or restarting the relay and dropping in-flight state), forget the adapted limit and the partial outcome window now and the next dispatch gates on initialLimit, with fresh outcomes counting from an empty window. Only the named endpoint moves — there is no all-endpoints reset, the slow-start ramp and circuit state are untouched, and no cumulative counters reset. The trigger audits adaptive_concurrency_reset with endpoint, tenant when set, previousLimit, limit and the operator keyId — including no-ops. A never-seen endpoint answers 200 with previousLimit === limit === initialLimit (no record created, the endpoint table is not enumerated — the WR-705 no-op precedent). 404 when adaptive concurrency is not configured; minLimit/maxLimit/initialLimit and the other knobs stay programmatic via reviseAdaptiveConcurrency.",
+    okDescription:
+      "{ endpoint, tenant?, previousLimit, limit } — previousLimit is the adapted limit before the reset, limit the initialLimit it returns to (equal for a no-op).",
+    requestBody: {
+      description: "The one endpoint whose adaptive concurrency limit is reset.",
+      required: ["endpoint"],
+      properties: {
+        endpoint: {
+          type: "string",
+          description: "Logical endpoint URL whose adaptive concurrency limit is reset.",
+        },
+        tenant: {
+          type: "string",
+          description:
+            "Tenant whose controller instance holds the endpoint; omit for the default tenant.",
+        },
+      },
+    },
+  },
+  {
     path: "/adaptive-backoff-stats",
     pattern: exact("/adaptive-backoff-stats"),
     methods: ["GET"],

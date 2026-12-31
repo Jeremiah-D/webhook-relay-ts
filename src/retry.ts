@@ -18361,6 +18361,36 @@ export class RetryQueue {
   }
 
   /**
+   * WR-707: manually reset one (tenant, endpoint) adaptive
+   * concurrency limit back to `initialLimit` — the queue-side action
+   * behind `POST /adaptive-concurrency/reset`. Returns the limit
+   * before and after the reset, or `undefined` when adaptive
+   * concurrency is not configured (the HTTP layer answers 404). The
+   * reset itself is the controller's `reset(endpoint)`: the adapted
+   * limit and the partial outcome window are forgotten, so the next
+   * dispatch gates on `initialLimit` again and fresh outcomes count
+   * from an empty window instead of immediately re-shrinking on
+   * pre-repair failures. A never-seen endpoint is a no-op returning
+   * `previousLimit === limit === initialLimit`: no record is created
+   * (the stats table gains no row), so probing the reset surface
+   * cannot conjure controller state or enumerate endpoints. Only
+   * the named endpoint moves — no all-endpoints reset, and the
+   * slow-start ramp, circuit state and cumulative counters are
+   * untouched; the seven AIMD knobs stay programmatic via
+   * `reviseAdaptiveConcurrency`.
+   */
+  resetAdaptiveConcurrency(
+    endpoint: string,
+    tenant?: string
+  ): { previousLimit: number; limit: number } | undefined {
+    const controller = this.adaptiveConcurrencyFor(tenant);
+    if (controller === undefined) return undefined;
+    const previousLimit = controller.limitFor(endpoint);
+    controller.reset(endpoint);
+    return { previousLimit, limit: controller.limitFor(endpoint) };
+  }
+
+  /**
    * WR-148: per-(tenant, endpoint) slow-start ramp state — which
    * endpoints are mid-ramp and their current limits. `undefined` when
    * slow start is disabled. Endpoints with no ramp in progress are
