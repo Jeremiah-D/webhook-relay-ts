@@ -14737,7 +14737,22 @@ written to the audit log, so the log is the machine's trace.
   recorded yet, so each endpoint's live base is verifiable without
   in-process access (read-only, no audit event; per-delivery detail
   is not exposed, and this is the base, not the WR-607 max-delay
-  cap). The four
+  cap). WR-708 adds the manual reset action:
+  `POST /adaptive-backoff/reset` with `{ endpoint, tenant? }`
+  (admin scope) forgets one endpoint's adapted base and outcome
+  streaks, so the next retry wait is computed from the resting
+  base again — for the downstream-repaired moment, instead of
+  waiting for successful deliveries to halve a failure-heated
+  base back down. It answers
+  `{ endpoint, tenant?, previousBaseMs, baseMs }`; an unknown
+  endpoint is a 200 no-op with
+  `previousBaseMs === baseMs === resting base` (no record
+  created), an unconfigured controller 404s, and the trigger
+  audits `adaptive_backoff_reset` with `endpoint` / `tenant` /
+  `previousBaseMs` / `baseMs` / `keyId` (no-ops included). There
+  is no all-endpoints reset, the adaptive max-delay cap and
+  circuit state are untouched, and the four knobs stay
+  programmatic. The four
   inputs are live-revisable (WR-339):
   `queue.reviseAdaptiveBackoff(patch)` / `relay.reviseAdaptiveBackoff(patch)`
   retune them at runtime — retuning clamps already-adapted bases into the

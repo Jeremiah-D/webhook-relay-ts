@@ -18342,6 +18342,37 @@ export class RetryQueue {
   }
 
   /**
+   * WR-708: manually reset one (tenant, endpoint) adaptive backoff
+   * base back to the resting base — the queue-side action behind
+   * `POST /adaptive-backoff/reset`. Returns the base before and
+   * after the reset, or `undefined` when adaptive backoff is not
+   * configured (the HTTP layer answers 404). The reset itself is
+   * the controller's `reset(endpoint)`: the adapted base and both
+   * outcome streaks are forgotten, so the next retry wait is
+   * computed from the resting base (`baseDelayMs`, read live)
+   * immediately instead of after enough successful deliveries
+   * halve a failure-heated base back down, and fresh outcomes
+   * count from zero streaks. A never-seen endpoint is a no-op
+   * returning `previousBaseMs === baseMs === resting base`: no
+   * record is created (the stats table gains no row), so probing
+   * the reset surface cannot conjure controller state or
+   * enumerate endpoints. Only the named endpoint moves — no
+   * all-endpoints reset, and the adaptive max-delay cap, circuit
+   * state and cumulative counters are untouched; the four knobs
+   * stay programmatic via `reviseAdaptiveBackoff`.
+   */
+  resetAdaptiveBackoff(
+    endpoint: string,
+    tenant?: string
+  ): { previousBaseMs: number; baseMs: number } | undefined {
+    const controller = this.adaptiveBackoffFor(tenant);
+    if (controller === undefined) return undefined;
+    const previousBaseMs = controller.baseFor(endpoint);
+    controller.reset(endpoint);
+    return { previousBaseMs, baseMs: controller.baseFor(endpoint) };
+  }
+
+  /**
    * WR-94: per-(tenant, endpoint) adaptive concurrency state — the
    * current AIMD limit each endpoint's recent outcomes have earned.
    * `undefined` when adaptive concurrency is disabled. Rows carry

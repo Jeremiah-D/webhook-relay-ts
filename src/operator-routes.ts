@@ -1566,6 +1566,31 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON adaptive backoff stats snapshot (stats).",
   },
   {
+    path: "/adaptive-backoff/reset",
+    pattern: exact("/adaptive-backoff/reset"),
+    methods: ["POST"],
+    summary: "Manually reset one endpoint's adaptive backoff base",
+    description:
+      "WR-708: manually reset one (tenant, endpoint) adaptive backoff base back to the resting base (admin scope) — the action counterpart of the read-only GET /adaptive-backoff-stats rows (WR-609), mirroring POST /adaptive-concurrency/reset (WR-707). For the downstream-repaired-and-verified-healthy moment: instead of waiting for successful deliveries to halve a failure-heated base back down step by step (or restarting the relay and dropping in-flight state), forget the adapted base and both outcome streaks now and the next retry wait is computed from the resting base, with fresh outcomes counting from zero streaks. Only the named endpoint moves — there is no all-endpoints reset, the adaptive max-delay cap and circuit state are untouched, and no cumulative counters reset. The trigger audits adaptive_backoff_reset with endpoint, tenant when set, previousBaseMs, baseMs and the operator keyId — including no-ops. A never-seen endpoint answers 200 with previousBaseMs === baseMs === resting base (no record created, the endpoint table is not enumerated — the WR-705 no-op precedent). 404 when adaptive backoff is not configured; minBaseMs/maxBaseMs/upFactor/downFactor stay programmatic via reviseAdaptiveBackoff.",
+    okDescription:
+      "{ endpoint, tenant?, previousBaseMs, baseMs } — previousBaseMs is the adapted base before the reset, baseMs the resting base it returns to (equal for a no-op).",
+    requestBody: {
+      description: "The one endpoint whose adaptive backoff base is reset.",
+      required: ["endpoint"],
+      properties: {
+        endpoint: {
+          type: "string",
+          description: "Logical endpoint URL whose adaptive backoff base is reset.",
+        },
+        tenant: {
+          type: "string",
+          description:
+            "Tenant whose controller instance holds the endpoint; omit for the default tenant.",
+        },
+      },
+    },
+  },
+  {
     path: "/shadow-stats",
     pattern: exact("/shadow-stats"),
     methods: ["GET"],
