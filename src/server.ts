@@ -7925,6 +7925,32 @@ export interface RelayServer extends Server {
    */
   getSlowStartConfig?: () => SlowStartConfig | undefined;
   /**
+   * WR-710: manually end one (tenant, endpoint) slow-start ramp at
+   * runtime — the operator action behind `POST /slow-start/reset`,
+   * and the action counterpart of the read-only
+   * `GET /slow-start-stats` rows (WR-621). For the
+   * downstream-repaired-and-verified-healthy moment: the endpoint
+   * runs at the full limit (`maxLimit`) on the next dispatch
+   * instead of after enough successful deliveries climb the
+   * recovery curve to the ceiling. Forgets the ramp entry only;
+   * the circuit state, adaptive concurrency limit and cumulative
+   * counters are untouched. Returns `{ previousLimit, limit,
+   * wasRamping }` — `previousLimit === limit === maxLimit` with
+   * `wasRamping: false` for an unknown or not-ramping endpoint, a
+   * no-op that creates no ramp row — or `undefined` when slow
+   * start is not configured, which the HTTP layer answers as 404.
+   * The HTTP trigger audits `slow_start_reset` (including no-ops).
+   * Always set, so a WR-476 live enable makes it reachable with no
+   * extra wiring. `tenant` scopes to that tenant's controller;
+   * omitted means the default tenant. Only the named endpoint
+   * moves: no all-endpoints reset, no force-ramp, and the three
+   * ramp knobs stay programmatic via `reviseSlowStart`.
+   */
+  resetSlowStart?: (
+    endpoint: string,
+    tenant?: string
+  ) => { previousLimit: number; limit: number; wasRamping: boolean } | undefined;
+  /**
    * WR-348: revise the live coalescing follower bound at runtime (the
    * `maxFollowers` cap from `coalesce`, default `Infinity`). The new
    * bound governs the next join decision; deliveries already attached
@@ -12671,6 +12697,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/slow-start" ||
     // WR-621: live per-endpoint slow-start ramp state rows (stats).
     pathname === "/slow-start-stats" ||
+    // WR-710: manual slow-start ramp end (POST-only).
+    pathname === "/slow-start/reset" ||
     // WR-527: live delivery-deadline config.
     pathname === "/delivery-deadline" ||
     // WR-676: per-(tenant, endpoint) deadline-expiry counter rows (stats).
@@ -16696,6 +16724,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isAdaptiveMaxDelay = pathname === "/adaptive-max-delay";
     const isSlowStart = pathname === "/slow-start";
     const isSlowStartStats = pathname === "/slow-start-stats";
+    // WR-710: manual slow-start ramp end.
+    const isSlowStartReset = pathname === "/slow-start/reset";
     const isDeliveryDeadline = pathname === "/delivery-deadline";
     const isDeliveryDeadlineStats = pathname === "/delivery-deadline-stats";
     const isLatencyChangepointStats = pathname === "/latency-changepoint-stats";
@@ -22620,6 +22650,73 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { stats });
+      return;
+    }
+    if (isSlowStartReset) {
+      // WR-710: `POST` manually ends one (tenant, endpoint)
+      // slow-start ramp (admin scope via the registry's method
+      // convention; non-POST is the registry's 405 above; the shared
+      // operator authentication already ran — 404 when no operator
+      // credential is configured, 403 on a bad/missing credential
+      // or a read-scope key). The body is `{ endpoint, tenant? }`
+      // only — no all-endpoints reset, no knob edits, no force-ramp
+      // or circuit reset. Slow start unconfigured is a 404 with the
+      // WR-621 stats route's phrase; an unknown or not-ramping
+      // endpoint answers 200 with `previousLimit === limit ===
+      // maxLimit` and `wasRamping: false` and creates no ramp row
+      // (the WR-705 no-op precedent — the endpoint table is not
+      // enumerated). The trigger audits `slow_start_reset` with
+      // endpoint / tenant / previousLimit / limit / wasRamping /
+      // keyId — no-ops included — so a manual ramp end stays
+      // distinguishable from the ramp climbing to its ceiling.
+      let body: Record<string, unknown>;
+      try {
+        const raw = (await readRawBody(req, maxBodyBytes)).toString("utf8");
+        body = raw.trim() === "" ? {} : JSON.parse(raw);
+      } catch (err) {
+        if (err instanceof BodyTooLargeError) {
+          respondJson(res, 413, { error: "request body too large" });
+          return;
+        }
+        respondJson(res, 400, { error: "invalid JSON body" });
+        return;
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        respondJson(res, 400, { error: "body must be a JSON object" });
+        return;
+      }
+      const { endpoint, tenant } = body;
+      if (typeof endpoint !== "string" || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint must be a non-empty string" });
+        return;
+      }
+      if (tenant !== undefined && (typeof tenant !== "string" || tenant.length === 0)) {
+        respondJson(res, 400, { error: "tenant must be a non-empty string" });
+        return;
+      }
+      const result = server.resetSlowStart?.(endpoint, tenant);
+      if (result === undefined) {
+        respondJson(res, 404, {
+          error: "slow start is not configured",
+        });
+        return;
+      }
+      opts.auditLog.append({
+        event: "slow_start_reset",
+        endpoint,
+        ...(tenant !== undefined ? { tenant } : {}),
+        previousLimit: result.previousLimit,
+        limit: result.limit,
+        wasRamping: result.wasRamping,
+        keyId: operatorKeyId,
+      });
+      respondJson(res, 200, {
+        endpoint,
+        ...(tenant !== undefined ? { tenant } : {}),
+        previousLimit: result.previousLimit,
+        limit: result.limit,
+        wasRamping: result.wasRamping,
+      });
       return;
     }
     if (isDeliveryDeadline) {
@@ -29784,6 +29881,19 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   if (queue.getSlowStartConfig() !== undefined) {
     server.getSlowStartConfig = (): SlowStartConfig => queue.getSlowStartConfig()!;
   }
+
+  // WR-710: manual slow-start ramp end. Always set (like
+  // resetAdaptiveBackoff); `undefined` when slow start is not
+  // configured, so the operator route answers its 404 — and a
+  // WR-476 live enable flips it reachable with no extra wiring,
+  // since the queue reads its live options on every call. This
+  // layer appends no audit line of its own — the HTTP trigger owns
+  // the `slow_start_reset` line.
+  server.resetSlowStart = (
+    endpoint: string,
+    tenant?: string
+  ): { previousLimit: number; limit: number; wasRamping: boolean } | undefined =>
+    queue.resetSlowStart(endpoint, tenant);
 
   // WR-348: coalescing follower-bound runtime revision. The method is
   // always set (like reviseSlowStart above); WR-475: with coalescing

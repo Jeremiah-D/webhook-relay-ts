@@ -4909,7 +4909,22 @@ const queue = new RetryQueue({
   `ceiling`, `curve`), `{ stats: [] }` with no 404 when configured but
   no ramp is in progress, and 404 `slow start is not configured` when
   slow start is unconfigured; the delivery payload is not exposed
-  there. Invalid options throw `RangeError` at construction.
+  there. WR-710 adds the manual ramp-end action:
+  `POST /slow-start/reset` with `{ endpoint, tenant? }` (admin
+  scope) forgets one endpoint's ramp entry, so it runs at the full
+  limit (`maxLimit`) on the next dispatch again — for the
+  downstream-repaired moment, instead of waiting for successful
+  deliveries to climb the recovery curve to the ceiling. It
+  answers `{ endpoint, tenant?, previousLimit, limit, wasRamping }`;
+  an unknown or not-ramping endpoint is a 200 no-op with
+  `previousLimit === limit === maxLimit` and `wasRamping: false`
+  (no ramp row created), an unconfigured controller 404s, and the
+  trigger audits `slow_start_reset` with `endpoint` / `tenant` /
+  `previousLimit` / `limit` / `wasRamping` / `keyId` (no-ops
+  included). There is no all-endpoints reset and no force-ramp,
+  the circuit state and adaptive concurrency limit are untouched,
+  and the three knobs stay programmatic. Invalid options throw
+  `RangeError` at construction.
 - **Live revision (WR-338)** — `queue.reviseSlowStart(patch)` /
   `relay.reviseSlowStart(patch)` retune the three inputs at runtime
   (partial — omitted fields keep their live values;

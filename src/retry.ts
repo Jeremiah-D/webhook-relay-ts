@@ -18441,6 +18441,38 @@ export class RetryQueue {
   }
 
   /**
+   * WR-710: manually end one (tenant, endpoint) slow-start ramp —
+   * the queue-side action behind `POST /slow-start/reset`. Returns
+   * the ramp limit before and after the reset plus whether a ramp
+   * was actually in progress, or `undefined` when slow start is not
+   * configured (the HTTP layer answers 404). The reset itself is
+   * the controller's `reset(endpoint)`: the ramp entry is forgotten,
+   * so the endpoint runs at the full limit (`maxLimit`, folded into
+   * the limiter's `min(fixed, adaptive, ramp)` on the next dispatch)
+   * immediately instead of after enough successful deliveries climb
+   * the curve to the ceiling. An unknown or not-ramping endpoint is
+   * a no-op returning `previousLimit === limit === maxLimit` with
+   * `wasRamping: false`: no ramp row is created (the stats table
+   * gains no row), so probing the reset surface cannot conjure
+   * controller state or enumerate endpoints. Only the named
+   * endpoint moves — no all-endpoints reset, no force-ramp, and
+   * the circuit state, adaptive concurrency limit and cumulative
+   * counters are untouched; the three ramp knobs stay programmatic
+   * via `reviseSlowStart`.
+   */
+  resetSlowStart(
+    endpoint: string,
+    tenant?: string
+  ): { previousLimit: number; limit: number; wasRamping: boolean } | undefined {
+    const controller = this.slowStartFor(tenant);
+    if (controller === undefined) return undefined;
+    const previousLimit = controller.limitFor(endpoint);
+    const wasRamping = controller.ramping(endpoint);
+    controller.reset(endpoint);
+    return { previousLimit, limit: controller.limitFor(endpoint), wasRamping };
+  }
+
+  /**
    * WR-149: per-tenant replay-idempotency guard state — how many
    * (endpoint, payload) pairs are currently indexed and the oldest
    * record's timestamp. `undefined` when the guard is disabled. Guards

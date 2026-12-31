@@ -655,6 +655,31 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON slow start ramp stats rows (stats).",
   },
   {
+    path: "/slow-start/reset",
+    pattern: exact("/slow-start/reset"),
+    methods: ["POST"],
+    summary: "Manually end one endpoint's slow-start ramp",
+    description:
+      "WR-710: manually end one (tenant, endpoint) slow-start recovery ramp (admin scope) — the action counterpart of the read-only GET /slow-start-stats rows (WR-621), mirroring POST /adaptive-backoff/reset (WR-708). For the downstream-repaired-and-verified-healthy moment: instead of waiting for successful deliveries to climb the recovery curve step by step to the ceiling (or restarting the relay and dropping in-flight state), forget the ramp entry now and the endpoint runs at the full limit (maxLimit) on the next dispatch. Only the named endpoint moves — there is no all-endpoints reset, no force-ramp, the circuit state and adaptive concurrency limit are untouched, and no cumulative counters reset. The trigger audits slow_start_reset with endpoint, tenant when set, previousLimit, limit, wasRamping and the operator keyId — including no-ops. An unknown or not-ramping endpoint answers 200 with previousLimit === limit === maxLimit and wasRamping false (no ramp row created, the endpoint table is not enumerated — the WR-705 no-op precedent). 404 when slow start is not configured; curve/floor/maxLimit stay programmatic via reviseSlowStart.",
+    okDescription:
+      "{ endpoint, tenant?, previousLimit, limit, wasRamping } — previousLimit is the ramp limit before the reset, limit the full limit (maxLimit) it returns to, wasRamping whether a ramp was actually in progress (equal limits and wasRamping false for a no-op).",
+    requestBody: {
+      description: "The one endpoint whose slow-start ramp is ended.",
+      required: ["endpoint"],
+      properties: {
+        endpoint: {
+          type: "string",
+          description: "Logical endpoint URL whose slow-start ramp is ended.",
+        },
+        tenant: {
+          type: "string",
+          description:
+            "Tenant whose controller instance holds the endpoint; omit for the default tenant.",
+        },
+      },
+    },
+  },
+  {
     path: "/delivery-deadline",
     pattern: exact("/delivery-deadline"),
     methods: ["GET"],
