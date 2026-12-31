@@ -8684,11 +8684,36 @@ export interface RelayServer extends Server {
    * confirm the pin's live counters without grepping `GET /metrics`.
    * `undefined` when pinning is not configured (or a custom sender
    * is injected — the pin lives on the default sender). Read-only:
-   * the snapshot is a fresh object, and the baselines themselves
-   * still move only via `sender.dnsPin.reset(hostname)`; the full
+   * the snapshot is a fresh object, and dropping a baseline is
+   * `resetDnsPin(hostname)` below (WR-709); the full
    * hostname -> pinned address map is readable via `GET /dns-pin`.
    */
   getDnsPinStats?: () => DnsPinStats | undefined;
+  /**
+   * WR-709: manually drop one hostname's DNS pin baseline at
+   * runtime — the operator action behind `POST /dns-pin/reset`,
+   * and the action counterpart of the read-only `GET /dns-pin`
+   * snapshot (WR-512). For the legitimate-address-change moment
+   * verified out of band: in enforce mode every drifted lookup is
+   * refused until the old baseline goes, and dropping it lets the
+   * next successful resolution re-baseline on the new addresses —
+   * no relay restart, no other hostname's pin touched. Returns
+   * `{ wasPinned, previousPinned? }` — `previousPinned` is the
+   * dropped baseline address array, present only when the hostname
+   * was pinned; a never-pinned hostname is a no-op
+   * (`wasPinned: false`, the pinned table is not enumerated) — or
+   * `undefined` when pinning is not configured (or a custom sender
+   * is injected — the pin lives on the default sender), which the
+   * HTTP layer answers as 404. The checked / mismatches / refused
+   * / warned counters are kept (`DnsPin.reset` semantics); mode
+   * and maxHosts stay programmatic, the body cannot name a
+   * replacement baseline, and there is no all-hostnames reset.
+   * The HTTP trigger audits `dns_pin_reset` (including no-ops).
+   * Always set.
+   */
+  resetDnsPin?: (
+    hostname: string
+  ) => { wasPinned: boolean; previousPinned?: string[] } | undefined;
   /**
    * WR-488: live-enable the audit-event syslog sink on a relay
    * constructed without one — no restart. The full options are
@@ -12620,6 +12645,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/syslog-sink" ||
     // WR-512: live DNS pin baseline and counters snapshot.
     pathname === "/dns-pin" ||
+    // WR-709: manual DNS pin baseline drop (POST-only).
+    pathname === "/dns-pin/reset" ||
     // WR-514: live dead-letter S3 sink config snapshot.
     pathname === "/deadletter-s3-sink" ||
     // WR-515: live archive S3 sink config snapshot.
@@ -16655,6 +16682,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isAuditSink = pathname === "/audit-sink";
     const isSyslogSink = pathname === "/syslog-sink";
     const isDnsPin = pathname === "/dns-pin";
+    // WR-709: manual DNS pin baseline drop.
+    const isDnsPinReset = pathname === "/dns-pin/reset";
     const isDeadLetterS3Sink = pathname === "/deadletter-s3-sink";
     const isArchiveS3Sink = pathname === "/archive-s3-sink";
     const isEscalation = pathname === "/escalation";
@@ -22212,6 +22241,64 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { ...pin.getStats(), pinned: pin.listPinned() });
+      return;
+    }
+    if (isDnsPinReset) {
+      // WR-709: `POST` manually drops one hostname's DNS pin
+      // baseline (admin scope via the registry's method convention;
+      // non-POST is the registry's 405 above; the shared operator
+      // authentication already ran — 404 when no operator credential
+      // is configured, 403 on a bad/missing credential or a
+      // read-scope key). The body is `{ hostname }` only — no
+      // all-hostnames reset, no replacement baseline, no mode or
+      // maxHosts edits, and the counters are kept. Pinning
+      // unconfigured (or a custom sender) is a 404 with the WR-512
+      // route's phrase; a never-pinned hostname answers 200 with
+      // `wasPinned: false` (the WR-705 no-op precedent — the pinned
+      // table is not enumerated). The trigger audits
+      // `dns_pin_reset` with hostname / wasPinned / keyId — no-ops
+      // included — so a manual drop stays distinguishable from warn
+      // mode's automatic adoption; the existing `dns_pin_mismatch`
+      // audit is not repeated here.
+      let body: Record<string, unknown>;
+      try {
+        const raw = (await readRawBody(req, maxBodyBytes)).toString("utf8");
+        body = raw.trim() === "" ? {} : JSON.parse(raw);
+      } catch (err) {
+        if (err instanceof BodyTooLargeError) {
+          respondJson(res, 413, { error: "request body too large" });
+          return;
+        }
+        respondJson(res, 400, { error: "invalid JSON body" });
+        return;
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        respondJson(res, 400, { error: "body must be a JSON object" });
+        return;
+      }
+      const { hostname } = body;
+      if (typeof hostname !== "string" || hostname.length === 0) {
+        respondJson(res, 400, { error: "hostname must be a non-empty string" });
+        return;
+      }
+      const result = server.resetDnsPin?.(hostname);
+      if (result === undefined) {
+        respondJson(res, 404, { error: "dns pin is not configured" });
+        return;
+      }
+      opts.auditLog.append({
+        event: "dns_pin_reset",
+        hostname,
+        wasPinned: result.wasPinned,
+        keyId: operatorKeyId,
+      });
+      respondJson(res, 200, {
+        hostname,
+        wasPinned: result.wasPinned,
+        ...(result.previousPinned !== undefined
+          ? { previousPinned: result.previousPinned }
+          : {}),
+      });
       return;
     }
     if (isDeadLetterS3Sink) {
@@ -31285,11 +31372,32 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   // the pin's live counters without grepping `GET /metrics`.
   // `undefined` when pinning is not configured (or a custom sender is
   // injected — the pin lives on the default sender). Read-only:
-  // `getStats()` builds a fresh object, and the baselines themselves
-  // still move only via `sender.dnsPin.reset(hostname)`; the full
-  // hostname -> pinned address map is readable via `GET /dns-pin`.
+  // `getStats()` builds a fresh object, and dropping a baseline is
+  // `resetDnsPin` below (WR-709); the full hostname -> pinned address
+  // map is readable via `GET /dns-pin`.
   server.getDnsPinStats = (): DnsPinStats | undefined =>
     defaultSender?.dnsPin?.getStats();
+
+  // WR-709: manual DNS pin baseline drop. Always set (like
+  // resetAdaptiveBackoff); reads the same `defaultSender?.dnsPin`
+  // field as the WR-512 handler, so pinning unconfigured (or a
+  // custom sender) returns `undefined` and the operator route
+  // answers its 404. The old baseline is read first so the answer
+  // can name what was dropped; `reset(hostname)` then forgets only
+  // that hostname and keeps the counters. This layer appends no
+  // audit line of its own — the HTTP trigger owns the
+  // `dns_pin_reset` line.
+  server.resetDnsPin = (
+    hostname: string
+  ): { wasPinned: boolean; previousPinned?: string[] } | undefined => {
+    const pin = defaultSender?.dnsPin;
+    if (pin === undefined) return undefined;
+    const previousPinned = pin.getPinned(hostname);
+    pin.reset(hostname);
+    return previousPinned === undefined
+      ? { wasPinned: false }
+      : { wasPinned: true, previousPinned };
+  };
 
   // WR-514: live dead-letter S3 offload config snapshot — the same
   // `{ endpoint, bucket, keyPrefix, version }` shape

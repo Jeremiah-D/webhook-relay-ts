@@ -13826,7 +13826,8 @@ const server = createRelayServer({
   rotations where warn-only is the pragmatic choice.
 - **Audit** — every drift is audited as `dns_pin_mismatch` (hostname,
   pinned baseline, observed addresses, mode). Operators re-baseline
-  after a verified change with `sender.dnsPin.reset(hostname)` and
+  after a verified change with `POST /dns-pin/reset` (WR-709, below;
+  in-process `sender.dnsPin.reset(hostname)` still works) and
   inspect baselines with `sender.dnsPin.getPinned(hostname)`.
 - **Live observation-callback revision** —
   `server.reviseDnsPinMismatchCallback(cb)` (WR-420) swaps only the
@@ -13842,8 +13843,9 @@ const server = createRelayServer({
   `RangeError` with the live callback untouched. With pinning
   unconfigured the method throws `Error` — enabling it needs a restart.
   The new callback takes effect from the next drift; already-reported
-  drifts are never re-emitted. The pin baselines themselves still move
-  only via `sender.dnsPin.reset(hostname)`.
+  drifts are never re-emitted. The pin baselines themselves move via
+  `POST /dns-pin/reset` (WR-709) or in-process
+  `sender.dnsPin.reset(hostname)`.
 - **Layering** — the pin wraps the effective lookup (the WR-92 cache when
   configured, the system resolver otherwise) via `dns.lookup`-compatible
   `pin.lookup`, so it judges exactly the addresses the connection will
@@ -13867,10 +13869,20 @@ const server = createRelayServer({
   hostname → pinned address map (`DnsPin.listPinned()`), so the operator
   can confirm the pinned baseline and the mismatch count without grepping
   metrics or the audit log. 404 when pinning is not configured, and
-  fail-closed 404 without an operator credential; read-only — baselines
-  still move only via `sender.dnsPin.reset(hostname)`. Bounded by
-  `maxHosts` (default 1024, longest-pinned evicted); invalid `mode` /
-  `maxHosts` throw `RangeError` at startup.
+  fail-closed 404 without an operator credential; read-only. WR-709
+  adds the manual reset action: `POST /dns-pin/reset` with
+  `{ hostname }` (admin scope) drops one hostname's baseline so the
+  next successful resolution re-baselines — for the legitimate
+  address change verified out of band, instead of restarting the
+  relay and dropping every pin. It answers
+  `{ hostname, wasPinned, previousPinned? }`; a never-pinned hostname
+  is a 200 no-op with `wasPinned: false`, pinning unconfigured (or a
+  custom sender) 404s, and the trigger audits `dns_pin_reset` with
+  `hostname` / `wasPinned` / `keyId` (no-ops included). There is no
+  all-hostnames reset, the body cannot name a replacement baseline,
+  mode and `maxHosts` stay programmatic, and the counters are kept.
+  Bounded by `maxHosts` (default 1024, longest-pinned evicted);
+  invalid `mode` / `maxHosts` throw `RangeError` at startup.
 
 ## Outbound SSRF guard (opt-in)
 

@@ -508,8 +508,28 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     methods: ["GET"],
     summary: "Live DNS pin baseline and counters snapshot",
     description:
-      "WR-512: the live DNS pin state (counters from server.getDnsPinStats() — hosts, checked, mismatches, refused, warned — plus the hostname -> pinned address map from DnsPin.listPinned(); pinned baselines and mismatch counts only, a DNS pin holds no secret material); 404 when pinning is unconfigured; read-only, baselines still move only via sender.dnsPin.reset(hostname).",
+      "WR-512: the live DNS pin state (counters from server.getDnsPinStats() — hosts, checked, mismatches, refused, warned — plus the hostname -> pinned address map from DnsPin.listPinned(); pinned baselines and mismatch counts only, a DNS pin holds no secret material); 404 when pinning is unconfigured; read-only — dropping a baseline is the POST /dns-pin/reset action (WR-709).",
     okDescription: "JSON DNS pin stats and pinned baselines.",
+  },
+  {
+    path: "/dns-pin/reset",
+    pattern: exact("/dns-pin/reset"),
+    methods: ["POST"],
+    summary: "Manually drop one hostname's DNS pin baseline",
+    description:
+      "WR-709: manually drop one hostname's DNS pin baseline (admin scope) — the action counterpart of the read-only GET /dns-pin snapshot (WR-512), mirroring POST /adaptive-backoff/reset (WR-708). For the legitimate-address-change moment (cloud migration / failover cutover verified out of band): in enforce mode every drifted lookup is refused until the old baseline goes, and this forgets it now so the next successful resolution re-baselines on the new addresses — no relay restart, no other hostname's pin touched. Only the named hostname moves: there is no all-hostnames reset, the body cannot name a replacement baseline (the next real resolution establishes it), mode and maxHosts stay programmatic, and the checked/mismatches/refused/warned counters are kept. The trigger audits dns_pin_reset with hostname, wasPinned and the operator keyId — including no-ops — so a manual drop stays distinguishable from warn mode's automatic adoption. A never-pinned hostname answers 200 with wasPinned false (the pinned table is not enumerated — the WR-705 no-op precedent). 404 when pinning is not configured (custom sender included).",
+    okDescription:
+      "{ hostname, wasPinned, previousPinned? } — previousPinned is the dropped baseline address array (present only when wasPinned).",
+    requestBody: {
+      description: "The one hostname whose DNS pin baseline is dropped.",
+      required: ["hostname"],
+      properties: {
+        hostname: {
+          type: "string",
+          description: "Hostname whose pinned DNS baseline is dropped.",
+        },
+      },
+    },
   },
   {
     path: "/deadletter-s3-sink",
