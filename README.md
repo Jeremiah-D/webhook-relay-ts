@@ -14269,9 +14269,20 @@ const server = createRelayServer({
   built (caches are lazy, so a relay that has built none — DoH
   unconfigured, or configured but nothing on it has delivered yet — reads
   as `{ stats: [] }`; a custom sender 404s). DoH URL and counts only: no
-  hostname or resolved address appears, and these per-DoH-URL entries
-  cannot be flushed over HTTP (`POST /dns-cache/clear`, WR-704, clears
-  only the shared cache).
+  hostname or resolved address appears. After a downstream DNS
+  cutover, `POST /doh-cache/clear` (WR-706, admin scope) drops the
+  cached entries immediately — with no body it clears every built
+  per-DoH-URL cache, with `{ dohUrl }` only that URL's — answering
+  `{ clearedHosts, perCache: [{ dohUrl, clearedHosts }] }` (zero rows
+  included; an empty cache Map answers 200 all-zero, a custom sender
+  404s, and a named `dohUrl` with no built cache 404s without building
+  a table), auditing `doh_cache_cleared` with the counts and operator
+  keyId (zero clears included), and retaining the
+  hits/misses/staleServed/refresh counters; the next delivery through
+  each cleared URL re-resolves on demand, so the new address takes
+  effect without waiting out the ttl or restarting the relay. There is
+  no per-hostname eviction, and the shared cache above is not touched
+  by it (`POST /dns-cache/clear`, WR-704, clears only that one).
 - **Fail-fast** — invalid DoH URLs throw `RangeError` at startup. Absent by
   default: with no `doh` configured, every endpoint uses the shared
   `dnsCache` / system DNS. Covered by `test/doh.test.ts` (wire-format

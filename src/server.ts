@@ -8151,6 +8151,38 @@ export interface RelayServer extends Server {
    */
   clearDnsCache?: () => { clearedHosts: number } | undefined;
   /**
+   * WR-706: manually drop entries of the per-DoH-URL DNS resolution
+   * caches -- the operator action behind `POST /doh-cache/clear`,
+   * and the action counterpart of the read-only
+   * `GET /doh-cache-stats` (WR-650); the per-DoH-URL twin of
+   * `clearDnsCache` (WR-704), which clears only the shared cache.
+   * Reads the same `defaultSender?.dohCaches` Map the WR-650 handler
+   * reads. With no `dohUrl`, every built cache is cleared; with one,
+   * only that URL's cache. Returns `{ clearedHosts, perCache }` --
+   * the total host count held just before the clear and one
+   * `{ dohUrl, clearedHosts }` row per cleared cache in Map
+   * insertion order, zero rows included -- or `undefined` when a
+   * custom sender owns delivery (it never carries the caches), or
+   * `null` when a named `dohUrl` has no built cache (no table is
+   * built for it); the HTTP layer answers both as 404, with
+   * different phrases. An empty Map with no `dohUrl` clears as
+   * `{ clearedHosts: 0, perCache: [] }`, never 404 (the WR-650
+   * empty-Map semantics). Counters (hits / misses / staleServed /
+   * refreshes) are retained per cache; the next delivery through
+   * each cleared URL re-resolves on demand. Always set. The shared
+   * dnsCache and the egress-residency cache are untouched, and
+   * there is no per-hostname eviction.
+   */
+  clearDohCache?: (
+    dohUrl?: string
+  ) =>
+    | {
+        clearedHosts: number;
+        perCache: Array<{ dohUrl: string; clearedHosts: number }>;
+      }
+    | undefined
+    | null;
+  /**
    * WR-375: revise the live outbound SSRF guard allowlist at runtime
    * (`true` allowlists the endpoint, `false` / `null` removes it back
    * to the default guarded mode). A real revision is audited as
@@ -12495,6 +12527,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/egress-residency-stats" ||
     // WR-650: per-DoH-URL DNS cache counters (stats).
     pathname === "/doh-cache-stats" ||
+    // WR-706: manual per-DoH-URL DNS cache clear (POST-only).
+    pathname === "/doh-cache/clear" ||
     // WR-651: inbound payload schema registry rows (stats).
     pathname === "/inbound-schema-stats" ||
     // WR-675: per-schema inbound intake counter rows (stats).
@@ -16525,6 +16559,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isEgressResidencyStats = pathname === "/egress-residency-stats";
     // WR-650: per-DoH-URL DNS cache counters.
     const isDohCacheStats = pathname === "/doh-cache-stats";
+    // WR-706: manual per-DoH-URL DNS cache clear.
+    const isDohCacheClear = pathname === "/doh-cache/clear";
     // WR-651: inbound payload schema registry rows.
     const isInboundSchemaStats = pathname === "/inbound-schema-stats";
     // WR-675: per-schema inbound intake counter rows.
@@ -21335,8 +21371,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // yet, two states this surface cannot tell apart -- reads
       // as { stats: [] }, never 404. The DoH URL and counts only:
       // no hostname and no resolved address appears, reading
-      // triggers no lookup or refresh, and entries cannot be
-      // flushed over HTTP. The shared (non-DoH) cache stays on
+      // triggers no lookup or refresh, and entries are flushed
+      // manually via POST /doh-cache/clear (WR-706). The shared
+      // (non-DoH) cache stays on
       // `GET /dns-cache-stats` (WR-647); the DoH resolver's own
       // query/failure/fallback counters are not read back here
       // (the aware resolver's getStats() is discarded at assembly,
@@ -21352,6 +21389,85 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
           dohUrl,
           ...cache.getStats(),
         })),
+      });
+      return;
+    }
+    if (isDohCacheClear) {
+      // WR-706: POST /doh-cache/clear -- drop entries of the
+      // per-DoH-URL DNS resolution caches immediately (the action
+      // counterpart of the read-only GET /doh-cache-stats, WR-650,
+      // and the per-DoH-URL twin of POST /dns-cache/clear, WR-704,
+      // which clears only the shared cache). Each table is a full
+      // DnsCache whose clear() had no HTTP caller, so after a
+      // downstream DNS cutover a DoH-routed endpoint kept serving
+      // the stale address stale-while-revalidate until ttl expiry
+      // plus a successful refresh, or a restart dropped in-flight
+      // state. The shared operator authentication above already ran
+      // (404 when no operator credential is configured -- fail
+      // closed; 403 on a bad/missing bearer; WR-82 admin scope for
+      // the mutating method; 405 for non-POST via the registry).
+      // The body is optional `{ dohUrl }`: absent clears every
+      // built cache, present clears only that URL's cache. The
+      // clear itself is server.clearDohCache(), which reads the
+      // same defaultSender?.dohCaches Map as the WR-650 handler;
+      // undefined (a custom sender) 404s with the WR-650 phrase,
+      // null (a named dohUrl with no built cache -- no table is
+      // built for it) 404s as unknown, and an empty Map with no
+      // dohUrl answers 200 all-zero (the WR-650 empty-Map
+      // semantics). Answers { clearedHosts, perCache } including
+      // zero clears, and audits doh_cache_cleared with
+      // clearedHosts, the cache count, dohUrl when specified, and
+      // the operator keyId -- zero clears included, so a manual
+      // flush stays distinguishable from natural expiry. Counters
+      // are retained per cache; the next delivery through each
+      // cleared URL re-resolves on demand. No per-hostname
+      // eviction, and the shared / egress-residency caches are
+      // untouched.
+      let body: Record<string, unknown>;
+      try {
+        const raw = (await readRawBody(req, maxBodyBytes)).toString("utf8");
+        body = raw.trim() === "" ? {} : JSON.parse(raw);
+      } catch (err) {
+        if (err instanceof BodyTooLargeError) {
+          respondJson(res, 413, { error: "request body too large" });
+          return;
+        }
+        respondJson(res, 400, { error: "invalid JSON body" });
+        return;
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        respondJson(res, 400, { error: "body must be a JSON object" });
+        return;
+      }
+      const { dohUrl } = body;
+      if (
+        dohUrl !== undefined &&
+        (typeof dohUrl !== "string" || dohUrl.length === 0)
+      ) {
+        respondJson(res, 400, {
+          error: "dohUrl must be a non-empty string",
+        });
+        return;
+      }
+      const result = server.clearDohCache?.(dohUrl);
+      if (result === undefined) {
+        respondJson(res, 404, { error: "doh is not configured" });
+        return;
+      }
+      if (result === null) {
+        respondJson(res, 404, { error: "doh cache not found for dohUrl" });
+        return;
+      }
+      opts.auditLog.append({
+        event: "doh_cache_cleared",
+        keyId: operatorKeyId,
+        clearedHosts: result.clearedHosts,
+        caches: result.perCache.length,
+        ...(dohUrl !== undefined ? { dohUrl } : {}),
+      });
+      respondJson(res, 200, {
+        clearedHosts: result.clearedHosts,
+        perCache: result.perCache,
       });
       return;
     }
@@ -29822,6 +29938,44 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const clearedHosts = cache.getStats().hosts;
     cache.clear();
     return { clearedHosts };
+  };
+
+  // WR-706: manual per-DoH-URL DNS cache clear, behind
+  // POST /doh-cache/clear. Always set (like clearDnsCache above);
+  // reads the same defaultSender?.dohCaches Map the WR-650 stats
+  // handler reads, so a custom sender (no defaultSender) reads as
+  // undefined for the HTTP layer's 404. A named dohUrl with no
+  // built cache returns null without building a table; no dohUrl
+  // clears every built cache (an empty Map clears as all-zero).
+  // Each host count is taken before that cache's clear() drops its
+  // entries; counters are retained (clear() semantics).
+  server.clearDohCache = (
+    dohUrl?: string
+  ):
+    | {
+        clearedHosts: number;
+        perCache: Array<{ dohUrl: string; clearedHosts: number }>;
+      }
+    | undefined
+    | null => {
+    const caches = defaultSender?.dohCaches;
+    if (caches === undefined) return undefined;
+    if (dohUrl !== undefined) {
+      const cache = caches.get(dohUrl);
+      if (cache === undefined) return null;
+      const clearedHosts = cache.getStats().hosts;
+      cache.clear();
+      return { clearedHosts, perCache: [{ dohUrl, clearedHosts }] };
+    }
+    const perCache = [...caches.entries()].map(([url, cache]) => {
+      const clearedHosts = cache.getStats().hosts;
+      cache.clear();
+      return { dohUrl: url, clearedHosts };
+    });
+    return {
+      clearedHosts: perCache.reduce((sum, row) => sum + row.clearedHosts, 0),
+      perCache,
+    };
   };
 
   // WR-375: outbound SSRF guard allowlist live revision. The method is
