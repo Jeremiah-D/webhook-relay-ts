@@ -3636,6 +3636,16 @@ interface Scheduled {
 const noopSender: Sender = async () => {};
 
 /**
+ * Largest delay a single `setTimeout` can hold without overflowing.
+ * Node collapses a longer delay to ~1ms with a TimeoutOverflowWarning,
+ * so `schedule()` arms long parks (e.g. a tenant-budget park until the
+ * next UTC month, up to ~31 days) in chunks of at most this size and
+ * re-arms the remainder on each chunk fire — the same clamp-and-rearm
+ * pattern `src/scheduled.ts` uses for far-future `deliver_at` items.
+ */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
  * Shared validation for concurrency limits: a positive integer, or
  * `Infinity` for "no limit". Used at construction and at runtime
  * (WR-32 hot reload) so both paths enforce the same rule.
@@ -10249,20 +10259,45 @@ export class RetryQueue {
     if (existing) {
       this.clearTimer(existing.handle);
     }
-    const handle = this.setTimer(() => {
-      this.timers.delete(id);
-      this.armedNextAt.delete(id);
-      this.durablePendingRetry.delete(id);
-      const p = this.deliver(id);
-      // `deliver` never rejects (sender errors are caught internally), but
-      // track both outcomes so a bug can never leak a hanging shutdown.
-      this.inFlight.add(p);
-      p.then(
-        () => this.inFlight.delete(p),
-        () => this.inFlight.delete(p)
-      );
-    }, delayMs);
-    this.timers.set(id, { handle });
+    // Clamp-and-rearm: a park longer than MAX_TIMER_MS (a tenant-budget
+    // park early in a month runs ~30 days) would overflow Node's
+    // setTimeout and collapse to ~1ms, re-checking the gate in a busy
+    // loop and inflating its park counter thousands of times. Arm at
+    // most MAX_TIMER_MS at a time against the absolute target; a chunk
+    // fire that finds the target still ahead only re-arms the
+    // remainder — no delivery, no counter, no journal rewrite (the
+    // durable entry below already carries the full target instant).
+    const targetAt = Date.now() + Math.max(0, delayMs);
+    const arm = (chunkMs: number, clamped: boolean): void => {
+      const handle = this.setTimer(() => {
+        // Only a clamped chunk re-checks the wall clock: an unclamped
+        // fire is the due instant (manual timers in tests fire early
+        // on purpose) and delivers unconditionally, as before.
+        if (clamped) {
+          const remainingMs = targetAt - Date.now();
+          if (remainingMs > 0) {
+            arm(Math.min(remainingMs, MAX_TIMER_MS), remainingMs > MAX_TIMER_MS);
+            return;
+          }
+        }
+        this.timers.delete(id);
+        this.armedNextAt.delete(id);
+        this.durablePendingRetry.delete(id);
+        const p = this.deliver(id);
+        // `deliver` never rejects (sender errors are caught internally), but
+        // track both outcomes so a bug can never leak a hanging shutdown.
+        this.inFlight.add(p);
+        p.then(
+          () => this.inFlight.delete(p),
+          () => this.inFlight.delete(p)
+        );
+      }, chunkMs);
+      this.timers.set(id, { handle });
+    };
+    arm(
+      delayMs > MAX_TIMER_MS ? MAX_TIMER_MS : delayMs,
+      delayMs > MAX_TIMER_MS
+    );
     // WR-50: absolute fire time, so a pause mid-backoff can park the
     // item with its *remaining* delay.
     this.armedNextAt.set(id, Date.now() + Math.max(0, delayMs));

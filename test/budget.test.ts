@@ -19,9 +19,12 @@ const URL_A = "http://localhost:9999/a";
  */
 function manualTimer() {
   const pending: Array<() => void> = [];
+  const delays: number[] = [];
   return {
     pendingCount: () => pending.length,
-    setTimer: (fn: () => void, _ms: number) => {
+    delays,
+    setTimer: (fn: () => void, ms: number) => {
+      delays.push(ms);
       pending.push(fn);
       return {
         clear: () => {
@@ -197,6 +200,45 @@ describe("RetryQueue tenant delivery budgets", () => {
     assert.equal(calls, 2);
     assert.equal(q.pendingCount(), 0);
     assert.equal(audits.length, 1); // still one audit — November was not over budget
+    q.stop();
+  });
+
+  it("clamps a month-long park to the setTimeout ceiling and re-arms chunks without re-counting", async () => {
+    // Regression (2027-01-01 CI): early in a month the park runs ~31
+    // days, past Node's 2^31-1 ms setTimeout ceiling. Unclamped, Node
+    // collapsed the delay to ~1ms and the gate re-checked in a busy
+    // loop, inflating `delayed` into the thousands. The park must arm
+    // at most the ceiling at a time; a chunk fire only re-arms the
+    // remainder — no dispatch, no extra `delayed` count.
+    const now = Date.UTC(2027, 0, 1, 0, 0, 0);
+    const t = manualTimer();
+    let calls = 0;
+    const sender: Sender = async () => {
+      calls += 1;
+    };
+    const q = new RetryQueue({
+      sender,
+      setTimer: t.setTimer,
+      random: () => 0,
+      budget: { now: () => now },
+    });
+    q.setTenantBudget("acme", { deliveriesPerMonth: 1 });
+    q.enqueue(item("a", URL_A, "acme"));
+    q.start();
+    await t.step(); // "a" dispatches -> used = 1
+    assert.equal(calls, 1);
+    q.enqueue(item("b", URL_A, "acme"));
+    await t.step(); // "b" parks until February (~31 days out)
+    assert.equal(calls, 1);
+    assert.equal(q.pendingCount(), 1);
+    assert.equal(t.delays[t.delays.length - 1], 2 ** 31 - 1);
+    assert.equal(q.getTenantBudgetStats()[0].delayed, 1);
+    await t.step(); // chunk fire: re-arm only, never a gate re-check
+    await t.step();
+    assert.equal(calls, 1);
+    assert.equal(q.pendingCount(), 1);
+    assert.ok(t.delays[t.delays.length - 1] <= 2 ** 31 - 1);
+    assert.equal(q.getTenantBudgetStats()[0].delayed, 1);
     q.stop();
   });
 
