@@ -7422,6 +7422,34 @@ export interface RelayServer extends Server {
    */
   getAdaptiveMaxDelayConfig?: () => AdaptiveMaxDelayConfig | undefined;
   /**
+   * WR-712: manually undo one endpoint's failure-tightened
+   * adaptive max-delay cap at runtime — the operator action
+   * behind `POST /adaptive-max-delay/reset`, and the action
+   * counterpart of the read-only `GET /adaptive-max-delay-stats`
+   * rows (WR-607). For the downstream-repaired-and-verified-
+   * healthy moment: the next retry wait is bounded by the
+   * p99-derived target immediately instead of waiting for the
+   * first successful delivery to relax the storm-tightened cap.
+   * Forgets the adapted cap entry only; the rolling sample
+   * window, p99, adaptive-backoff base, circuit state and
+   * slow-start ramp are untouched. Returns `{ previousCapMs,
+   * capMs, wasTightened }` — `previousCapMs === capMs ===` the
+   * resting `maxDelayMs` with `wasTightened: false` for an
+   * unknown or cold endpoint, a no-op that creates no stats row
+   * — or `undefined` when adaptive max delay is not configured,
+   * which the HTTP layer answers as 404. The HTTP trigger audits
+   * `adaptive_max_delay_reset` (including no-ops). Always set,
+   * so a WR-456 live enable makes it reachable with no extra
+   * wiring. The one controller is shared by all tenants, so
+   * there is no tenant parameter. Only the named endpoint
+   * moves: no all-endpoints reset, no operator-supplied target
+   * cap, and the six knobs stay programmatic via
+   * `reviseAdaptiveMaxDelay`.
+   */
+  resetAdaptiveMaxDelay?: (
+    endpoint: string
+  ) => { previousCapMs: number; capMs: number; wasTightened: boolean } | undefined;
+  /**
    * WR-360: revise the live latency-phase sample window at runtime
    * (`maxSamplesPerEndpoint`, the per-(endpoint, phase) rolling window
    * bound). A narrowed window evicts the oldest samples from every
@@ -12564,6 +12592,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/adaptive-timeout-stats" ||
     // WR-607: live per-endpoint adaptive max-delay rows (stats).
     pathname === "/adaptive-max-delay-stats" ||
+    // WR-712: manual adaptive max-delay cap reset (POST-only).
+    pathname === "/adaptive-max-delay/reset" ||
     // WR-608: live per-(tenant, endpoint) adaptive concurrency rows (stats).
     pathname === "/adaptive-concurrency-stats" ||
     // WR-707: manual adaptive concurrency limit reset (POST-only).
@@ -16519,6 +16549,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isAdaptiveTimeoutStats = pathname === "/adaptive-timeout-stats";
     // WR-607: live per-endpoint adaptive max-delay rows.
     const isAdaptiveMaxDelayStats = pathname === "/adaptive-max-delay-stats";
+    // WR-712: manual adaptive max-delay cap reset.
+    const isAdaptiveMaxDelayReset = pathname === "/adaptive-max-delay/reset";
     // WR-608: live per-(tenant, endpoint) adaptive concurrency rows.
     const isAdaptiveConcurrencyStats =
       pathname === "/adaptive-concurrency-stats";
@@ -22620,6 +22652,69 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, config);
+      return;
+    }
+    if (isAdaptiveMaxDelayReset) {
+      // WR-712: `POST` manually undoes one endpoint's
+      // failure-tightened adaptive max-delay cap (admin scope via
+      // the registry's method convention; non-POST is the
+      // registry's 405 above; the shared operator authentication
+      // already ran — 404 when no operator credential is
+      // configured, 403 on a bad/missing credential or a
+      // read-scope key). The body is `{ endpoint }` only — no
+      // all-endpoints reset, no knob edits, no operator-supplied
+      // target cap. Adaptive max delay unconfigured is a 404
+      // with the WR-525 config route's phrase; an unknown or
+      // cold endpoint answers 200 with `previousCapMs === capMs
+      // ===` the resting `maxDelayMs` and `wasTightened: false`
+      // and creates no stats row (the WR-705 no-op precedent —
+      // the endpoint table is not enumerated). The trigger audits
+      // `adaptive_max_delay_reset` with endpoint / previousCapMs
+      // / capMs / wasTightened / keyId — no-ops included — so a
+      // manual undo stays distinguishable from a successful
+      // delivery relaxing the cap on its own.
+      let body: Record<string, unknown>;
+      try {
+        const raw = (await readRawBody(req, maxBodyBytes)).toString("utf8");
+        body = raw.trim() === "" ? {} : JSON.parse(raw);
+      } catch (err) {
+        if (err instanceof BodyTooLargeError) {
+          respondJson(res, 413, { error: "request body too large" });
+          return;
+        }
+        respondJson(res, 400, { error: "invalid JSON body" });
+        return;
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        respondJson(res, 400, { error: "body must be a JSON object" });
+        return;
+      }
+      const { endpoint } = body;
+      if (typeof endpoint !== "string" || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint must be a non-empty string" });
+        return;
+      }
+      const result = server.resetAdaptiveMaxDelay?.(endpoint);
+      if (result === undefined) {
+        respondJson(res, 404, {
+          error: "adaptive max delay is not configured",
+        });
+        return;
+      }
+      opts.auditLog.append({
+        event: "adaptive_max_delay_reset",
+        endpoint,
+        previousCapMs: result.previousCapMs,
+        capMs: result.capMs,
+        wasTightened: result.wasTightened,
+        keyId: operatorKeyId,
+      });
+      respondJson(res, 200, {
+        endpoint,
+        previousCapMs: result.previousCapMs,
+        capMs: result.capMs,
+        wasTightened: result.wasTightened,
+      });
       return;
     }
     if (isSlowStart) {
@@ -29210,6 +29305,18 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     server.getAdaptiveMaxDelayConfig = (): AdaptiveMaxDelayConfig =>
       queue.getAdaptiveMaxDelayConfig()!;
   }
+
+  // WR-712: manual adaptive max-delay cap reset. Always set
+  // (like resetSlowStart); `undefined` when adaptive max delay
+  // is not configured, so the operator route answers its 404 —
+  // and a WR-456 live enable flips it reachable with no extra
+  // wiring, since the queue reads its live controller on every
+  // call. This layer appends no audit line of its own — the
+  // HTTP trigger owns the `adaptive_max_delay_reset` line.
+  server.resetAdaptiveMaxDelay = (
+    endpoint: string
+  ): { previousCapMs: number; capMs: number; wasTightened: boolean } | undefined =>
+    queue.resetAdaptiveMaxDelay(endpoint);
 
   // WR-360: latency-phase sample-window runtime revision. The method
   // is always set (like reviseAdaptiveMaxDelay above); with phase

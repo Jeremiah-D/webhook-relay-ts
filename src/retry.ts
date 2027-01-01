@@ -12257,6 +12257,43 @@ export class RetryQueue {
   }
 
   /**
+   * WR-712: manually undo one endpoint's failure-tightened
+   * adaptive max-delay cap — the queue-side action behind
+   * `POST /adaptive-max-delay/reset`. Returns the cap before and
+   * after the reset plus whether it had actually been tightened
+   * below its p99-derived target, or `undefined` when adaptive
+   * max delay is not configured (the HTTP layer answers 404). The
+   * reset itself is the controller's `reset(endpoint)`: the
+   * adapted cap entry is forgotten, so `capFor` falls back to the
+   * p99-derived target (warm endpoint) or the resting
+   * `maxDelayMs` (cold endpoint) immediately instead of waiting
+   * for the first successful delivery to relax it — backed-up
+   * retries then pace at the normal cap rather than short
+   * intervals against a just-recovered downstream. The rolling
+   * sample window and p99 are untouched. An unknown or cold
+   * endpoint is a no-op returning
+   * `previousCapMs === capMs === maxDelayMs` with
+   * `wasTightened: false`: no stats row is created, so probing
+   * the reset surface cannot conjure controller state or
+   * enumerate endpoints. Only the named endpoint moves — no
+   * all-endpoints reset, and the adaptive-backoff base, circuit
+   * state and slow-start ramp are untouched; the six knobs stay
+   * programmatic via `reviseAdaptiveMaxDelay`. The one
+   * controller is shared by all tenants, so there is no tenant
+   * parameter.
+   */
+  resetAdaptiveMaxDelay(
+    endpoint: string
+  ): { previousCapMs: number; capMs: number; wasTightened: boolean } | undefined {
+    const adaptive = this.adaptiveMaxDelay;
+    if (adaptive === undefined) return undefined;
+    const previousCapMs = adaptive.capFor(endpoint);
+    adaptive.reset(endpoint);
+    const capMs = adaptive.capFor(endpoint);
+    return { previousCapMs, capMs, wasTightened: previousCapMs < capMs };
+  }
+
+  /**
    * WR-360: revise the live latency-phase sample window
    * (`maxSamplesPerEndpoint`, the per-(endpoint, phase) rolling window
    * bound). A narrowed window evicts the oldest samples from every

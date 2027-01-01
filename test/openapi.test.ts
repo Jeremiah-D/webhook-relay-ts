@@ -151,6 +151,7 @@ const INVENTORY: Array<[string, Array<"GET" | "POST" | "PUT" | "PATCH" | "DELETE
   ["/consistent-hash-stats", ["GET"]],
   ["/adaptive-timeout-stats", ["GET"]],
   ["/adaptive-max-delay-stats", ["GET"]],
+  ["/adaptive-max-delay/reset", ["POST"]],
   ["/adaptive-concurrency-stats", ["GET"]],
   ["/adaptive-concurrency/reset", ["POST"]],
   ["/adaptive-backoff-stats", ["GET"]],

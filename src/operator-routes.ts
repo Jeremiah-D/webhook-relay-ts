@@ -1568,6 +1568,27 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON adaptive max delay stats snapshot (stats).",
   },
   {
+    path: "/adaptive-max-delay/reset",
+    pattern: exact("/adaptive-max-delay/reset"),
+    methods: ["POST"],
+    summary: "Manually undo one endpoint's tightened adaptive max-delay cap",
+    description:
+      "WR-712: manually undo one endpoint's failure-tightened adaptive max-delay cap (admin scope) — the action counterpart of the read-only GET /adaptive-max-delay-stats rows (WR-607), mirroring POST /slow-start/reset (WR-710). For the downstream-repaired-and-verified-healthy moment: instead of waiting for the first successful delivery to relax a storm-tightened cap back to its p99-derived target (or revising a knob, which clears every endpoint's cap, or restarting the relay and dropping in-flight state), forget the adapted cap now and the next retry wait is bounded by the p99-derived target, so backed-up retries pace at the normal cap rather than short intervals against the just-recovered downstream. The rolling sample window and p99 are untouched. Only the named endpoint moves — there is no all-endpoints reset, no operator-supplied target cap, and the adaptive-backoff base, circuit state and slow-start ramp are untouched. The trigger audits adaptive_max_delay_reset with endpoint, previousCapMs, capMs, wasTightened and the operator keyId — including no-ops. An unknown or cold endpoint answers 200 with previousCapMs === capMs === the resting maxDelayMs and wasTightened false (no stats row created, the endpoint table is not enumerated — the WR-705 no-op precedent). 404 when adaptive max delay is not configured; the six knobs stay programmatic via reviseAdaptiveMaxDelay.",
+    okDescription:
+      "{ endpoint, previousCapMs, capMs, wasTightened } — previousCapMs is the adapted cap before the reset, capMs the p99-derived target (or resting maxDelayMs while cold) it returns to, wasTightened whether the cap had actually been tightened below that target (equal caps and wasTightened false for a no-op).",
+    requestBody: {
+      description: "The one endpoint whose tightened adaptive max-delay cap is undone.",
+      required: ["endpoint"],
+      properties: {
+        endpoint: {
+          type: "string",
+          description:
+            "Logical endpoint URL whose tightened adaptive max-delay cap is undone.",
+        },
+      },
+    },
+  },
+  {
     path: "/adaptive-concurrency-stats",
     pattern: exact("/adaptive-concurrency-stats"),
     methods: ["GET"],

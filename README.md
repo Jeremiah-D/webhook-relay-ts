@@ -16323,7 +16323,22 @@ rows `queue.getAdaptiveMaxDelayStats()` returns (`endpoint`, the live
 wrapped as `{ stats }` and empty while the feature is off or nothing has
 been sampled yet (no unconfigured 404 there; raw latency samples are not
 exposed), so each endpoint's current cap, cold-start progress, and the
-p99 behind the cap are verifiable without in-process access. A revision clears the
+p99 behind the cap are verifiable without in-process access. Once the
+downstream is repaired and verified healthy, an operator can undo one
+endpoint's storm-tightened cap immediately with
+`POST /adaptive-max-delay/reset` and `{ endpoint }` (admin scope, WR-712)
+instead of waiting for the first successful delivery to relax it: the
+adapted cap is forgotten, the next retry wait is bounded by the
+p99-derived target again, and the rolling samples and p99 are untouched
+— so backed-up retries pace at the normal cap rather than short
+intervals against the just-recovered downstream. The response is
+`{ endpoint, previousCapMs, capMs, wasTightened }`; an unknown or cold
+endpoint is a 200 no-op at the resting `maxDelayMs` with
+`wasTightened: false` and creates no stats row, there is no
+all-endpoints reset and no operator-supplied target cap, 404 when
+adaptive max delay is unconfigured, and the trigger audits
+`adaptive_max_delay_reset` with `endpoint` / `previousCapMs` / `capMs` /
+`wasTightened` / `keyId`, no-ops included. A revision clears the
 adapted caps, so the next retry wait is bounded by the cap recomputed from
 the new formula — waits already scheduled keep the cap computed when they
 were armed, and the rolling samples (hence p99) are untouched. Since
