@@ -15770,7 +15770,21 @@ const queue = new RetryQueue({
   when configured but nothing has been indexed yet, and 404
   `replay idempotency is not configured` when the guard is
   unconfigured; counts and the oldest timestamp only — no payload, no
-  payload hash, and no endpoint detail is exposed there.
+  payload hash, and no endpoint detail is exposed there. When a
+  downstream is rebuilt and loses its processed state (or an endpoint
+  identity migrates), `POST /replay-idempotency/reset` with
+  `{ endpoint, tenant? }` (admin scope, WR-713) manually drops just
+  that (tenant, endpoint)'s delivered-pair index so its backed-up dead
+  letters replay normally again — no per-entry `force: true`, no
+  waiting out `windowMs`, no restart dropping every tenant's index —
+  answering `{ endpoint, tenant?, clearedPairs, trackedPairs }`
+  (unknown endpoint / tenant with no guard yet: a 200 no-op with
+  `clearedPairs: 0`, no guard or stats row created), 404
+  `replay idempotency is not configured` when unconfigured, and
+  auditing `replay_idempotency_reset` (including no-ops) since
+  dropping the index relaxes a duplicate-delivery suppression; there
+  is no all-endpoints/all-tenants clear and no per-pair eviction, and
+  new successful deliveries re-index immediately.
 - **Failure semantics** — the index is in-memory and bounded, so a
   restart clears it: after a crash the guard degrades to plain replay
   (fail-open by design — a missing record never *blocks* a replay, it

@@ -10099,6 +10099,34 @@ export interface RelayServer extends Server {
    */
   getReplayIdempotencyConfig?: () => ReplayIdempotencyConfig | undefined;
   /**
+   * WR-713: manually drop one (tenant, endpoint)'s delivered-pair
+   * index from the replay-idempotency guard at runtime — the
+   * operator action behind `POST /replay-idempotency/reset`, and
+   * the action counterpart of the read-only
+   * `GET /replay-idempotency-stats` rows (WR-622). For the
+   * downstream-rebuilt-and-lost-its-processed-state moment: the
+   * endpoint's backed-up dead letters replay normally again
+   * immediately, instead of each needing `force: true` (a
+   * `replay_forced` audit line apiece), waiting out `windowMs`,
+   * or restarting and dropping every tenant's index. Returns
+   * `{ clearedPairs, trackedPairs }` — `clearedPairs: 0` for an
+   * unknown endpoint or a tenant with no guard yet, a no-op that
+   * creates no guard and no stats row — or `undefined` when the
+   * guard is not configured, which the HTTP layer answers as
+   * 404. The HTTP trigger audits `replay_idempotency_reset`
+   * (including no-ops). Always set, so a WR-460 live enable
+   * makes it reachable with no extra wiring. Only the named
+   * (tenant, endpoint) moves: no all-endpoints or all-tenants
+   * clear, no per-pair eviction, and the two knobs stay
+   * programmatic via `reviseReplayIdempotency`. New successful
+   * deliveries re-index immediately — the guard is never
+   * disabled by a reset.
+   */
+  resetReplayIdempotency?: (
+    endpoint: string,
+    tenant?: string
+  ) => { clearedPairs: number; trackedPairs: number } | undefined;
+  /**
    * WR-394: live-redirect the dead-letter storm escalation observers at
    * runtime — no restart. Replaces the operator callbacks the server
    * forwards each dispatched / exhausted alert to, after the alert
@@ -12778,6 +12806,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/replay-idempotency" ||
     // WR-622: live per-tenant replay-idempotency index rows (stats).
     pathname === "/replay-idempotency-stats" ||
+    // WR-713: manual per-(tenant, endpoint) replay-idempotency index drop (POST-only).
+    pathname === "/replay-idempotency/reset" ||
     // WR-534: live dead-letter replay egress rate config.
     pathname === "/replay-egress" ||
     // WR-517: live per-endpoint failover config snapshot.
@@ -16796,6 +16826,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isAutoReplaySchedule = pathname === "/auto-replay-schedule";
     const isReplayIdempotency = pathname === "/replay-idempotency";
     const isReplayIdempotencyStats = pathname === "/replay-idempotency-stats";
+    // WR-713: manual per-(tenant, endpoint) replay-idempotency index drop.
+    const isReplayIdempotencyReset = pathname === "/replay-idempotency/reset";
     const isReplayEgress = pathname === "/replay-egress";
     const isFailover = pathname === "/failover";
     // WR-697: manual failover reset to primary.
@@ -23281,6 +23313,75 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, { stats });
+      return;
+    }
+    if (isReplayIdempotencyReset) {
+      // WR-713: `POST` manually drops one (tenant, endpoint)'s
+      // delivered-pair index from the replay-idempotency guard
+      // (admin scope via the registry's method convention;
+      // non-POST is the registry's 405 above; the shared operator
+      // authentication already ran — 404 when no operator
+      // credential is configured, 403 on a bad/missing credential
+      // or a read-scope key). The body is `{ endpoint, tenant? }`
+      // only — no all-endpoints or all-tenants clear, no knob
+      // edits, no per-pair eviction. The guard unconfigured is a
+      // 404 with the WR-533/622 routes' phrase; an unknown
+      // endpoint or a tenant with no guard yet answers 200 with
+      // `clearedPairs: 0` and creates no guard or stats row (the
+      // WR-705 no-op precedent — tenants/endpoints are not
+      // enumerated). The trigger audits
+      // `replay_idempotency_reset` with endpoint / tenant (when
+      // set) / clearedPairs / trackedPairs / keyId — no-ops
+      // included — because dropping the index relaxes a
+      // duplicate-delivery suppression, a security-relevant
+      // action that must stay distinguishable from the window
+      // expiring on its own.
+      let body: Record<string, unknown>;
+      try {
+        const raw = (await readRawBody(req, maxBodyBytes)).toString("utf8");
+        body = raw.trim() === "" ? {} : JSON.parse(raw);
+      } catch (err) {
+        if (err instanceof BodyTooLargeError) {
+          respondJson(res, 413, { error: "request body too large" });
+          return;
+        }
+        respondJson(res, 400, { error: "invalid JSON body" });
+        return;
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        respondJson(res, 400, { error: "body must be a JSON object" });
+        return;
+      }
+      const { endpoint, tenant } = body;
+      if (typeof endpoint !== "string" || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint must be a non-empty string" });
+        return;
+      }
+      if (tenant !== undefined && (typeof tenant !== "string" || tenant.length === 0)) {
+        respondJson(res, 400, { error: "tenant must be a non-empty string" });
+        return;
+      }
+      const result = server.resetReplayIdempotency?.(endpoint, tenant);
+      if (result === undefined) {
+        respondJson(res, 404, {
+          error: "replay idempotency is not configured",
+        });
+        return;
+      }
+      opts.auditLog.append({
+        event: "replay_idempotency_reset",
+        endpoint,
+        ...(tenant === undefined ? {} : { tenant }),
+        clearedPairs: result.clearedPairs,
+        trackedPairs: result.trackedPairs,
+        keyId: operatorKeyId,
+      });
+      respondJson(res, 200, {
+        endpoint,
+        ...(tenant === undefined ? {} : { tenant }),
+        clearedPairs: result.clearedPairs,
+        trackedPairs: result.trackedPairs,
+      });
       return;
     }
     if (isReplayEgress) {
@@ -33662,6 +33763,20 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     server.getReplayIdempotencyConfig = (): ReplayIdempotencyConfig =>
       queue.getReplayIdempotencyConfig()!;
   }
+
+  // WR-713: manual per-(tenant, endpoint) replay-idempotency
+  // index drop. Always set (like resetSlowStart); `undefined`
+  // when the guard is not configured, so the operator route
+  // answers its 404 — and a WR-460 live enable flips it
+  // reachable with no extra wiring, since the queue reads its
+  // live guard table on every call. This layer appends no audit
+  // line of its own — the HTTP trigger owns the
+  // `replay_idempotency_reset` line.
+  server.resetReplayIdempotency = (
+    endpoint: string,
+    tenant?: string
+  ): { clearedPairs: number; trackedPairs: number } | undefined =>
+    queue.resetReplayIdempotency(endpoint, tenant);
 
   // WR-394: live dead-letter storm escalation callback replacement.
   // Only the server-side operator-callback cells move — the queue's

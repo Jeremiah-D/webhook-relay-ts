@@ -18591,6 +18591,46 @@ export class RetryQueue {
   }
 
   /**
+   * WR-713: manually drop one (tenant, endpoint)'s delivered-pair
+   * index from the replay-idempotency guard — the queue-side
+   * action behind `POST /replay-idempotency/reset`. For the
+   * downstream-rebuilt-and-lost-its-processed-state (or endpoint
+   * identity migrated) moment: instead of forcing every backed-up
+   * dead-letter replay one by one (`force: true`, a
+   * `replay_forced` audit line each), waiting out `windowMs`, or
+   * restarting and dropping every tenant's index, forget just
+   * this endpoint's records now and its dead letters replay
+   * normally again. Returns how many pairs were cleared and how
+   * many the tenant's guard still tracks, or `undefined` when
+   * the guard is not configured (the HTTP layer answers 404).
+   * The guard is looked up directly, never built: a tenant with
+   * no guard yet, or an endpoint with no records, is a no-op
+   * returning `clearedPairs: 0` that creates no guard and no
+   * stats row, so probing the reset surface cannot conjure
+   * state or enumerate tenants/endpoints (the WR-705 no-op
+   * precedent). Only the named (tenant, endpoint) moves — no
+   * all-endpoints or all-tenants clear (that would dismantle
+   * the duplicate-delivery suppression wholesale), no per-pair
+   * eviction, and the `force` override plus the
+   * `replay_skipped_delivered` / `replay_forced` audit shapes
+   * are untouched; the two knobs stay programmatic via
+   * `reviseReplayIdempotency`. New successful deliveries
+   * re-index immediately — the guard itself is never disabled.
+   */
+  resetReplayIdempotency(
+    endpoint: string,
+    tenant?: string
+  ): { clearedPairs: number; trackedPairs: number } | undefined {
+    if (this.replayIdempotencyOpts === undefined) return undefined;
+    const guard = this.replayIdempotencyGuards.get(tenantInstanceKey(tenant));
+    if (guard === undefined) return { clearedPairs: 0, trackedPairs: 0 };
+    const before = guard.stats().trackedPairs;
+    guard.reset(endpoint);
+    const trackedPairs = guard.stats().trackedPairs;
+    return { clearedPairs: before - trackedPairs, trackedPairs };
+  }
+
+  /**
    * WR-95: per-(tenant, endpoint) latency phase distributions (p50/p95
    * per measurable phase over the rolling window). `undefined` when
    * phase tracking is disabled. Rows carry `tenant` only when set.

@@ -790,6 +790,33 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON replay idempotency index stats rows (stats).",
   },
   {
+    path: "/replay-idempotency/reset",
+    pattern: exact("/replay-idempotency/reset"),
+    methods: ["POST"],
+    summary: "Manually drop one (tenant, endpoint)'s replay idempotency index",
+    description:
+      "WR-713: manually drop one (tenant, endpoint)'s delivered-pair index from the dead-letter replay idempotency guard (admin scope) — the action counterpart of the read-only GET /replay-idempotency-stats rows (WR-622), mirroring POST /adaptive-max-delay/reset (WR-712). For the downstream-rebuilt-and-lost-its-processed-state (or endpoint identity migrated) moment: instead of forcing every backed-up dead-letter replay one by one (force: true, a replay_forced audit line each), waiting out windowMs, or restarting and dropping every tenant's index, forget just this endpoint's records now and its dead letters replay normally again. Only the named (tenant, endpoint) moves — there is no all-endpoints or all-tenants clear (that would dismantle the duplicate-delivery suppression wholesale), no per-pair eviction, and the force override plus replay_skipped_delivered / replay_forced audit shapes are untouched. The trigger audits replay_idempotency_reset with endpoint, tenant (when set), clearedPairs, trackedPairs and the operator keyId — including no-ops, because dropping the index relaxes a suppression and must stay distinguishable from the window expiring on its own. An unknown endpoint or a tenant with no guard yet answers 200 with clearedPairs 0 (no guard or stats row created, tenants/endpoints are not enumerated — the WR-705 no-op precedent). 404 when replay idempotency is not configured; the two knobs stay programmatic via reviseReplayIdempotency, and new successful deliveries re-index immediately.",
+    okDescription:
+      "{ endpoint, tenant?, clearedPairs, trackedPairs } — clearedPairs is how many delivered (endpoint, payload) records were forgotten, trackedPairs how many the tenant's guard still holds (clearedPairs 0 for a no-op).",
+    requestBody: {
+      description:
+        "The one endpoint (and tenant, when set) whose delivered-pair index is dropped.",
+      required: ["endpoint"],
+      properties: {
+        endpoint: {
+          type: "string",
+          description:
+            "Logical endpoint URL whose delivered-pair records are forgotten.",
+        },
+        tenant: {
+          type: "string",
+          description:
+            "Tenant whose guard is reset; omit for the default tenant.",
+        },
+      },
+    },
+  },
+  {
     path: "/replay-egress",
     pattern: exact("/replay-egress"),
     methods: ["GET"],

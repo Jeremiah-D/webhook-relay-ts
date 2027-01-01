@@ -586,6 +586,6 @@ describe("WR-706 POST /doh-cache/clear operator route", () => {
     assert.ok(op, "OpenAPI document carries POST /doh-cache/clear");
     assert.equal(op["x-required-scope"], "admin");
     assert.equal(doc.paths["/doh-cache/clear"].get, undefined);
-    assert.equal(Object.keys(doc.paths).length, 247);
+    assert.equal(Object.keys(doc.paths).length, 248);
   });
 });
