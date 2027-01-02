@@ -282,6 +282,26 @@ export class SrvDiscovery {
   }
 
   /**
+   * WR-715: drop one service's cached record set, leaving every
+   * other service's entry untouched. The name is normalized through
+   * {@link buildSrvName} (underscore optional, case folded, trailing
+   * dot stripped), so any spelling of the same service hits the
+   * same entry; an illegal label throws `RangeError` with
+   * buildSrvName's wording. An unknown service is a no-op
+   * (`evicted: false`, no row created). Counters are kept, exactly
+   * like {@link clear}; the next resolve for the evicted service
+   * re-resolves on demand.
+   */
+  evict(
+    service: string,
+    proto: string,
+    name: string
+  ): { srvName: string; evicted: boolean } {
+    const srvName = buildSrvName(service, proto, name);
+    return { srvName, evicted: this.entries.delete(srvName) };
+  }
+
+  /**
    * Resolve one service to a target. A fresh cache entry is reused
    * (the record set, re-selected per call, so weighted targets still
    * spread inside the TTL); an expired entry is re-resolved, never

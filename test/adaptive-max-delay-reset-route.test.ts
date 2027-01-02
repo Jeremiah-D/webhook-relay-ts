@@ -31,7 +31,7 @@
  *    404, bad/missing credential 403, non-POST 405, missing/
  *    empty/non-string endpoint and bad JSON 400 — cap untouched.
  * 8. OpenAPI registration: POST-only, admin scope, endpoint
- *    required, 249 paths.
+ *    required, 250 paths.
  */
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
@@ -537,7 +537,7 @@ describe("WR-712 POST /adaptive-max-delay/reset operator route", () => {
     const doc = buildOpenApiDocument() as {
       paths: Record<string, Record<string, Record<string, unknown>>>;
     };
-    assert.equal(Object.keys(doc.paths).length, 249);
+    assert.equal(Object.keys(doc.paths).length, 250);
     const op = doc.paths["/adaptive-max-delay/reset"]?.post;
     assert.ok(op, "OpenAPI document carries POST /adaptive-max-delay/reset");
     assert.equal(op["x-required-scope"], "admin");

@@ -24,7 +24,7 @@
  *    missing/empty/non-string endpoint and bad JSON 400 —
  *    index untouched, no audit.
  * 9. OpenAPI registration: POST-only, admin scope, endpoint
- *    required, tenant optional, 249 paths.
+ *    required, tenant optional, 250 paths.
  */
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
@@ -540,7 +540,7 @@ describe("WR-713 POST /replay-idempotency/reset operator route", () => {
     const doc = buildOpenApiDocument() as {
       paths: Record<string, Record<string, Record<string, unknown>>>;
     };
-    assert.equal(Object.keys(doc.paths).length, 249);
+    assert.equal(Object.keys(doc.paths).length, 250);
     const op = doc.paths["/replay-idempotency/reset"]?.post;
     assert.ok(op, "OpenAPI document carries POST /replay-idempotency/reset");
     assert.equal(op["x-required-scope"], "admin");

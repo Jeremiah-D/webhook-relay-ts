@@ -13037,14 +13037,46 @@ export class RetryQueue {
    * to 404). The lookups / cacheHits / resolverCalls /
    * resolverFailures counters are retained (clear() semantics);
    * the next srv+ delivery attempt re-resolves on demand, so a
-   * changed record set takes effect immediately. No per-service
-   * eviction, and the ttlMs / resolve configuration is untouched.
+   * changed record set takes effect immediately. Per-service
+   * eviction is {@link evictSrvDiscovery} (WR-715); the ttlMs /
+   * resolve configuration is untouched.
    */
   clearSrvDiscovery(): { clearedHosts: number; hosts: number } | undefined {
     if (this.srvDiscovery === undefined) return undefined;
     const clearedHosts = this.srvDiscovery.getStats().hosts;
     this.srvDiscovery.clear();
     return { clearedHosts, hosts: 0 };
+  }
+
+  /**
+   * WR-715: manually drop one service's cached SRV record set --
+   * the per-service counterpart of {@link clearSrvDiscovery}
+   * behind `POST /srv-discovery/evict`, so a single downstream
+   * service's target migration no longer forces a flush of every
+   * service's record set. Delegates to `SrvDiscovery.evict()`,
+   * which normalizes through `buildSrvName` (underscore optional,
+   * case folded, trailing dot stripped; an illegal label throws
+   * `RangeError` with buildSrvName's wording). Returns
+   * `{ srvName, evicted, hosts }` -- the normalized SRV name,
+   * whether a cached entry was actually dropped (`false` for an
+   * unknown service, a no-op that creates no row), and the
+   * post-evict cached-name count -- or `undefined` when
+   * `srvDiscovery` was never configured (the same unconfigured
+   * signal as {@link getSrvDiscoveryStats}, which the operator
+   * route maps to 404). The lookups / cacheHits / resolverCalls /
+   * resolverFailures counters are retained; the next srv+
+   * delivery attempt for the evicted service re-resolves on
+   * demand, and every other service keeps its cached set. The
+   * ttlMs / resolve configuration is untouched.
+   */
+  evictSrvDiscovery(
+    service: string,
+    proto: string,
+    name: string
+  ): { srvName: string; evicted: boolean; hosts: number } | undefined {
+    if (this.srvDiscovery === undefined) return undefined;
+    const { srvName, evicted } = this.srvDiscovery.evict(service, proto, name);
+    return { srvName, evicted, hosts: this.srvDiscovery.getStats().hosts };
   }
 
   /**

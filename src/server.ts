@@ -8333,11 +8333,37 @@ export interface RelayServer extends Server {
    * was never configured, which the HTTP layer answers as 404.
    * Counters (lookups / cacheHits / resolverCalls /
    * resolverFailures) are retained; the next srv+ delivery
-   * attempt re-resolves on demand. Always set. No per-service
-   * eviction, and the ttlMs / resolve configuration stays
-   * construction-time.
+   * attempt re-resolves on demand. Always set. Per-service
+   * eviction is `evictSrvDiscovery` (WR-715); the ttlMs /
+   * resolve configuration stays construction-time.
    */
   clearSrvDiscovery?: () => { clearedHosts: number; hosts: number } | undefined;
+  /**
+   * WR-715: manually drop one service's cached SRV discovery
+   * record set -- the operator action behind
+   * `POST /srv-discovery/evict`, and the per-service counterpart
+   * of `clearSrvDiscovery` (WR-711). Delegates to
+   * `queue.evictSrvDiscovery()`: returns
+   * `{ srvName, evicted, hosts }` -- the normalized SRV name
+   * (buildSrvName: underscore optional, case folded, trailing dot
+   * stripped), whether a cached entry was actually dropped
+   * (`false` for an unknown service, a no-op that creates no
+   * row), and the post-evict cached-name count -- or `undefined`
+   * when SRV discovery was never configured, which the HTTP layer
+   * answers as 404. An illegal label throws `RangeError` with
+   * buildSrvName's wording, which the HTTP layer answers as 400.
+   * Counters (lookups / cacheHits / resolverCalls /
+   * resolverFailures) are retained; the next srv+ delivery
+   * attempt for the evicted service re-resolves on demand, and
+   * every other service keeps its cached set. Always set. The
+   * ttlMs / resolve configuration stays construction-time, and
+   * the dns-cache / doh-cache layers are untouched.
+   */
+  evictSrvDiscovery?: (
+    service: string,
+    proto: string,
+    name: string
+  ) => { srvName: string; evicted: boolean; hosts: number } | undefined;
   /**
    * WR-375: revise the live outbound SSRF guard allowlist at runtime
    * (`true` allowlists the endpoint, `false` / `null` removes it back
@@ -12818,6 +12844,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/srv-discovery-stats" ||
     // WR-711: manual SRV discovery cache clear (POST-only).
     pathname === "/srv-discovery/clear" ||
+    // WR-715: manual per-service SRV discovery cache evict (POST-only).
+    pathname === "/srv-discovery/evict" ||
     // WR-528: live error-budget config.
     pathname === "/error-budget" ||
     // WR-529: live downstream probe config.
@@ -16849,6 +16877,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isSrvDiscoveryStats = pathname === "/srv-discovery-stats";
     // WR-711: manual SRV discovery cache clear.
     const isSrvDiscoveryClear = pathname === "/srv-discovery/clear";
+    // WR-715: manual per-service SRV discovery cache evict.
+    const isSrvDiscoveryEvict = pathname === "/srv-discovery/evict";
     const isErrorBudget = pathname === "/error-budget";
     const isProbe = pathname === "/probe";
     const isProbeEndpointsConfig = pathname === "/probe-endpoints-config";
@@ -23096,7 +23126,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // keyId -- zero clears included, so a manual flush stays
       // distinguishable from natural TTL expiry. Counters are
       // retained; the next srv+ delivery attempt re-resolves on
-      // demand. No per-service eviction, and the dns-cache /
+      // demand. Per-service eviction is POST
+      // /srv-discovery/evict (WR-715), and the dns-cache /
       // doh-cache layers are untouched.
       const result = server.clearSrvDiscovery?.();
       if (result === undefined) {
@@ -23112,6 +23143,93 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       });
       respondJson(res, 200, {
         clearedHosts: result.clearedHosts,
+        hosts: result.hosts,
+      });
+      return;
+    }
+    if (isSrvDiscoveryEvict) {
+      // WR-715: POST /srv-discovery/evict -- drop one service's
+      // cached SRV record set immediately (the per-service
+      // counterpart of POST /srv-discovery/clear, WR-711), so a
+      // single downstream service's target migration no longer
+      // forces a flush of every service's record set. The shared
+      // operator authentication above already ran (404 when no
+      // operator credential is configured -- fail closed; 403 on
+      // a bad/missing credential or a read-scope key; 405 for
+      // non-POST via the registry). The body is
+      // `{ service, proto, name }` only -- no full srvName and no
+      // operator-supplied record set is accepted, so the next
+      // real resolution rebuilds the entry. Any missing, empty,
+      // or non-string field is a 400; an illegal label is a 400
+      // with buildSrvName's wording (the RangeError the queue
+      // delegate throws). The evict itself is
+      // server.evictSrvDiscovery() delegating to the queue;
+      // undefined (discovery never configured) 404s with the
+      // WR-678 phrase. Answers { srvName, evicted, hosts }
+      // including evicted false for an unknown service (a no-op
+      // that creates no row), and audits srv_discovery_evicted
+      // with srvName, evicted, hosts, and the operator keyId --
+      // no-ops included, so a manual single-service eviction
+      // stays distinguishable from natural TTL expiry and from
+      // the WR-711 full clear. Counters are retained; the next
+      // srv+ delivery attempt for the evicted service
+      // re-resolves on demand, and the dns-cache / doh-cache
+      // layers are untouched.
+      let body: Record<string, unknown>;
+      try {
+        const raw = (await readRawBody(req, maxBodyBytes)).toString("utf8");
+        body = raw.trim() === "" ? {} : JSON.parse(raw);
+      } catch (err) {
+        if (err instanceof BodyTooLargeError) {
+          respondJson(res, 413, { error: "request body too large" });
+          return;
+        }
+        respondJson(res, 400, { error: "invalid JSON body" });
+        return;
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        respondJson(res, 400, { error: "body must be a JSON object" });
+        return;
+      }
+      const { service, proto, name } = body;
+      if (typeof service !== "string" || service.length === 0) {
+        respondJson(res, 400, { error: "service must be a non-empty string" });
+        return;
+      }
+      if (typeof proto !== "string" || proto.length === 0) {
+        respondJson(res, 400, { error: "proto must be a non-empty string" });
+        return;
+      }
+      if (typeof name !== "string" || name.length === 0) {
+        respondJson(res, 400, { error: "name must be a non-empty string" });
+        return;
+      }
+      let result: { srvName: string; evicted: boolean; hosts: number } | undefined;
+      try {
+        result = server.evictSrvDiscovery?.(service, proto, name);
+      } catch (err) {
+        if (err instanceof RangeError) {
+          respondJson(res, 400, { error: err.message });
+          return;
+        }
+        throw err;
+      }
+      if (result === undefined) {
+        respondJson(res, 404, {
+          error: "srv discovery is not configured",
+        });
+        return;
+      }
+      opts.auditLog.append({
+        event: "srv_discovery_evicted",
+        srvName: result.srvName,
+        evicted: result.evicted,
+        hosts: result.hosts,
+        keyId: operatorKeyId,
+      });
+      respondJson(res, 200, {
+        srvName: result.srvName,
+        evicted: result.evicted,
         hosts: result.hosts,
       });
       return;
@@ -30789,6 +30907,22 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
   // `srv_discovery_cleared` line.
   server.clearSrvDiscovery = (): { clearedHosts: number; hosts: number } | undefined =>
     queue.clearSrvDiscovery();
+
+  // WR-715: manual per-service SRV discovery cache evict, behind
+  // POST /srv-discovery/evict. Always set (like clearSrvDiscovery
+  // above); delegates to the queue, whose undefined (discovery
+  // never configured) reads as the HTTP layer's 404 and whose
+  // RangeError on an illegal label reads as its 400. Counters are
+  // retained (evict() semantics) and every other service keeps
+  // its cached record set. This layer appends no audit line of
+  // its own -- the HTTP trigger owns the `srv_discovery_evicted`
+  // line.
+  server.evictSrvDiscovery = (
+    service: string,
+    proto: string,
+    name: string
+  ): { srvName: string; evicted: boolean; hosts: number } | undefined =>
+    queue.evictSrvDiscovery(service, proto, name);
 
   // WR-375: outbound SSRF guard allowlist live revision. The method is
   // always set (like reviseDnsCache above); with the guard unconfigured

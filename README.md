@@ -14193,9 +14193,19 @@ const url = await discovery.resolveTargetUrl("https://events.example.com/hook", 
   lookups/cacheHits/resolver counters, and 404s when the opt-in
   was never configured; the next srv+ delivery attempt
   re-resolves on demand, so the new record set takes effect
-  without waiting out the TTL or restarting the relay. There is
-  no per-service eviction, and the DNS/DoH caches are not touched
-  by it.
+  without waiting out the TTL or restarting the relay. When only
+  one service moved, `POST /srv-discovery/evict` (WR-715, admin
+  scope) drops just that service's cached record set — body
+  `{ service, proto, name }` (underscore optional, case folded,
+  trailing dot on `name` stripped; missing/empty fields and
+  illegal labels are 400), answering `{ srvName, evicted, hosts }`
+  with `evicted: false` for an unknown service (still 200, no row
+  created) and auditing `srv_discovery_evicted` with the name,
+  outcome, count, and operator keyId, no-ops included — while
+  every other service keeps its cached set and the counters are
+  retained; no full srvName or replacement record set is
+  accepted, so the next real resolution rebuilds the entry. The
+  DNS/DoH caches are not touched by either action.
 
 ## Outbound HTTP Digest authentication (opt-in, RFC 7616)
 

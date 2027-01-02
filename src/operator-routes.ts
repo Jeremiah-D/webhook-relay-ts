@@ -2675,9 +2675,40 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     methods: ["POST"],
     summary: "Manually clear the SRV discovery cache",
     description:
-      "WR-711: drop every cached SRV record set immediately (admin scope) -- the action counterpart of the read-only GET /srv-discovery-stats (WR-678), mirroring POST /dns-cache/clear (WR-704) and POST /doh-cache/clear (WR-706). SrvDiscovery.clear() was complete in-process but had no HTTP caller, so after a downstream SRV record change -- target migration, weight/port adjustment, an old host decommissioned -- the cached record set kept being selected per delivery attempt inside its TTL and payment callbacks kept landing on the decommissioned host:port until the TTL expired or the relay restarted. No body parameters. 404 { error: \"srv discovery is not configured\" } when the retry.srvDiscovery opt-in was never configured (the same phrase and undefined signal as WR-678). Answers { clearedHosts, hosts } with the cached-name count held just before the clear and the post-clear count (always 0), including clearedHosts 0 on an already-empty cache (still 200), and audits srv_discovery_cleared with clearedHosts and the operator keyId, including zero clears, so a manual flush stays distinguishable from natural TTL expiry. The lookups/cacheHits/resolverCalls/resolverFailures counters are retained (clear() semantics); the next srv+ delivery attempt re-resolves on demand, so a changed record set takes effect immediately -- there is no forced re-resolution trigger. Counts only -- no SRV name, host, or port appears. No per-service eviction, the dns-cache (WR-704) and doh-cache (WR-706) layers are untouched, and ttlMs / resolve stay construction-time configuration.",
+      "WR-711: drop every cached SRV record set immediately (admin scope) -- the action counterpart of the read-only GET /srv-discovery-stats (WR-678), mirroring POST /dns-cache/clear (WR-704) and POST /doh-cache/clear (WR-706). SrvDiscovery.clear() was complete in-process but had no HTTP caller, so after a downstream SRV record change -- target migration, weight/port adjustment, an old host decommissioned -- the cached record set kept being selected per delivery attempt inside its TTL and payment callbacks kept landing on the decommissioned host:port until the TTL expired or the relay restarted. No body parameters. 404 { error: \"srv discovery is not configured\" } when the retry.srvDiscovery opt-in was never configured (the same phrase and undefined signal as WR-678). Answers { clearedHosts, hosts } with the cached-name count held just before the clear and the post-clear count (always 0), including clearedHosts 0 on an already-empty cache (still 200), and audits srv_discovery_cleared with clearedHosts and the operator keyId, including zero clears, so a manual flush stays distinguishable from natural TTL expiry. The lookups/cacheHits/resolverCalls/resolverFailures counters are retained (clear() semantics); the next srv+ delivery attempt re-resolves on demand, so a changed record set takes effect immediately -- there is no forced re-resolution trigger. Counts only -- no SRV name, host, or port appears. Per-service eviction is POST /srv-discovery/evict (WR-715); the dns-cache (WR-704) and doh-cache (WR-706) layers are untouched, and ttlMs / resolve stay construction-time configuration.",
     okDescription:
       "`{ clearedHosts, hosts }` -- cached SRV names dropped by the clear (0 when already empty) and the post-clear count, or 404 when SRV discovery is not configured.",
+  },
+  {
+    path: "/srv-discovery/evict",
+    pattern: exact("/srv-discovery/evict"),
+    methods: ["POST"],
+    summary: "Manually evict one service's cached SRV record set",
+    description:
+      "WR-715: drop one service's cached SRV record set immediately (admin scope) -- the per-service counterpart of POST /srv-discovery/clear (WR-711), which flushes every service at once. After a single downstream service's SRV target migration, the cached record set kept being selected per delivery attempt inside its TTL, and the only manual remedy was the full clear -- forcing every other service to re-resolve on its next attempt too -- or waiting out the TTL. The body is { service, proto, name } only: no full srvName and no operator-supplied record set is accepted, so the next real resolution rebuilds the entry and an operator (or anyone inducing one) cannot pin delivery to a chosen host:port. service/proto may carry the leading underscore or not, case is folded, and a trailing dot on name is stripped (buildSrvName normalization); any missing, empty, or non-string field is a 400, and an illegal label is a 400 with buildSrvName's wording. 404 { error: \"srv discovery is not configured\" } when the retry.srvDiscovery opt-in was never configured (the same phrase and undefined signal as WR-678/711). Answers { srvName, evicted, hosts } with the normalized SRV name, whether a cached entry was actually dropped, and the post-evict cached-name count -- an unknown service answers 200 evicted false and creates no row -- and audits srv_discovery_evicted with srvName, evicted, hosts, and the operator keyId, including no-ops, so a manual single-service eviction stays distinguishable from natural TTL expiry and from the WR-711 full clear. The lookups/cacheHits/resolverCalls/resolverFailures counters are retained (clear() semantics); the next srv+ delivery attempt for the evicted service re-resolves on demand -- there is no forced re-resolution trigger -- and every other service keeps its cached set. The dns-cache (WR-704) and doh-cache (WR-706) layers are untouched, and ttlMs / maxEntries / resolve stay construction-time configuration.",
+    okDescription:
+      "`{ srvName, evicted, hosts }` -- the normalized SRV name, whether its cached record set was dropped (false for an unknown service, a no-op), and the post-evict cached-name count, or 404 when SRV discovery is not configured.",
+    requestBody: {
+      description: "The one service whose cached SRV record set is evicted.",
+      required: ["service", "proto", "name"],
+      properties: {
+        service: {
+          type: "string",
+          description:
+            "SRV service label, with or without the leading underscore (e.g. \"events\" or \"_events\").",
+        },
+        proto: {
+          type: "string",
+          description:
+            "SRV protocol label, with or without the leading underscore (e.g. \"tcp\" or \"_tcp\").",
+        },
+        name: {
+          type: "string",
+          description:
+            "Service name the SRV records hang under (e.g. \"example.com\"; a trailing dot is stripped).",
+        },
+      },
+    },
   },
   {
     path: "/queue-depth-breach-stats",
