@@ -555,6 +555,6 @@ describe("WR-715 POST /srv-discovery/evict operator route", () => {
     assert.ok(op, "OpenAPI document carries POST /srv-discovery/evict");
     assert.equal(op["x-required-scope"], "admin");
     assert.equal(doc.paths["/srv-discovery/evict"].get, undefined);
-    assert.equal(Object.keys(doc.paths).length, 251);
+    assert.equal(Object.keys(doc.paths).length, 252);
   });
 });

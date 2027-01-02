@@ -579,7 +579,7 @@ describe("WR-714 POST /adaptive-timeout/reset operator route", () => {
     const doc = buildOpenApiDocument() as {
       paths: Record<string, Record<string, Record<string, unknown>>>;
     };
-    assert.equal(Object.keys(doc.paths).length, 251);
+    assert.equal(Object.keys(doc.paths).length, 252);
     const op = doc.paths["/adaptive-timeout/reset"]?.post;
     assert.ok(op, "OpenAPI document carries POST /adaptive-timeout/reset");
     assert.equal(op["x-required-scope"], "admin");

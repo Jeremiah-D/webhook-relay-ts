@@ -8333,8 +8333,8 @@ export interface RelayServer extends Server {
    * empty-Map semantics). Counters (hits / misses / staleServed /
    * refreshes) are retained per cache; the next delivery through
    * each cleared URL re-resolves on demand. Always set. The shared
-   * dnsCache and the egress-residency cache are untouched, and
-   * there is no per-hostname eviction.
+   * dnsCache and the egress-residency cache are untouched.
+   * Per-hostname eviction is `evictDohCache` (WR-717).
    */
   clearDohCache?: (
     dohUrl?: string
@@ -8343,6 +8343,36 @@ export interface RelayServer extends Server {
         clearedHosts: number;
         perCache: Array<{ dohUrl: string; clearedHosts: number }>;
       }
+    | undefined
+    | null;
+  /**
+   * WR-717: manually drop one hostname's entry from one per-DoH-URL
+   * DNS resolution cache -- the operator action behind
+   * `POST /doh-cache/evict`, the per-hostname counterpart of
+   * `clearDohCache` (WR-706) and the per-DoH-URL twin of
+   * `evictDnsCache` (WR-716), which evicts only from the shared
+   * cache. Reads the same `defaultSender?.dohCaches` Map
+   * `clearDohCache` reads. Returns `{ dohUrl, hostname, evicted,
+   * hosts }` -- both names as given (the hostname matched exactly
+   * against the cache key, no case folding or trailing-dot
+   * stripping), whether a cached entry was actually dropped
+   * (`false` for an unknown hostname, a no-op that creates no row),
+   * and that table's post-evict cached-host count -- or `undefined`
+   * when a custom sender owns delivery (it never carries the
+   * caches), or `null` when the named `dohUrl` has no built cache
+   * (no table is built for it); the HTTP layer answers both as
+   * 404, with different phrases. Counters (hits / misses /
+   * staleServed / refreshes) are retained; the next delivery to
+   * the evicted host through that DoH URL re-resolves on demand,
+   * and every other hostname -- in that table and in every other
+   * DoH URL's table -- keeps its cached entry. Always set. The
+   * shared dnsCache and the egress-residency cache are untouched.
+   */
+  evictDohCache?: (
+    dohUrl: string,
+    hostname: string
+  ) =>
+    | { dohUrl: string; hostname: string; evicted: boolean; hosts: number }
     | undefined
     | null;
   /**
@@ -12798,6 +12828,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/doh-cache-stats" ||
     // WR-706: manual per-DoH-URL DNS cache clear (POST-only).
     pathname === "/doh-cache/clear" ||
+    // WR-717: manual per-hostname per-DoH-URL cache evict (POST-only).
+    pathname === "/doh-cache/evict" ||
     // WR-651: inbound payload schema registry rows (stats).
     pathname === "/inbound-schema-stats" ||
     // WR-675: per-schema inbound intake counter rows (stats).
@@ -16852,6 +16884,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDohCacheStats = pathname === "/doh-cache-stats";
     // WR-706: manual per-DoH-URL DNS cache clear.
     const isDohCacheClear = pathname === "/doh-cache/clear";
+    // WR-717: manual per-hostname per-DoH-URL cache evict.
+    const isDohCacheEvict = pathname === "/doh-cache/evict";
     // WR-651: inbound payload schema registry rows.
     const isInboundSchemaStats = pathname === "/inbound-schema-stats";
     // WR-675: per-schema inbound intake counter rows.
@@ -21873,7 +21907,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // as { stats: [] }, never 404. The DoH URL and counts only:
       // no hostname and no resolved address appears, reading
       // triggers no lookup or refresh, and entries are flushed
-      // manually via POST /doh-cache/clear (WR-706). The shared
+      // manually via POST /doh-cache/clear (WR-706) or evicted one
+      // hostname at a time via POST /doh-cache/evict (WR-717). The shared
       // (non-DoH) cache stays on
       // `GET /dns-cache-stats` (WR-647); the DoH resolver's own
       // query/failure/fallback counters are not read back here
@@ -21921,9 +21956,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // the operator keyId -- zero clears included, so a manual
       // flush stays distinguishable from natural expiry. Counters
       // are retained per cache; the next delivery through each
-      // cleared URL re-resolves on demand. No per-hostname
-      // eviction, and the shared / egress-residency caches are
-      // untouched.
+      // cleared URL re-resolves on demand. Per-hostname eviction
+      // is POST /doh-cache/evict (WR-717), and the shared /
+      // egress-residency caches are untouched.
       let body: Record<string, unknown>;
       try {
         const raw = (await readRawBody(req, maxBodyBytes)).toString("utf8");
@@ -21969,6 +22004,92 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       respondJson(res, 200, {
         clearedHosts: result.clearedHosts,
         perCache: result.perCache,
+      });
+      return;
+    }
+    if (isDohCacheEvict) {
+      // WR-717: POST /doh-cache/evict -- drop one hostname's entry
+      // from one per-DoH-URL DNS resolution cache immediately (the
+      // per-hostname counterpart of POST /doh-cache/clear, WR-706,
+      // and the per-DoH-URL twin of POST /dns-cache/evict, WR-716,
+      // which evicts only from the shared cache), so a single
+      // DoH-routed downstream's DNS cutover no longer forces a
+      // flush of that DoH URL's whole table -- every other
+      // hostname routed through it re-resolving too -- or a wait
+      // for ttl expiry plus a successful refresh while the stale
+      // address keeps being served stale-while-revalidate. The
+      // shared operator authentication above already ran (404 when
+      // no operator credential is configured -- fail closed; 403
+      // on a bad/missing credential or a read-scope key; 405 for
+      // non-POST via the registry). The body is
+      // `{ dohUrl, hostname }` only -- no operator-supplied address
+      // or record set is accepted, so the next real resolution
+      // through that DoH URL rebuilds the entry and delivery
+      // cannot be pinned to a chosen address, and there is no
+      // cross-table batch form: each table is named per call. A
+      // missing, empty, or non-string dohUrl or hostname is a
+      // 400; the hostname key is matched exactly as lookup stored
+      // it (no case folding or trailing-dot stripping). The evict
+      // itself is server.evictDohCache(); undefined (a custom
+      // sender) 404s with the WR-650 phrase, null (a named dohUrl
+      // with no built cache -- no table is built for it) 404s as
+      // unknown. Answers { dohUrl, hostname, evicted, hosts }
+      // including evicted false for an unknown hostname (a no-op
+      // that creates no row), and audits doh_cache_evicted with
+      // dohUrl, hostname, evicted, hosts, and the operator keyId
+      // -- no-ops included, so a manual single-hostname eviction
+      // stays distinguishable from natural expiry and from the
+      // WR-706 full-table clear. Counters are retained; the next
+      // delivery to the evicted host through that DoH URL
+      // re-resolves on demand, and the shared / egress-residency
+      // caches and every other DoH URL's table are untouched.
+      let body: Record<string, unknown>;
+      try {
+        const raw = (await readRawBody(req, maxBodyBytes)).toString("utf8");
+        body = raw.trim() === "" ? {} : JSON.parse(raw);
+      } catch (err) {
+        if (err instanceof BodyTooLargeError) {
+          respondJson(res, 413, { error: "request body too large" });
+          return;
+        }
+        respondJson(res, 400, { error: "invalid JSON body" });
+        return;
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        respondJson(res, 400, { error: "body must be a JSON object" });
+        return;
+      }
+      const { dohUrl, hostname } = body;
+      if (typeof dohUrl !== "string" || dohUrl.length === 0) {
+        respondJson(res, 400, { error: "dohUrl must be a non-empty string" });
+        return;
+      }
+      if (typeof hostname !== "string" || hostname.length === 0) {
+        respondJson(res, 400, { error: "hostname must be a non-empty string" });
+        return;
+      }
+      const result = server.evictDohCache?.(dohUrl, hostname);
+      if (result === undefined) {
+        respondJson(res, 404, { error: "doh is not configured" });
+        return;
+      }
+      if (result === null) {
+        respondJson(res, 404, { error: "doh cache not found for dohUrl" });
+        return;
+      }
+      opts.auditLog.append({
+        event: "doh_cache_evicted",
+        dohUrl: result.dohUrl,
+        hostname: result.hostname,
+        evicted: result.evicted,
+        hosts: result.hosts,
+        keyId: operatorKeyId,
+      });
+      respondJson(res, 200, {
+        dohUrl: result.dohUrl,
+        hostname: result.hostname,
+        evicted: result.evicted,
+        hosts: result.hosts,
       });
       return;
     }
@@ -31012,6 +31133,32 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       clearedHosts: perCache.reduce((sum, row) => sum + row.clearedHosts, 0),
       perCache,
     };
+  };
+
+  // WR-717: manual per-hostname per-DoH-URL DNS cache evict, behind
+  // POST /doh-cache/evict. Always set (like clearDohCache above);
+  // reads the same defaultSender?.dohCaches Map, so a custom sender
+  // (no defaultSender) reads as undefined for the HTTP layer's 404.
+  // A named dohUrl with no built cache returns null without
+  // building a table; an unknown hostname in a built table is a
+  // no-op (evicted false, no row created). Counters are retained
+  // (evict() semantics) and every other hostname -- in that table
+  // and in every other DoH URL's table -- keeps its entry. This
+  // layer appends no audit line of its own -- the HTTP trigger
+  // owns the `doh_cache_evicted` line.
+  server.evictDohCache = (
+    dohUrl: string,
+    hostname: string
+  ):
+    | { dohUrl: string; hostname: string; evicted: boolean; hosts: number }
+    | undefined
+    | null => {
+    const caches = defaultSender?.dohCaches;
+    if (caches === undefined) return undefined;
+    const cache = caches.get(dohUrl);
+    if (cache === undefined) return null;
+    const evicted = cache.evict(hostname);
+    return { dohUrl, hostname, evicted, hosts: cache.getStats().hosts };
   };
 
   // WR-711: manual SRV discovery cache clear, behind

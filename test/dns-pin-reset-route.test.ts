@@ -516,6 +516,6 @@ describe("WR-709 POST /dns-pin/reset operator route", () => {
     ).content["application/json"].schema;
     assert.deepEqual(body.required, ["hostname"]);
     assert.ok("hostname" in body.properties);
-    assert.equal(Object.keys(doc.paths).length, 251);
+    assert.equal(Object.keys(doc.paths).length, 252);
   });
 });

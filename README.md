@@ -14352,9 +14352,23 @@ const server = createRelayServer({
   keyId (zero clears included), and retaining the
   hits/misses/staleServed/refresh counters; the next delivery through
   each cleared URL re-resolves on demand, so the new address takes
-  effect without waiting out the ttl or restarting the relay. There is
-  no per-hostname eviction, and the shared cache above is not touched
-  by it (`POST /dns-cache/clear`, WR-704, clears only that one).
+  effect without waiting out the ttl or restarting the relay. For a
+  single DoH-routed downstream's cutover, `POST /doh-cache/evict`
+  (WR-717, admin scope) drops just that hostname's entry from the
+  named DoH URL's table — body `{ dohUrl, hostname }` only (no
+  operator-supplied address is accepted; the next real resolution
+  through that DoH URL rebuilds the entry, and there is no
+  cross-table batch form), matched exactly as lookup stored it; it
+  answers `{ dohUrl, hostname, evicted, hosts }` (an unknown hostname
+  is a 200 no-op with `evicted: false` and creates no row; a named
+  `dohUrl` with no built cache 404s without building a table, and a
+  custom sender 404s), audits `doh_cache_evicted` with the DoH URL,
+  hostname, outcome, that table's post-evict count, and operator
+  keyId (no-ops included), and retains the counters; every other
+  hostname — in that table and in every other DoH URL's table —
+  keeps its cached entry, and the shared cache above is not touched
+  by either route (`POST /dns-cache/clear`, WR-704, and
+  `POST /dns-cache/evict`, WR-716, act only on that one).
 - **Fail-fast** — invalid DoH URLs throw `RangeError` at startup. Absent by
   default: with no `doh` configured, every endpoint uses the shared
   `dnsCache` / system DNS. Covered by `test/doh.test.ts` (wire-format
