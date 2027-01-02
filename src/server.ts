@@ -8284,11 +8284,35 @@ export interface RelayServer extends Server {
    * live-enabled, or a custom sender owns delivery), which the HTTP
    * layer answers as 404. Counters (hits / misses / staleServed /
    * refreshes) are retained; the next delivery to each host
-   * re-resolves on demand. Always set. The per-DoH-URL caches and
-   * the egress-residency cache are untouched, and there is no
-   * per-hostname eviction.
+   * re-resolves on demand. Always set. Per-hostname eviction is
+   * `evictDnsCache` (WR-716); the per-DoH-URL caches and the
+   * egress-residency cache are untouched.
    */
   clearDnsCache?: () => { clearedHosts: number } | undefined;
+  /**
+   * WR-716: manually drop one hostname's entry from the shared
+   * outbound DNS resolution cache -- the operator action behind
+   * `POST /dns-cache/evict`, and the per-hostname counterpart of
+   * `clearDnsCache` (WR-704). Reads the same
+   * `defaultSender?.dnsCache` field `clearDnsCache` reads, so a
+   * `reviseDnsCache` live enable (WR-481) makes it reachable with
+   * no extra wiring. Returns `{ hostname, evicted, hosts }` -- the
+   * hostname as given (matched exactly against the cache key, no
+   * case folding or trailing-dot stripping), whether a cached
+   * entry was actually dropped (`false` for an unknown hostname,
+   * a no-op that creates no row), and the post-evict cached-host
+   * count -- or `undefined` when no cache is built (never
+   * configured and never live-enabled, or a custom sender owns
+   * delivery), which the HTTP layer answers as 404. Counters
+   * (hits / misses / staleServed / refreshes) are retained; the
+   * next delivery to the evicted host re-resolves on demand, and
+   * every other hostname keeps its cached entry. Always set. The
+   * per-DoH-URL caches and the egress-residency cache are
+   * untouched.
+   */
+  evictDnsCache?: (
+    hostname: string
+  ) => { hostname: string; evicted: boolean; hosts: number } | undefined;
   /**
    * WR-706: manually drop entries of the per-DoH-URL DNS resolution
    * caches -- the operator action behind `POST /doh-cache/clear`,
@@ -12764,6 +12788,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/dns-cache-stats" ||
     // WR-704: manual outbound DNS cache clear (POST-only).
     pathname === "/dns-cache/clear" ||
+    // WR-716: manual per-hostname DNS cache evict (POST-only).
+    pathname === "/dns-cache/evict" ||
     // WR-648: outbound SSRF guard decision counters (stats).
     pathname === "/outbound-ssrf-guard-stats" ||
     // WR-649: egress residency gate decision counters (stats).
@@ -16816,6 +16842,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isDnsCacheStats = pathname === "/dns-cache-stats";
     // WR-704: manual outbound DNS cache clear.
     const isDnsCacheClear = pathname === "/dns-cache/clear";
+    // WR-716: manual per-hostname DNS cache evict.
+    const isDnsCacheEvict = pathname === "/dns-cache/evict";
     // WR-648: outbound SSRF guard decision counters.
     const isOutboundSsrfGuardStats = pathname === "/outbound-ssrf-guard-stats";
     // WR-649: egress residency gate decision counters.
@@ -21669,8 +21697,9 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
       // clearedHosts and the operator keyId -- zero clears included,
       // so a manual flush stays distinguishable from natural
       // expiry. Counters are retained; the next delivery to each
-      // host re-resolves on demand. No per-hostname eviction, and
-      // the per-DoH-URL / egress-residency caches are untouched.
+      // host re-resolves on demand. Per-hostname eviction is
+      // POST /dns-cache/evict (WR-716), and the per-DoH-URL /
+      // egress-residency caches are untouched.
       const result = server.clearDnsCache?.();
       if (result === undefined) {
         respondJson(res, 404, { error: "dns cache is not configured" });
@@ -21682,6 +21711,75 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         clearedHosts: result.clearedHosts,
       });
       respondJson(res, 200, { clearedHosts: result.clearedHosts });
+      return;
+    }
+    if (isDnsCacheEvict) {
+      // WR-716: POST /dns-cache/evict -- drop one hostname's entry
+      // from the shared outbound DNS resolution cache immediately
+      // (the per-hostname counterpart of POST /dns-cache/clear,
+      // WR-704), so a single downstream's DNS cutover no longer
+      // forces a flush of every hostname's entry or a wait for
+      // ttlMs plus a successful refresh while the stale address
+      // keeps being served stale-while-revalidate. The shared
+      // operator authentication above already ran (404 when no
+      // operator credential is configured -- fail closed; 403 on
+      // a bad/missing credential or a read-scope key; 405 for
+      // non-POST via the registry). The body is `{ hostname }`
+      // only -- no operator-supplied address or record set is
+      // accepted, so the next real resolution rebuilds the entry
+      // and delivery cannot be pinned to a chosen address. A
+      // missing, empty, or non-string hostname is a 400; the key
+      // is matched exactly as lookup stored it (no case folding
+      // or trailing-dot stripping). The evict itself is
+      // server.evictDnsCache(); undefined (never configured /
+      // never enabled, or a custom sender) 404s with the WR-546
+      // phrase. Answers { hostname, evicted, hosts } including
+      // evicted false for an unknown hostname (a no-op that
+      // creates no row), and audits dns_cache_evicted with
+      // hostname, evicted, hosts, and the operator keyId --
+      // no-ops included, so a manual single-hostname eviction
+      // stays distinguishable from natural expiry and from the
+      // WR-704 full clear. Counters are retained; the next
+      // delivery to the evicted host re-resolves on demand, and
+      // the per-DoH-URL / egress-residency caches are untouched.
+      let body: Record<string, unknown>;
+      try {
+        const raw = (await readRawBody(req, maxBodyBytes)).toString("utf8");
+        body = raw.trim() === "" ? {} : JSON.parse(raw);
+      } catch (err) {
+        if (err instanceof BodyTooLargeError) {
+          respondJson(res, 413, { error: "request body too large" });
+          return;
+        }
+        respondJson(res, 400, { error: "invalid JSON body" });
+        return;
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        respondJson(res, 400, { error: "body must be a JSON object" });
+        return;
+      }
+      const { hostname } = body;
+      if (typeof hostname !== "string" || hostname.length === 0) {
+        respondJson(res, 400, { error: "hostname must be a non-empty string" });
+        return;
+      }
+      const result = server.evictDnsCache?.(hostname);
+      if (result === undefined) {
+        respondJson(res, 404, { error: "dns cache is not configured" });
+        return;
+      }
+      opts.auditLog.append({
+        event: "dns_cache_evicted",
+        hostname: result.hostname,
+        evicted: result.evicted,
+        hosts: result.hosts,
+        keyId: operatorKeyId,
+      });
+      respondJson(res, 200, {
+        hostname: result.hostname,
+        evicted: result.evicted,
+        hosts: result.hosts,
+      });
       return;
     }
     if (isOutboundSsrfGuardStats) {
@@ -30857,6 +30955,25 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const clearedHosts = cache.getStats().hosts;
     cache.clear();
     return { clearedHosts };
+  };
+
+  // WR-716: manual per-hostname shared DNS cache evict, behind
+  // POST /dns-cache/evict. Always set (like clearDnsCache above);
+  // reads the same defaultSender?.dnsCache field, so the WR-481
+  // live enable makes it reachable with no extra wiring, while a
+  // custom sender and a never-configured cache both read as
+  // undefined for the HTTP layer's 404. An unknown hostname is a
+  // no-op (evicted false, no row created); counters are retained
+  // (evict() semantics) and every other hostname keeps its entry.
+  // This layer appends no audit line of its own -- the HTTP
+  // trigger owns the `dns_cache_evicted` line.
+  server.evictDnsCache = (
+    hostname: string
+  ): { hostname: string; evicted: boolean; hosts: number } | undefined => {
+    const cache = defaultSender?.dnsCache;
+    if (cache === undefined) return undefined;
+    const evicted = cache.evict(hostname);
+    return { hostname, evicted, hosts: cache.getStats().hosts };
   };
 
   // WR-706: manual per-DoH-URL DNS cache clear, behind

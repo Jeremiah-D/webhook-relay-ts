@@ -13815,8 +13815,17 @@ and operator keyId (zero clears included), retains the
 hits/misses/staleServed/refresh counters, and 404s when the cache is
 not configured (custom sender included); the next delivery to each host
 re-resolves on demand, so the new address takes effect without waiting
-out `ttlMs` or restarting the relay. There is no per-hostname eviction,
-and the per-DoH-URL caches below are not touched by it.
+out `ttlMs` or restarting the relay. For a single downstream's
+cutover, `POST /dns-cache/evict` (WR-716, admin scope) drops just that
+hostname's entry — body `{ hostname }` only (no operator-supplied
+address is accepted; the next real resolution rebuilds the entry),
+matched exactly as lookup stored it; it answers
+`{ hostname, evicted, hosts }` (an unknown hostname is a 200 no-op
+with `evicted: false` and creates no row), audits `dns_cache_evicted`
+with the hostname, outcome, post-evict count, and operator keyId
+(no-ops included), retains the counters, and 404s when the cache is
+not configured; every other hostname keeps its cached entry, and the
+per-DoH-URL caches below are not touched by either route.
 
 ## DNS resolution pinning (opt-in)
 

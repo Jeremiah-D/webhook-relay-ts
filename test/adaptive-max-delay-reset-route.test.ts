@@ -537,7 +537,7 @@ describe("WR-712 POST /adaptive-max-delay/reset operator route", () => {
     const doc = buildOpenApiDocument() as {
       paths: Record<string, Record<string, Record<string, unknown>>>;
     };
-    assert.equal(Object.keys(doc.paths).length, 250);
+    assert.equal(Object.keys(doc.paths).length, 251);
     const op = doc.paths["/adaptive-max-delay/reset"]?.post;
     assert.ok(op, "OpenAPI document carries POST /adaptive-max-delay/reset");
     assert.equal(op["x-required-scope"], "admin");

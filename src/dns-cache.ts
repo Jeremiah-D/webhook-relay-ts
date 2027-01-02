@@ -354,6 +354,23 @@ export class DnsCache {
     this.entries.clear();
   }
 
+  /**
+   * WR-716: drop a single hostname's entry (the per-hostname
+   * counterpart of {@link DnsCache.clear}). Returns whether an entry
+   * was actually dropped — an unknown hostname is a no-op returning
+   * `false` and creates no row. Only that entry goes: every other
+   * hostname keeps its cached addresses, and the
+   * hits/misses/staleServed/refresh counters (and each surviving
+   * entry's refresh backoff state) are retained, mirroring `clear()`
+   * semantics. The key is matched exactly as `lookup` stored it — no
+   * case folding or trailing-dot stripping — so an eviction can never
+   * silently miss (or hit) a differently-spelled entry. The next
+   * lookup for the evicted hostname resolves on demand.
+   */
+  evict(hostname: string): boolean {
+    return this.entries.delete(hostname);
+  }
+
   private async resolveAndCache(hostname: string): Promise<LookupAddress[]> {
     const addresses = normalizeAddresses(await this.resolve(hostname));
     if (addresses.length === 0) throw dnsError("ENOTFOUND", hostname);

@@ -540,7 +540,7 @@ describe("WR-713 POST /replay-idempotency/reset operator route", () => {
     const doc = buildOpenApiDocument() as {
       paths: Record<string, Record<string, Record<string, unknown>>>;
     };
-    assert.equal(Object.keys(doc.paths).length, 250);
+    assert.equal(Object.keys(doc.paths).length, 251);
     const op = doc.paths["/replay-idempotency/reset"]?.post;
     assert.ok(op, "OpenAPI document carries POST /replay-idempotency/reset");
     assert.equal(op["x-required-scope"], "admin");
