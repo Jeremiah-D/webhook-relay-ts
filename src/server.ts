@@ -7381,6 +7381,38 @@ export interface RelayServer extends Server {
    */
   getAdaptiveTimeoutConfig?: () => AdaptiveTimeoutConfig | undefined;
   /**
+   * WR-714: manually clear one endpoint's adaptive-timeout
+   * rolling samples at runtime so its per-attempt cap returns
+   * to the cold-start `baseTimeoutMs` immediately — the
+   * operator action behind `POST /adaptive-timeout/reset`, and
+   * the action counterpart of the read-only
+   * `GET /adaptive-timeout-stats` rows (WR-606). For the
+   * downstream-repaired-after-a-latency-spike moment: the next
+   * dispatch is capped at `baseTimeoutMs` instead of the
+   * spike-polluted p99-derived cap, without waiting for the
+   * sample window to roll over or restarting the relay.
+   * Forgets the named endpoint's samples only; in-flight
+   * attempts keep their stamped cap, their accepted clocks
+   * still sample on delivery, and the adaptive-backoff base,
+   * adaptive max-delay cap, circuit state and slow-start ramp
+   * are untouched. Returns `{ previousTimeoutMs, timeoutMs,
+   * clearedSamples }` — `previousTimeoutMs === timeoutMs ===`
+   * the `baseTimeoutMs` with `clearedSamples: 0` for an unknown
+   * or cold endpoint, a no-op that creates no stats row — or
+   * `undefined` when adaptive timeout is not configured, which
+   * the HTTP layer answers as 404. The HTTP trigger audits
+   * `adaptive_timeout_reset` (including no-ops). Always set,
+   * so a WR-452 live enable makes it reachable with no extra
+   * wiring. The one controller is shared by all tenants, so
+   * there is no tenant parameter. Only the named endpoint
+   * moves: no all-endpoints clear, no operator-supplied target
+   * timeout, and the six knobs stay programmatic via
+   * `reviseAdaptiveTimeout`.
+   */
+  resetAdaptiveTimeout?: (
+    endpoint: string
+  ) => { previousTimeoutMs: number; timeoutMs: number; clearedSamples: number } | undefined;
+  /**
    * WR-335: revise the live adaptive max-delay config at runtime
    * (`marginRatio` / `floorMs` / `ceilMs` / `minSamples` /
    * `maxSamplesPerEndpoint` / `tightenFactor`, partial — omitted
@@ -12618,6 +12650,8 @@ function isOperatorPath(pathname: string): boolean {
     pathname === "/consistent-hash-stats" ||
     // WR-606: live per-endpoint adaptive timeout rows (stats).
     pathname === "/adaptive-timeout-stats" ||
+    // WR-714: manual adaptive timeout sample clear (POST-only).
+    pathname === "/adaptive-timeout/reset" ||
     // WR-607: live per-endpoint adaptive max-delay rows (stats).
     pathname === "/adaptive-max-delay-stats" ||
     // WR-712: manual adaptive max-delay cap reset (POST-only).
@@ -16577,6 +16611,8 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     const isConsistentHashStats = pathname === "/consistent-hash-stats";
     // WR-606: live per-endpoint adaptive timeout rows.
     const isAdaptiveTimeoutStats = pathname === "/adaptive-timeout-stats";
+    // WR-714: manual adaptive timeout sample clear.
+    const isAdaptiveTimeoutReset = pathname === "/adaptive-timeout/reset";
     // WR-607: live per-endpoint adaptive max-delay rows.
     const isAdaptiveMaxDelayStats = pathname === "/adaptive-max-delay-stats";
     // WR-712: manual adaptive max-delay cap reset.
@@ -22660,6 +22696,72 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
         return;
       }
       respondJson(res, 200, config);
+      return;
+    }
+    if (isAdaptiveTimeoutReset) {
+      // WR-714: `POST` manually clears one endpoint's
+      // adaptive-timeout rolling samples so its per-attempt cap
+      // returns to the cold-start `baseTimeoutMs` (admin scope
+      // via the registry's method convention; non-POST is the
+      // registry's 405 above; the shared operator authentication
+      // already ran — 404 when no operator credential is
+      // configured, 403 on a bad/missing credential or a
+      // read-scope key). The body is `{ endpoint }` only — no
+      // all-endpoints clear, no knob edits, no
+      // operator-supplied target timeout. Adaptive timeout
+      // unconfigured is a 404 with the WR-524 config route's
+      // phrase; an unknown or cold endpoint answers 200 with
+      // `previousTimeoutMs === timeoutMs === baseTimeoutMs` and
+      // `clearedSamples: 0` and creates no stats row (the
+      // WR-705 no-op precedent — the endpoint table is not
+      // enumerated). The trigger audits
+      // `adaptive_timeout_reset` with endpoint /
+      // previousTimeoutMs / timeoutMs / clearedSamples / keyId
+      // — no-ops included — so a manual sample clear stays
+      // distinguishable from the window rolling over on its
+      // own.
+      let body: Record<string, unknown>;
+      try {
+        const raw = (await readRawBody(req, maxBodyBytes)).toString("utf8");
+        body = raw.trim() === "" ? {} : JSON.parse(raw);
+      } catch (err) {
+        if (err instanceof BodyTooLargeError) {
+          respondJson(res, 413, { error: "request body too large" });
+          return;
+        }
+        respondJson(res, 400, { error: "invalid JSON body" });
+        return;
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        respondJson(res, 400, { error: "body must be a JSON object" });
+        return;
+      }
+      const { endpoint } = body;
+      if (typeof endpoint !== "string" || endpoint.length === 0) {
+        respondJson(res, 400, { error: "endpoint must be a non-empty string" });
+        return;
+      }
+      const result = server.resetAdaptiveTimeout?.(endpoint);
+      if (result === undefined) {
+        respondJson(res, 404, {
+          error: "adaptive timeout is not configured",
+        });
+        return;
+      }
+      opts.auditLog.append({
+        event: "adaptive_timeout_reset",
+        endpoint,
+        previousTimeoutMs: result.previousTimeoutMs,
+        timeoutMs: result.timeoutMs,
+        clearedSamples: result.clearedSamples,
+        keyId: operatorKeyId,
+      });
+      respondJson(res, 200, {
+        endpoint,
+        previousTimeoutMs: result.previousTimeoutMs,
+        timeoutMs: result.timeoutMs,
+        clearedSamples: result.clearedSamples,
+      });
       return;
     }
     if (isAdaptiveMaxDelay) {
@@ -29347,6 +29449,18 @@ export function createRelayServer(opts: RelayServerOptions): RelayServer {
     server.getAdaptiveTimeoutConfig = (): AdaptiveTimeoutConfig =>
       queue.getAdaptiveTimeoutConfig()!;
   }
+
+  // WR-714: manual adaptive timeout sample clear. Always set
+  // (like resetSlowStart); `undefined` when adaptive timeout
+  // is not configured, so the operator route answers its 404 —
+  // and a WR-452 live enable flips it reachable with no extra
+  // wiring, since the queue reads its live controller on every
+  // call. This layer appends no audit line of its own — the
+  // HTTP trigger owns the `adaptive_timeout_reset` line.
+  server.resetAdaptiveTimeout = (
+    endpoint: string
+  ): { previousTimeoutMs: number; timeoutMs: number; clearedSamples: number } | undefined =>
+    queue.resetAdaptiveTimeout(endpoint);
 
   // WR-335: adaptive max-delay config runtime revision. The method is
   // always set (like reviseAdaptiveTimeout above); with the cap

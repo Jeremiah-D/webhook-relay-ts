@@ -359,6 +359,43 @@ export class AdaptiveTimeout {
     return Math.min(this.maxTimeoutMs, Math.max(this.minTimeoutMs, adaptive));
   }
 
+  /**
+   * WR-714: manually clear one endpoint's rolling latency samples
+   * so its per-attempt cap returns to the cold-start
+   * `baseTimeoutMs` immediately — the controller half of the
+   * operator `POST /adaptive-timeout/reset` action. For the
+   * downstream-repaired-after-a-latency-spike moment: a spike
+   * that polluted the p99 window pins the derived cap at the
+   * ceiling (or, after a repair, keeps it loosened by stale slow
+   * samples) until the window rolls over on its own; forgetting
+   * the samples now makes the very next dispatch cold again
+   * instead of waiting out the window or restarting the relay.
+   * Returns the cap before the reset, the cap after it (always
+   * `baseTimeoutMs` — with no samples the endpoint is cold by
+   * definition), and how many samples were cleared. An unknown
+   * or already-cold endpoint is a no-op: `clearedSamples` 0 and
+   * `previousTimeoutMs === timeoutMs === baseTimeoutMs`, with no
+   * stats row created. Only the named endpoint moves; in-flight
+   * attempts keep the cap stamped on them at dispatch and their
+   * accepted clocks still sample on delivery, so fresh evidence
+   * re-derives the cap once `minSamples` new samples land — the
+   * guard is reset, never disabled. The six knobs are untouched
+   * (they stay programmatic via `retune`).
+   */
+  reset(endpoint: string): {
+    previousTimeoutMs: number;
+    timeoutMs: number;
+    clearedSamples: number;
+  } {
+    const previousTimeoutMs = this.timeoutFor(endpoint);
+    const clearedSamples = this.tracker.clearEndpointSamples(endpoint);
+    return {
+      previousTimeoutMs,
+      timeoutMs: this.timeoutFor(endpoint),
+      clearedSamples,
+    };
+  }
+
   /** Per-endpoint adaptive timeout view for operator observability. */
   stats(): AdaptiveTimeoutEndpointStats[] {
     return this.tracker.stats().map((s) => ({

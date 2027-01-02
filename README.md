@@ -16254,7 +16254,22 @@ per-endpoint decision values are operator-readable via
 nothing has been sampled yet (no unconfigured 404 there; raw latency
 samples are not exposed), so a knob revision's landing point per
 endpoint — still cold, or capped from which p99 — is verifiable without
-in-process access. A revision affects only the next dispatch — the cap is
+in-process access. Once a downstream latency spike has been repaired,
+an operator can clear one endpoint's spike-polluted rolling samples
+immediately with `POST /adaptive-timeout/reset` and `{ endpoint }`
+(admin scope, WR-714) instead of waiting for the p99 window to roll
+over: the endpoint's samples are forgotten, the next dispatch is
+capped at the cold-start `baseTimeoutMs` again, and fresh deliveries
+re-sample from an empty window until `minSamples` re-derives the cap
+(in-flight attempts keep their stamped cap and still sample on
+delivery). The response is `{ endpoint, previousTimeoutMs, timeoutMs,
+clearedSamples }`; an unknown or cold endpoint is a 200 no-op at
+`baseTimeoutMs` with `clearedSamples: 0` and creates no stats row,
+there is no all-endpoints clear and no operator-supplied target
+timeout, 404 when adaptive timeout is unconfigured, and the trigger
+audits `adaptive_timeout_reset` with `endpoint` / `previousTimeoutMs`
+/ `timeoutMs` / `clearedSamples` / `keyId`, no-ops included. A
+revision affects only the next dispatch — the cap is
 recomputed per dispatch — while an in-flight attempt keeps the cap
 stamped on it at dispatch. Since WR-354 the sample window is revisable
 too: narrowing `maxSamplesPerEndpoint` evicts the oldest samples from the

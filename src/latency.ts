@@ -144,6 +144,25 @@ export class LatencyTracker {
     this.acceptedAt.delete(id);
   }
 
+  /**
+   * WR-714: forget one endpoint's rolling samples and return how
+   * many were cleared — the sample-window half of the operator
+   * `POST /adaptive-timeout/reset` action. Only the endpoint's
+   * `samples` row is deleted: the in-flight `acceptedAt` clocks
+   * are untouched, so a delivery accepted before the clear still
+   * samples normally when it lands, and no counters move (this
+   * tracker keeps none beyond the window itself). An unknown
+   * endpoint returns 0 and creates no row, so probing the reset
+   * surface cannot conjure tracker state or enumerate endpoints.
+   * Other endpoints' windows are untouched.
+   */
+  clearEndpointSamples(endpoint: string): number {
+    const arr = this.samples.get(endpoint);
+    if (arr === undefined) return 0;
+    this.samples.delete(endpoint);
+    return arr.length;
+  }
+
   /** Deliveries accepted but not yet delivered or discarded. */
   pendingCount(): number {
     return this.acceptedAt.size;

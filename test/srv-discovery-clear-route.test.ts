@@ -24,7 +24,7 @@
  * 8. Read-only key: 403, cache untouched, no audit.
  * 9. No operator credential 404 (fail closed); bad bearer and
  *    missing header 403; non-POST 405.
- * 10. OpenAPI registration: POST-only, admin scope, 248 paths.
+ * 10. OpenAPI registration: POST-only, admin scope, 249 paths.
  */
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
@@ -431,6 +431,6 @@ describe("WR-711 POST /srv-discovery/clear operator route", () => {
     assert.ok(op, "OpenAPI document carries POST /srv-discovery/clear");
     assert.equal(op["x-required-scope"], "admin");
     assert.equal(doc.paths["/srv-discovery/clear"].get, undefined);
-    assert.equal(Object.keys(doc.paths).length, 248);
+    assert.equal(Object.keys(doc.paths).length, 249);
   });
 });

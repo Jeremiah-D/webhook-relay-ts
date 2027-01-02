@@ -12223,6 +12223,40 @@ export class RetryQueue {
   }
 
   /**
+   * WR-714: manually clear one endpoint's adaptive-timeout
+   * rolling samples so its per-attempt cap returns to the
+   * cold-start `baseTimeoutMs` immediately — the queue-side
+   * action behind `POST /adaptive-timeout/reset`. Returns the
+   * cap before and after the reset plus how many samples were
+   * cleared, or `undefined` when adaptive timeout is not
+   * configured (the HTTP layer answers 404). The reset itself
+   * is the controller's `reset(endpoint)`: the endpoint's
+   * sample row is forgotten, so the next dispatch is capped at
+   * `baseTimeoutMs` instead of the spike-polluted p99-derived
+   * cap, and fresh deliveries re-sample from an empty window
+   * until `minSamples` re-derives the cap. An unknown or cold
+   * endpoint is a no-op returning
+   * `previousTimeoutMs === timeoutMs === baseTimeoutMs` with
+   * `clearedSamples: 0`: no stats row is created, so probing
+   * the reset surface cannot conjure controller state or
+   * enumerate endpoints. Only the named endpoint moves — no
+   * all-endpoints clear, no operator-supplied target timeout,
+   * and the adaptive-backoff base, adaptive max-delay cap,
+   * circuit state and slow-start ramp are untouched; in-flight
+   * attempts keep their stamped cap and their accepted clocks
+   * still sample on delivery. The six knobs stay programmatic
+   * via `reviseAdaptiveTimeout`. The one controller is shared
+   * by all tenants, so there is no tenant parameter.
+   */
+  resetAdaptiveTimeout(
+    endpoint: string
+  ): { previousTimeoutMs: number; timeoutMs: number; clearedSamples: number } | undefined {
+    const adaptive = this.adaptiveTimeout;
+    if (adaptive === undefined) return undefined;
+    return adaptive.reset(endpoint);
+  }
+
+  /**
    * WR-196: per-endpoint adaptive backoff-cap snapshots — the tracker's
    * current p99-derived cap per endpoint. Empty when the feature is off
    * or no endpoint has delivered yet.

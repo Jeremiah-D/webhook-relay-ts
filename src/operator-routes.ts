@@ -1586,6 +1586,27 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     okDescription: "JSON adaptive timeout stats snapshot (stats).",
   },
   {
+    path: "/adaptive-timeout/reset",
+    pattern: exact("/adaptive-timeout/reset"),
+    methods: ["POST"],
+    summary: "Manually clear one endpoint's adaptive timeout samples",
+    description:
+      "WR-714: manually clear one endpoint's adaptive-timeout rolling latency samples so its per-attempt cap returns to the cold-start baseTimeoutMs immediately (admin scope) — the action counterpart of the read-only GET /adaptive-timeout-stats rows (WR-606), mirroring POST /adaptive-max-delay/reset (WR-712). For the downstream-repaired-after-a-latency-spike moment: instead of waiting for the spike-polluted p99 window to roll over on its own (or revising a knob, which does not clear samples, or restarting the relay and dropping in-flight state), forget the samples now and the next dispatch is capped at baseTimeoutMs, with fresh deliveries re-sampling from an empty window until minSamples re-derives the cap. In-flight attempts keep their stamped cap and their accepted clocks still sample on delivery. Only the named endpoint moves — there is no all-endpoints clear, no operator-supplied target timeout, and the adaptive-backoff base, adaptive max-delay cap, circuit state and slow-start ramp are untouched. The trigger audits adaptive_timeout_reset with endpoint, previousTimeoutMs, timeoutMs, clearedSamples and the operator keyId — including no-ops, so a manual clear stays distinguishable from the window rolling over naturally. An unknown or cold endpoint answers 200 with previousTimeoutMs === timeoutMs === baseTimeoutMs and clearedSamples 0 (no stats row created, the endpoint table is not enumerated — the WR-705 no-op precedent). 404 when adaptive timeout is not configured; the six knobs stay programmatic via reviseAdaptiveTimeout.",
+    okDescription:
+      "{ endpoint, previousTimeoutMs, timeoutMs, clearedSamples } — previousTimeoutMs is the p99-derived cap before the reset (baseTimeoutMs while cold), timeoutMs the baseTimeoutMs cold-start cap it returns to, clearedSamples how many rolling samples were forgotten (0 for a no-op).",
+    requestBody: {
+      description: "The one endpoint whose adaptive timeout samples are cleared.",
+      required: ["endpoint"],
+      properties: {
+        endpoint: {
+          type: "string",
+          description:
+            "Logical endpoint URL whose adaptive timeout samples are cleared.",
+        },
+      },
+    },
+  },
+  {
     path: "/adaptive-max-delay-stats",
     pattern: exact("/adaptive-max-delay-stats"),
     methods: ["GET"],
